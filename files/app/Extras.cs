@@ -639,10 +639,43 @@ static partial class Menus
     }
 
     /// <summary>The Sync arrows, with a red dot at the top right when there is a new version.</summary>
-    public static UIElement SyncIcon(bool hasNew, Theme theme)
+    public static UIElement SyncIcon(bool hasNew, Theme theme) { return Dotted(Arrows(theme.Text), hasNew); }
+
+    /// <summary>Three dots, one above the other: Claude's own lie side by side. The red dot is here while Sync is hidden.</summary>
+    public static UIElement SettingsIcon(bool hasNew, Theme theme)
+    {
+        var dots = new StackPanel { Width = 10, VerticalAlignment = VerticalAlignment.Center };
+        for (int i = 0; i < 3; i++) dots.Children.Add(new System.Windows.Shapes.Ellipse { Width = 2.6, Height = 2.6, Fill = theme.Text, Margin = new Thickness(0, i == 0 ? 0 : 2.2, 0, 0) });
+        return Dotted(dots, hasNew);
+    }
+
+    /// <summary>What shows in the title bar.</summary>
+    public static UIElement SettingsMenu(MenuState state, Theme theme)
+    {
+        Choices c = state.Choices;
+        var all = new StackPanel();
+        all.Children.Add(Draw.Text("Settings", theme.Text, 12, true));
+        all.Children.Add(Gap(Draw.Text("Overlay buttons in the title bar", theme.Dim, 11), 8));
+        foreach (string each in Choices.Parts)
+        {
+            string part = each;
+            bool isShown = c.Shows(part);
+            all.Children.Add(Gap(Row(Draw.Text(part, isShown ? theme.Text : theme.Dim, 12), Small(isShown ? "Shown" : "Hidden", isShown ? Draw.Of(Blue) : theme.Dim, delegate
+            {
+                if (isShown) c.Hidden.Add(part); else c.Hidden.Remove(part);
+                c.Save();
+                state.PartsChanged();
+            })), 3));
+        }
+        all.Children.Add(Gap(Wrapped("Click to show or hide one. Hidden ones still work with their keys.", theme.Dim), 8));
+        if (c.Hidden.Count > 0) all.Children.Add(Go("Show all", delegate { c.Hidden.Clear(); c.Save(); state.PartsChanged(); }));
+        return Frame(all, 270, theme);
+    }
+
+    static UIElement Dotted(UIElement drawing, bool hasNew)
     {
         var icon = new Grid();
-        icon.Children.Add(Arrows(theme.Text));
+        icon.Children.Add(drawing);
         if (hasNew) icon.Children.Add(new System.Windows.Shapes.Ellipse { Width = 6, Height = 6, Fill = Draw.Of(Red), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -2, -4, 0) });
         return icon;
     }

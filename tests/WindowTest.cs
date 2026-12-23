@@ -35,7 +35,7 @@ static class WT
             string fake = Path.Combine(dir, "fake\\claude.exe"), o = Path.Combine(dir, "follow.txt"); Directory.CreateDirectory(Path.GetDirectoryName(fake)); File.Copy(exe, fake, true); File.WriteAllText(o, "");
             File.WriteAllText(Path.Combine(dir, "linking-off"), "");
             Process f, b; Start(exe, "bar", dir, out b); Start(fake, "claude " + b.Id + " \"" + o + "\"", dir, out f);
-            try { if (!f.WaitForExit(65000)) Console.WriteLine("took too long"); } finally { if (!f.HasExited) f.Kill(); if (!b.HasExited) { b.Kill(); } else Console.WriteLine("overlay ended by itself " + b.ExitCode); }
+            try { if (!f.WaitForExit(72000)) Console.WriteLine("took too long"); } finally { if (!f.HasExited) f.Kill(); if (!b.HasExited) { b.Kill(); } else Console.WriteLine("overlay ended by itself " + b.ExitCode); }
             string all = File.ReadAllText(o) + File.ReadAllText(Path.Combine(dir, "speed.txt")); Console.Write(all);
             return all.Contains("FAIL") || !all.Contains("ok   end") || !all.Contains("moved") ? 1 : 0;
         }
@@ -53,7 +53,7 @@ static class WT
     {
         var me = Process.GetCurrentProcess(); var frames = new List<double>(); var clock = Stopwatch.StartNew(); EventHandler tick = delegate { frames.Add(clock.Elapsed.TotalMilliseconds); };
         double idle = me.TotalProcessorTime.TotalMilliseconds; Wait(4000); me.Refresh(); idle = (me.TotalProcessorTime.TotalMilliseconds - idle) / 40;
-        foreach (string name in new[] { "usage", "walk", "fresh", "my", "syncMenu", "logistics" })
+        foreach (string name in new[] { "usage", "walk", "fresh", "my", "syncMenu", "logistics", "settings" })
         {
             var fold = (Fold)typeof(Bar).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(bar);
             var open = new List<double>(); int n = 0;
@@ -68,6 +68,17 @@ static class WT
             double later = open.Skip(1).Min();
             File.AppendAllText(o, (open[0] < 600 && later < 150 && view.Content == null ? "ok   " : "FAIL ") + name + " opens in " + open[0].ToString("0") + " ms, later " + later.ToString("0") + " ms, " + n / 4 + " frames, and keeps nothing once closed\n");
         }
+        // Everything hidden: the dots stay, the menus hang there, and all comes back as it was.
+        Func<string, object> get = n => typeof(Bar).GetField(n, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(bar);
+        var menu = (MenuState)get("menu"); Func<string, Win.Rect> at = n => { Win.Rect r; Win.GetWindowRect((IntPtr)get(n), out r); return r; };
+        Func<string> all = () => string.Join(" ", new[] { "handle", "middleHandle", "leftHandle" }.Select(n => { var r = at(n); return r.L + "," + r.T + "," + r.R; })); Action<bool, string> say = (ok, words) => File.AppendAllText(o, (ok ? "ok   " : "FAIL ") + words + "\n");
+        string before = all(); int wideLeft = at("leftHandle").R - at("leftHandle").L;
+        foreach (string part in Choices.Parts) { menu.Choices.Hidden.Add(part); menu.PartsChanged(); Wait(60); } Wait(600);
+        say(at("handle").T == -4000 && at("middleHandle").T == -4000 && at("leftHandle").T > 0 && at("leftHandle").R - at("leftHandle").L < wideLeft - 20, "all hidden: only the three dots are left");
+        foreach (string n in new[] { "settings", "usage", "walk", "syncMenu" }) { var f = (Fold)get(n); f.Toggle(false); Wait(600); var win = (Window)f.GetType().GetField("win", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(f); Win.Rect r; Win.GetWindowRect(new WindowInteropHelper(win).Handle, out r);
+            say(f.IsOpen && r.T >= at("leftHandle").T && r.T < at("leftHandle").B + 20 && Math.Abs(r.L - at("leftHandle").L) < 12, n + " opens at the dots while its button is hidden"); f.Close(); Wait(60); }
+        menu.Choices.Hidden.Remove("Save point"); menu.PartsChanged(); Wait(600); say(at("middleHandle").T > 0 && at("handle").T == -4000, "one shown again: only its part comes back");
+        menu.Choices.Hidden.Clear(); menu.PartsChanged(); Wait(600); say(all() == before, "all shown again: just as before");
         me.Refresh(); long mb = me.PrivateMemorySize64 / 1048576;
         File.AppendAllText(o, (mb < 100 ? "ok   " : "FAIL ") + "uses " + mb + " MB of memory after all menus were open, " + idle.ToString("0.0") + "% of a core when idle\nok   end\n");
     }
@@ -93,7 +104,7 @@ static class WT
         Resize(wins, 1500, 1100); Resize(wins, 1100, 1500); Resize(wins, 1500, 1250);
         // Moved, not resized.
         Run(wins, "moved   ", i => Win.SetWindowPos(top, IntPtr.Zero, 100 + i * 5, 100 + i * 2, 0, 0, 0x15));
-        for (int i = 0; i < 70 && !File.Exists("tried"); i++) Pump(500); // Meanwhile the overlay tries its own menus.
+        for (int i = 0; i < 90 && !File.Exists("tried"); i++) Pump(500); // Meanwhile the overlay tries its own menus.
     }
 
     static void Resize(List<IntPtr> wins, int from, int to) { Run(wins, from + " to " + to, i => Win.SetWindowPos(top, IntPtr.Zero, 0, 0, from + (to - from) * i / 60, 700, 0x16)); }
