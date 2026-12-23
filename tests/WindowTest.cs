@@ -35,13 +35,13 @@ static class WT
             string fake = Path.Combine(dir, "fake\\claude.exe"), o = Path.Combine(dir, "follow.txt"); Directory.CreateDirectory(Path.GetDirectoryName(fake)); File.Copy(exe, fake, true); File.WriteAllText(o, "");
             File.WriteAllText(Path.Combine(dir, "linking-off"), "");
             Process f, b; Start(exe, "bar", dir, out b); Start(fake, "claude " + b.Id + " \"" + o + "\"", dir, out f);
-            try { if (!f.WaitForExit(72000)) Console.WriteLine("took too long"); } finally { if (!f.HasExited) f.Kill(); if (!b.HasExited) { b.Kill(); } else Console.WriteLine("overlay ended by itself " + b.ExitCode); }
+            try { if (!f.WaitForExit(74000)) Console.WriteLine("took too long"); } finally { if (!f.HasExited) f.Kill(); if (!b.HasExited) { b.Kill(); } else Console.WriteLine("overlay ended by itself " + b.ExitCode); }
             string all = File.ReadAllText(o) + File.ReadAllText(Path.Combine(dir, "speed.txt")); Console.Write(all);
             return all.Contains("FAIL") || !all.Contains("ok   end") || !all.Contains("moved") ? 1 : 0;
         }
         if (a[0] == "bar") {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; var bar = new Bar(); string o = Path.Combine(dir, "speed.txt"); File.WriteAllText(o, "");
-            var t0 = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(17) };
+            var t0 = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(24) };
             t0.Tick += delegate { t0.Stop(); Speed(bar, o); File.WriteAllText(Path.Combine(dir, "tried"), ""); }; t0.Start(); app.Run(); return 0; }
         log = new StreamWriter(a[2]) { AutoFlush = true };
         try { Claude(int.Parse(a[1])); } catch (Exception e) { log.WriteLine(e); }
@@ -77,8 +77,21 @@ static class WT
         say(at("handle").T == -4000 && at("middleHandle").T == -4000 && at("leftHandle").T > 0 && at("leftHandle").R - at("leftHandle").L < wideLeft - 20, "all hidden: only the three dots are left");
         foreach (string n in new[] { "settings", "usage", "walk", "syncMenu" }) { var f = (Fold)get(n); f.Toggle(false); Wait(600); var win = (Window)f.GetType().GetField("win", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(f); Win.Rect r; Win.GetWindowRect(new WindowInteropHelper(win).Handle, out r);
             say(f.IsOpen && r.T >= at("leftHandle").T && r.T < at("leftHandle").B + 20 && Math.Abs(r.L - at("leftHandle").L) < 12, n + " opens at the dots while its button is hidden"); f.Close(); Wait(60); }
+        // Clicked as a person would: on a switch, and beside it on the same row. Each click counts once.
+        Func<string, System.Windows.Controls.Border> find = tag => { var todo = new Stack<object>(); todo.Push(Menus.SettingsMenu(menu, Theme.Current())); System.Windows.Controls.Border hit = null; while (todo.Count > 0) { var e = todo.Pop() as DependencyObject; if (e == null) continue; var b = e as System.Windows.Controls.Border; if (b != null && tag.Equals(b.Tag)) hit = b; foreach (object k in LogicalTreeHelper.GetChildren(e)) todo.Push(k); } return hit; };
+        Action<UIElement> click = e => e.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+        var knob = find("off"); click(knob); int once = menu.Choices.Hidden.Count; click(find("on")); int back = menu.Choices.Hidden.Count; click((UIElement)((FrameworkElement)knob.Parent).Parent);
+        say(once == Choices.Parts.Length - 1 && back == Choices.Parts.Length && menu.Choices.Hidden.Count == Choices.Parts.Length - 1, "a switch turns on and off, and so does its row");
+        foreach (string part in Choices.Parts) if (menu.Choices.Shows(part)) menu.Choices.Hidden.Add(part);
         menu.Choices.Hidden.Remove("Save point"); menu.PartsChanged(); Wait(600); say(at("middleHandle").T > 0 && at("handle").T == -4000, "one shown again: only its part comes back");
         menu.Choices.Hidden.Clear(); menu.PartsChanged(); Wait(600); say(all() == before, "all shown again: just as before");
+        // Dragged into Windows' snap bar: nothing of the overlay may float there, and it comes back as it was.
+        Func<int> seen = () => new[] { "handle", "middleHandle", "leftHandle" }.Count(n => Win.IsWindowVisible((IntPtr)get(n)));
+        ((Fold)get("usage")).Toggle(false); Wait(200); Snap.Pretend = () => true; Wait(600); say(seen() == 0 && !((Fold)get("usage")).IsOpen, "in the snap bar: the overlay and its menus are out of sight");
+        Snap.Pretend = () => false; Wait(600); say(seen() == 3 && all() == before, "let go: the overlay is back in its place"); Snap.Pretend = null;
+        var w = new Win.Rect { L = 200, T = 0, R = 1400, B = 800 }; var low = new Win.Rect { L = 200, T = 300, R = 1400, B = 1100 };
+        say(Snap.Hides(700, 12, w, 0, false, 1) && Snap.Hides(700, 320, low, 0, true, 1) && Snap.Hides(700, -1428, new Win.Rect { L = 200, T = -1440, R = 1400, B = -500 }, -1440, false, 1), "hides at the top of the screen or with the snap bar open, also on a screen above");
+        say(!Snap.Hides(700, 320, low, 0, false, 1) && !Snap.Hides(203, 400, low, 0, true, 1) && !Snap.Hides(1398, 20, w, 0, false, 1) && !Snap.Hides(700, 303, low, 0, true, 1), "stays for a normal drag and while resizing");
         me.Refresh(); long mb = me.PrivateMemorySize64 / 1048576;
         File.AppendAllText(o, (mb < 100 ? "ok   " : "FAIL ") + "uses " + mb + " MB of memory after all menus were open, " + idle.ToString("0.0") + "% of a core when idle\nok   end\n");
     }
@@ -102,6 +115,14 @@ static class WT
         Say(wins.Count == 3, "all three parts of the overlay show");
         if (wins.Count == 0) return;
         Resize(wins, 1500, 1100); Resize(wins, 1100, 1500); Resize(wins, 1500, 1250);
+        // Smaller and smaller: the words go first, then whole parts, but nothing may ever lie over something else.
+        foreach (int wide in new[] { 1500, 1200, 1050, 900, 800, 700, 600, 1500 })
+        {
+            Win.SetWindowPos(top, IntPtr.Zero, 0, 0, wide, 700, 0x16); Pump(900); Win.Rect f; Win.GetWindowRect(top, out f);
+            var parts = new List<Win.Rect>(); foreach (IntPtr h in wins) { Win.Rect r; Win.GetWindowRect(h, out r); if (r.T > -3000) parts.Add(r); } parts = parts.OrderBy(r => r.L).ToList();
+            bool isFine = true; for (int i = 0; i < parts.Count; i++) if (parts[i].L < f.L + 120 || parts[i].R > f.R - 138 || parts[i].R > f.R - 138 - 88 && parts[i].L < f.R - 138 - 12 || i > 0 && parts[i].L < parts[i - 1].R) isFine = false;
+            Say(isFine && (wide < 1500 || parts.Count == 3), "window " + wide + " wide: " + string.Join(" ", parts.Select(r => (r.L - f.L) + "-" + (r.R - f.L))) + ", nothing over anything");
+        }
         // Moved, not resized.
         Run(wins, "moved   ", i => Win.SetWindowPos(top, IntPtr.Zero, 100 + i * 5, 100 + i * 2, 0, 0, 0x15));
         for (int i = 0; i < 90 && !File.Exists("tried"); i++) Pump(500); // Meanwhile the overlay tries its own menus.

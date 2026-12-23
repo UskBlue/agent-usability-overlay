@@ -808,6 +808,55 @@ static class Win
     }
 }
 
+/// <summary>
+/// While a window is dragged to the top of the screen, Windows shows its snap bar and draws the window small, but still tells its full size.
+/// The overlay can't shrink along, so it is out of sight until the window is let go or dragged away from there.
+/// </summary>
+static class Snap
+{
+    struct Point { public int X, Y; }
+    struct Info { public int Size, Flags; public IntPtr Active, Focus, Capture, Menu, Moved, Caret; public Win.Rect Place; }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref Info info);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title);
+
+    /// <summary>For the tests: they can't drag with a real mouse.</summary>
+    internal static Func<bool> Pretend = null;
+
+    public static bool IsNow(IntPtr claude, Win.Rect frame, double scale)
+    {
+        if (Pretend != null) return Pretend();
+        uint pid;
+        var info = new Info { Size = Marshal.SizeOf(typeof(Info)) };
+        if (!GetGUIThreadInfo(Win.GetWindowThreadProcessId(claude, out pid), ref info) || (info.Flags & 2) == 0) return false;
+        var screen = new Win.Screen { Size = Marshal.SizeOf(typeof(Win.Screen)) };
+        Point p;
+        IntPtr was = Win.RealPixels();
+        bool isRead = GetCursorPos(out p) & Win.GetMonitorInfo(Win.MonitorFromWindow(claude, 2), ref screen);
+        Win.SetThreadDpiAwarenessContext(was);
+        return isRead && Hides(p.X, p.Y, frame, screen.All.T, IsBarShown(), scale);
+    }
+
+    /// <summary>For a window that is being dragged or resized.</summary>
+    internal static bool Hides(int x, int y, Win.Rect frame, int screenTop, bool isBarShown, double scale)
+    {
+        // At an edge of the window it is resized, not moved.
+        double edge = 8 * scale;
+        if (x < frame.L + edge || x > frame.R - edge || y < frame.T + edge && frame.T > screenTop || y > frame.B - edge) return false;
+        return isBarShown || y < screenTop + 40 * scale;
+    }
+
+    static bool IsBarShown()
+    {
+        for (IntPtr h = IntPtr.Zero; (h = FindWindowEx(IntPtr.Zero, h, "XamlExplorerHostIslandWindow", null)) != IntPtr.Zero; )
+        {
+            int cloaked;
+            if (Win.IsWindowVisible(h) && (Win.DwmGetWindowAttribute(h, 14, out cloaked, 4) != 0 || cloaked == 0)) return true;
+        }
+        return false;
+    }
+}
+
 class Theme
 {
     public Brush Back, Raised, Line, Text, Dim;
@@ -1134,6 +1183,12 @@ static class Draw
         return string.Join("|", shot.Waiting, shot.IsFresh, shot.IsBusy, isLit, isOpen, open == null ? "" : open.Color + open.Percent + open.Title);
     }
 
+    /// <summary>The thin dotted line between a button's words and its arrow.</summary>
+    public static UIElement Dots(Theme theme)
+    {
+        return new Line { X1 = 0.5, X2 = 0.5, Y1 = 1, Y2 = 23, Width = 1, Height = 24, Stroke = theme.Dim, Opacity = 0.75, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 1, 2 }, Margin = new Thickness(0, 0, 7, 0) };
+    }
+
     public static Border Pill(Snapshot shot, Theme theme, bool isLit, bool isOpen)
     {
         Chat open = shot.Open;
@@ -1159,13 +1214,14 @@ static class Draw
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         row.Children.Add(dial);
         var text = Text(words, ink, 12, shot.Waiting > 0);
-        text.Margin = new Thickness(6, 0, 6, 0);
+        text.Margin = new Thickness(6, 0, 7, 0);
         row.Children.Add(text);
+        row.Children.Add(Dots(theme));
         row.Children.Add(new System.Windows.Shapes.Path
         {
             Data = Geometry.Parse(isOpen ? "M0,3.5 L3.5,0 L7,3.5" : "M0,0 L3.5,3.5 L7,0"), Stroke = theme.Dim, StrokeThickness = 1.2, VerticalAlignment = VerticalAlignment.Center
         });
-        return new Border { Height = 26, Padding = new Thickness(9, 0, 9, 0), CornerRadius = new CornerRadius(7), Background = back, Child = row };
+        return new Border { Height = 26, Padding = new Thickness(9, 0, 8, 0), CornerRadius = new CornerRadius(7), BorderBrush = theme.Line, BorderThickness = new Thickness(1), Background = back, Child = row };
     }
 
     /// <summary>Slides the panel down out of the button and fades it in.</summary>
@@ -1317,7 +1373,7 @@ class Bar : Window
         menu.Choices = new Choices(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "choices.json"));
         var right = new StackPanel { Orientation = Orientation.Horizontal };
         logisticsSpot = Spot(right, 0, () => logistics.Toggle());
-        usageSpot = Spot(right, 4, () => usage.Toggle());
+        usageSpot = Spot(right, 6, () => usage.Toggle());
         Content = right;
         var centre = new StackPanel { Orientation = Orientation.Horizontal };
         walkSpot = Spot(centre, 0, StartWalk);
@@ -1344,7 +1400,7 @@ class Bar : Window
         var far = new StackPanel { Orientation = Orientation.Horizontal };
         syncSpot = Spot(far, 0, () => StartSync(false));
         syncArrow = Spot(far, 0, () => { menu.Asked = null; menu.IsOnPcs = false; syncMenu.Toggle(); });
-        dotSpot = Spot(far, 2, () => settings.Toggle());
+        dotSpot = Spot(far, 6, () => settings.Toggle());
         left.Content = far;
 
         logistics = new Fold("Claude logistics", logisticsSpot, true, () => Menus.Logistics(shot.Files, Theme.Current()), Redraw);
@@ -1430,7 +1486,8 @@ class Bar : Window
             }
             catch (Exception) { } // The timer below does the same within half a second, inside the net.
         };
-        foreach (uint ev in new uint[] { 0x0003, 0x0016, 0x0017 })
+        // 0x000B: a window was let go after a drag.
+        foreach (uint ev in new uint[] { 0x0003, 0x000B, 0x0016, 0x0017 })
             Win.SetWinEventHook(ev, ev, IntPtr.Zero, onEvent, 0, 0, 0);
         var follow = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         follow.Tick += delegate { claude = Win.FindClaude(); HearClaude(); Place(); ListenKeys(); };
@@ -1886,8 +1943,9 @@ class Bar : Window
             || Win.DwmGetWindowAttribute(claude, 9, out frame, 16) != 0
             || Win.DwmGetWindowAttribute(claude, 14, out cloaked, 4) == 0 && cloaked != 0) { watch.Target = IntPtr.Zero; SetShown(false); return; }
         watch.Target = claude;
-        SetShown(true);
         double scale = Win.GetDpiForWindow(claude) / 96.0;
+        if (Snap.IsNow(claude, frame, scale)) { SetShown(false); return; }
+        SetShown(true);
         Func<double, int> px = v => (int)Math.Round(v * scale);
         int y = frame.T + px(22), gap = px(8), wide = frame.R - frame.L;
         // Windows' three buttons take 46 pixels each; the app's own reach about 300 in from the left.
@@ -2020,6 +2078,7 @@ static class Program
             row.Children.Add(Menus.MainPart(Menus.SyncIcon(true, theme), "", theme, false));
             row.Children.Add(Menus.ArrowPart(theme, false, false));
             row.Children.Add(Menus.Whole(Menus.SettingsIcon(false, theme), "", theme, false));
+            foreach (Panel line in new[] { row, pills }) foreach (Border b in line.Children) if (b.CornerRadius.TopLeft > 0) b.Margin = new Thickness(8, 0, 0, 0);
             Save(page, args[1]);
             return;
         }
