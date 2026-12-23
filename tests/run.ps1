@@ -8,7 +8,7 @@ $net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"; $names = 'ClaudeUsage
 Copy-Item "$app\*.cs", "$app\build.ps1", "$app\app.manifest" "$play\build"
 & "$play\build\build.ps1"; if ($LASTEXITCODE) { 'The overlay does not build.'; exit 1 }
 $q = Start-Process "$play\build\ClaudeUsage.exe" -ArgumentList '--sample', "`"$play\sample.png`"" -PassThru; [void]$q.Handle
-$refs = 'WPF\PresentationFramework', 'WPF\PresentationCore', 'WPF\WindowsBase', 'WPF\UIAutomationClient', 'WPF\UIAutomationTypes', 'System.Xaml', 'System.Web.Extensions', 'System.IO.Compression', 'System.IO.Compression.FileSystem' | ForEach-Object { "`"/r:$net\$_.dll`"" }
+$refs = 'WPF\PresentationFramework', 'WPF\PresentationCore', 'WPF\WindowsBase', 'WPF\UIAutomationClient', 'WPF\UIAutomationTypes', 'WPF\UIAutomationProvider', 'System.Xaml', 'System.Web.Extensions', 'System.IO.Compression', 'System.IO.Compression.FileSystem' | ForEach-Object { "`"/r:$net\$_.dll`"" }
 $src = $names | ForEach-Object { "`"$app\$_.cs`"" }
 # {0} is the test's own empty folder.
 $all = @(@(

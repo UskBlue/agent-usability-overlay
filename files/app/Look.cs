@@ -74,6 +74,17 @@ class Look
         return look;
     }
 
+    /// <summary>Claude's own page is as wide as the window, and any other site is not Claude's.</summary>
+    static bool IsApp(AutomationElement page, System.Windows.Rect r, Win.Rect frame, double scale)
+    {
+        if (!r.IsEmpty && r.Width > 3 && r.Width < frame.R - frame.L - 60 * scale) return false;
+        Uri at;
+        string address;
+        try { address = page.GetCurrentPropertyValue(ValuePattern.ValueProperty) as string ?? ""; }
+        catch (ElementNotAvailableException) { return false; }
+        return !Uri.TryCreate(address, UriKind.Absolute, out at) || !at.Scheme.StartsWith("http", StringComparison.Ordinal) || at.Host == "claude.ai" || at.Host.EndsWith(".claude.ai", StringComparison.Ordinal);
+    }
+
     void Walk(AutomationElement parent, CacheRequest ask, Win.Rect frame, double scale, ref int left)
     {
         if (left-- <= 0) return;
@@ -97,6 +108,8 @@ class Look
                     Taken.Add(new Span((int)r.Left - frame.L, (int)Math.Ceiling(r.Right) - frame.L));
             }
             if (isSolid) continue;
+            // The built-in browser keeps its pages in the same window, at the top left also while it is closed.
+            if (type == ControlType.Document && !IsApp(kid, r, frame, scale)) continue;
             if (type == ControlType.Document && k.Name != "") IsRead = true;
             if (isSized && (type == ControlType.Document || type == ControlType.Group || type == ControlType.ToolBar)) Name(k.Name);
             // Messages scroll by underneath, also behind the title bar: their words and buttons are no part of it.

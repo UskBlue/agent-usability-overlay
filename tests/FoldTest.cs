@@ -1,4 +1,20 @@
 using System; using System.Diagnostics; using System.IO; using System.Reflection; using System.Runtime.InteropServices; using System.Text; using System.Windows; using System.Windows.Controls; using System.Windows.Interop; using System.Windows.Media; using System.Windows.Threading;
+/// <summary>Tells Windows it is a web page with this address, as the pages inside the Claude window do.</summary>
+class Page : Canvas
+{
+    public string Address;
+    public Page(string address, params int[] icons) { Address = address; foreach (int x in icons) { var b = new Button { Content = "icon", Width = 32, Height = 26 }; SetLeft(b, x); SetTop(b, 8); Children.Add(b); } }
+    protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() { return new Peer(this); }
+    class Peer : System.Windows.Automation.Peers.FrameworkElementAutomationPeer, System.Windows.Automation.Provider.IValueProvider
+    {
+        public Peer(Page p) : base(p) { }
+        protected override System.Windows.Automation.Peers.AutomationControlType GetAutomationControlTypeCore() { return System.Windows.Automation.Peers.AutomationControlType.Document; }
+        protected override string GetNameCore() { return "page"; }
+        public override object GetPattern(System.Windows.Automation.Peers.PatternInterface p) { return p == System.Windows.Automation.Peers.PatternInterface.Value ? this : base.GetPattern(p); }
+        public bool IsReadOnly { get { return true; } } public string Value { get { return ((Page)Owner).Address; } } public void SetValue(string v) { }
+    }
+}
+
 // Runs on a desktop of its own that is never shown, so nothing appears on the person's screen.
 static class F3
 {
@@ -46,7 +62,7 @@ static class F3
         log = new StreamWriter(a[1]);
         if (a[0] == "throw") return Throw();
         if (a[0] == "hung") { var hc = new WC { proc = wp, name = "HungOne" }; RegisterClass(ref hc); CreateWindowEx(0, "HungOne", "hung", 0x10CF0000, 100, 100, 800, 600, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero); System.Threading.Thread.Sleep(14000); return 0; }
-        try { if (a[0] == "fold") Folds(); else if (a[0] == "win") Wins(); else if (a[0] == "scroll") Scrolls(); else Looks(a[1]); } catch (Exception e) { Is(false, e.ToString()); }
+        try { if (a[0] == "fold") Folds(); else if (a[0] == "win") Wins(); else if (a[0] == "scroll") { Scrolls(); Pages(); } else Looks(a[1]); } catch (Exception e) { Is(false, e.ToString()); }
         return bad;
     }
 
@@ -122,6 +138,26 @@ static class F3
             string s = string.Join(",", look.Taken.ConvertAll(p => p.L + "-" + p.R)); if (first == null) { first = s; Is(look.Taken.Count == 2, "the two icons count, the chat behind them does not: " + s); } else if (s != first) { if (other++ == 0) Say("     scrolled " + y + ": " + s); }
         }
         Is(other == 0, "the same icons however far the chat is scrolled (" + other + " times others)");
+    }
+
+    // The built-in browser keeps its pages in the same window, also hidden ones: their buttons are not in the title bar.
+    static void Pages()
+    {
+        Func<Page[], string> look = pages =>
+        {
+            var all = new Grid(); foreach (Page p in pages) all.Children.Add(p);
+            var w = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowActivated = false, Width = 900, Height = 500, Left = 50, Top = 50, Content = all }; w.Show(); Pump(200);
+            IntPtr h = new WindowInteropHelper(w).Handle; Win.Rect frame = R(h); double scale = Win.GetDpiForWindow(h) / 96.0; Look l = null;
+            var t = new System.Threading.Thread(() => l = Look.At(h, frame, scale)); t.Start(); while (t.IsAlive) Pump(5); w.Close();
+            return l.IsRead + " " + string.Join(",", l.Taken.ConvertAll(s => s.L + "-" + s.R));
+        };
+        Func<string, Page> small = a => new Page(a, 200, 300) { Width = 500, Height = 300, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        string app = "https://claude.ai/epitaxy/x", one = look(new[] { new Page(app, 60, 600) });
+        Is(one == "True 60-92,600-632", "Claude's own page: its icons count: " + one);
+        Is(look(new[] { new Page("", 60, 600) }) == one, "also when it does not tell its address");
+        Is(look(new[] { new Page(app, 60, 600), small("https://example.com/x") }) == one, "a small page of the built-in browser on top does not");
+        Is(look(new[] { new Page(app, 60, 600), new Page("https://example.com/x", 200, 300) }) == one, "nor one as big as the window");
+        Is(look(new[] { new Page(app, 60, 600), small("https://claude.ai/share/x") }) == one, "nor a small one from claude.ai");
     }
 
     static void Looks(string o)
