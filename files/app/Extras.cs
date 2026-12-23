@@ -26,6 +26,8 @@ class SavePoint
 {
     public string File, Label;
     public DateTime At;
+    /// <summary>The files in a copy just made, with their size and time then.</summary>
+    readonly Dictionary<string, string> held = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
     const int Most = 8;
     const long BiggestFile = 100L * 1024 * 1024, BiggestFolder = 1024L * 1024 * 1024;
@@ -56,15 +58,67 @@ class SavePoint
             string big = Environment.GetFolderPath(kind);
             if (big != "" && (big + "\\").StartsWith(full, StringComparison.OrdinalIgnoreCase)) throw new Trouble("This chat's folder is not a project folder");
         }
-        if ((Root + "\\").StartsWith(full, StringComparison.OrdinalIgnoreCase)) throw new Trouble("This chat's folder is not a project folder");
+        if (full.Equals(Path.GetPathRoot(full).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) throw new Trouble("This chat's folder is not a project folder");
+        if ((Root + "\\").StartsWith(full, StringComparison.OrdinalIgnoreCase) || full.StartsWith(Root + "\\", StringComparison.OrdinalIgnoreCase)) throw new Trouble("This chat's folder is not a project folder");
         return full;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
+    struct Found
+    {
+        public uint Attributes; public long Made, Used, Written; public uint SizeHigh, SizeLow, Tag, Other;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string ShortName;
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindFirstFileW(string path, out Found found);
+    [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr find);
+
+    /// <summary>A symbolic link or junction. Files of OneDrive and the like have the same mark but are the person's own.</summary>
+    static bool IsLink(string path)
+    {
+        Found found;
+        IntPtr find = FindFirstFileW(path, out found);
+        if (find == new IntPtr(-1)) return false;
+        FindClose(find);
+        return (found.Attributes & (uint)FileAttributes.ReparsePoint) != 0 && (found.Tag & 0x20000000) != 0;
+    }
+
+    /// <summary>The path goes through a link, so it is really a file somewhere else.</summary>
+    internal static bool HasLink(string root, string path)
+    {
+        for (string p = path; p.Length > root.Length; p = Path.GetDirectoryName(p)) if (IsLink(p)) return true;
+        return false;
+    }
+
+    static string Stamp(FileInfo f) { return f.Length + " " + f.LastWriteTimeUtc.Ticks; }
+
+    /// <summary>Whether this file, as it is now, is in the copy just made, so it can be written over.</summary>
+    internal bool Holds(string at, string path) { string stamp; return held.TryGetValue(at, out stamp) && stamp == Stamp(new FileInfo(path)); }
+
+    static void Remove(string path) { try { System.IO.File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+
+    /// <summary>Takes the room on the disk first, so a full disk does not leave half a file.</summary>
+    internal static void Write(string to, byte[] data)
+    {
+        bool isNew = !System.IO.File.Exists(to), isOpen = false;
+        try
+        {
+            using (var f = new FileStream(to, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read))
+            {
+                isOpen = true;
+                if (data.Length > f.Length) f.SetLength(data.Length);
+                f.Write(data, 0, data.Length);
+                f.SetLength(data.Length);
+            }
+        }
+        catch (IOException) { if (isNew && isOpen) Remove(to); throw; }
     }
 
     static IEnumerable<FileInfo> Walk(DirectoryInfo dir)
     {
-        foreach (FileInfo f in dir.GetFiles()) if ((f.Attributes & FileAttributes.ReparsePoint) == 0) yield return f;
+        foreach (FileInfo f in dir.GetFiles()) if ((f.Attributes & FileAttributes.ReparsePoint) == 0 || !IsLink(f.FullName)) yield return f;
         foreach (DirectoryInfo d in dir.GetDirectories())
-            if ((d.Attributes & FileAttributes.ReparsePoint) == 0 && !Skipped.Contains(d.Name, StringComparer.OrdinalIgnoreCase))
+            if (((d.Attributes & FileAttributes.ReparsePoint) == 0 || !IsLink(d.FullName)) && !Skipped.Contains(d.Name, StringComparer.OrdinalIgnoreCase))
                 foreach (FileInfo f in Walk(d)) yield return f;
     }
 
@@ -83,32 +137,42 @@ class SavePoint
             List<FileInfo> files;
             try { files = Walk(new DirectoryInfo(root)).ToList(); }
             catch (UnauthorizedAccessException) { throw new Trouble("Windows doesn't let me read all of this folder"); }
+            catch (PathTooLongException) { throw new Trouble("A file path in this folder is too long to save"); }
             if (files.Sum(f => f.Length > BiggestFile ? 0 : f.Length) > BiggestFolder) throw new Trouble("This folder is over 1 GB, too big to save");
             string place = Place(root);
             Directory.CreateDirectory(place);
+            foreach (string half in Directory.GetFiles(place, "*.tmp")) Remove(half); // The overlay was closed while it saved.
             DateTime now = DateTime.Now;
             string name = Path.Combine(place, now.ToString("yyyy-MM-dd HH.mm.ss.fff", CultureInfo.InvariantCulture) + (label == "" ? "" : " " + label));
             var left = new List<string>();
-            using (var zip = new ZipArchive(new FileStream(name + ".tmp", FileMode.Create), ZipArchiveMode.Create, false, Encoding.UTF8))
+            var made = new SavePoint { File = name + ".zip", Label = label, At = now };
+            try
+            {
+                using (var to = new FileStream(name + ".tmp", FileMode.Create))
+                using (var zip = new ZipArchive(to, ZipArchiveMode.Create, false, Encoding.UTF8))
                 foreach (FileInfo f in files)
                 {
                     string at = f.FullName.Substring(root.Length).Replace('\\', '/');
                     byte[] data = null;
-                    if (f.Length <= BiggestFile) try { data = Read(f.FullName); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                    string stamp = "";
+                    try { f.Refresh(); stamp = Stamp(f); if (f.Length <= BiggestFile) data = Read(f.FullName); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                     if (data == null) { left.Add(at); continue; }
+                    made.held[at] = stamp;
                     ZipArchiveEntry e = zip.CreateEntry(at, CompressionLevel.Fastest);
                     if (f.LastWriteTime.Year >= 1980 && f.LastWriteTime.Year < 2100) e.LastWriteTime = f.LastWriteTime;
                     using (Stream s = e.Open()) s.Write(data, 0, data.Length);
                 }
+            }
+            catch (Exception) { Remove(name + ".tmp"); throw; }
             if (left.Count > 0) System.IO.File.WriteAllLines(name + ".left-out.txt", left);
             System.IO.File.Move(name + ".tmp", name + ".zip");
             foreach (SavePoint old in List(folder).Skip(Most))
-                if (keep == null || !old.File.Equals(keep, StringComparison.OrdinalIgnoreCase))
+                if (old.File != made.File && (keep == null || !old.File.Equals(keep, StringComparison.OrdinalIgnoreCase)))
                 {
-                    System.IO.File.Delete(old.File);
-                    System.IO.File.Delete(LeftOut(old.File));
+                    Remove(old.File);
+                    Remove(LeftOut(old.File));
                 }
-            return new SavePoint { File = name + ".zip", Label = label, At = now };
+            return made;
         }
     }
 
@@ -118,7 +182,10 @@ class SavePoint
     public static List<SavePoint> List(string folder)
     {
         var all = new List<SavePoint>();
-        if (string.IsNullOrEmpty(folder) || !Directory.Exists(Place(folder))) return all;
+        try { if (string.IsNullOrEmpty(folder) || !Directory.Exists(Place(folder))) return all; }
+        catch (ArgumentException) { return all; } // Not a folder of this PC.
+        catch (NotSupportedException) { return all; }
+        catch (PathTooLongException) { return all; }
         foreach (string file in Directory.GetFiles(Place(folder), "*.zip"))
         {
             string name = Path.GetFileNameWithoutExtension(file);
@@ -126,16 +193,18 @@ class SavePoint
             if (name.Length >= 23 && DateTime.TryParseExact(name.Substring(0, 23), "yyyy-MM-dd HH.mm.ss.fff", CultureInfo.InvariantCulture, DateTimeStyles.None, out at))
                 all.Add(new SavePoint { File = file, At = at, Label = name.Substring(23).Trim() });
         }
-        return all.OrderByDescending(s => s.At).ToList();
+        // By when they were written: the clock on the wall goes back in autumn and on a journey.
+        return all.OrderByDescending(s => System.IO.File.GetLastWriteTimeUtc(s.File)).ThenByDescending(s => s.At).ToList();
     }
 
-    /// <summary>The full path of a file from a zip, or null when it would land outside the folder.</summary>
+    /// <summary>The full path of a file from a zip, or null when it would land outside the folder or under another name.</summary>
     internal static string Inside(string root, string at)
     {
         try
         {
             string full = Path.GetFullPath(Path.Combine(root, at.Replace('/', '\\')));
-            return full.StartsWith(root, StringComparison.OrdinalIgnoreCase) && full.Length > root.Length && at.IndexOf(':') < 0 ? full : null;
+            // Windows drops dots and spaces at the end of a name, so ".claude./x" would become ".claude/x".
+            return full.Equals(root + at.Replace('/', '\\'), StringComparison.OrdinalIgnoreCase) && full.Length > root.Length && at.IndexOf(':') < 0 && at.IndexOf('\\') < 0 ? full : null;
         }
         catch (ArgumentException) { return null; }
         catch (NotSupportedException) { return null; }
@@ -156,15 +225,25 @@ class SavePoint
             {
                 then.Add(e.FullName);
                 string to = Inside(root, e.FullName);
-                if (to == null) { failed++; continue; }
+                if (to == null || HasLink(root, to)) { failed++; continue; }
                 try
                 {
                     byte[] data = Bytes(e);
-                    if (System.IO.File.Exists(to) && Read(to).SequenceEqual(data)) continue;
+                    bool isThere = System.IO.File.Exists(to);
+                    if (isThere && Read(to).SequenceEqual(data)) continue;
+                    // Not in the copy just made (over 100 MB, in use, or changed since): what is there is the only one.
+                    if (isThere && !now.Holds(e.FullName, to)) { failed++; continue; }
                     Directory.CreateDirectory(Path.GetDirectoryName(to));
-                    System.IO.File.WriteAllBytes(to, data);
-                    System.IO.File.SetLastWriteTime(to, e.LastWriteTime.LocalDateTime);
+                    bool isLocked = isThere && (System.IO.File.GetAttributes(to) & FileAttributes.ReadOnly) != 0;
+                    if (isLocked) System.IO.File.SetAttributes(to, System.IO.File.GetAttributes(to) & ~FileAttributes.ReadOnly);
+                    try
+                    {
+                        Write(to, data);
+                        System.IO.File.SetLastWriteTime(to, e.LastWriteTime.LocalDateTime);
+                    }
+                    finally { if (isLocked) System.IO.File.SetAttributes(to, System.IO.File.GetAttributes(to) | FileAttributes.ReadOnly); }
                 }
+                catch (InvalidDataException) { failed++; }
                 catch (IOException) { failed++; }
                 catch (UnauthorizedAccessException) { failed++; }
             }
@@ -173,7 +252,15 @@ class SavePoint
         using (ZipArchive safe = ZipFile.OpenRead(now.File))
             foreach (ZipArchiveEntry e in safe.Entries)
                 if (!then.Contains(e.FullName))
-                    try { System.IO.File.Delete(Inside(root, e.FullName)); }
+                    try
+                    {
+                        string to = Inside(root, e.FullName);
+                        if (to == null || HasLink(root, to)) { failed++; continue; }
+                        if (!System.IO.File.Exists(to)) continue;
+                        if (!now.Holds(e.FullName, to)) { failed++; continue; }
+                        System.IO.File.SetAttributes(to, System.IO.File.GetAttributes(to) & ~FileAttributes.ReadOnly);
+                        System.IO.File.Delete(to);
+                    }
                     catch (IOException) { failed++; }
                     catch (UnauthorizedAccessException) { failed++; }
         return failed;
@@ -194,8 +281,7 @@ class Sync
     public Sync(string file)
     {
         this.file = file;
-        object map = null;
-        try { map = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.DeserializeObject(File.ReadAllText(file)); } catch { }
+        object map = Settings.Read(file);
         foreach (var pair in map as Dictionary<string, object> ?? new Dictionary<string, object>())
         {
             var link = new Link { Url = Reader.Str(pair.Value, "url") };
@@ -207,12 +293,19 @@ class Sync
     void Save()
     {
         var map = links.ToDictionary(l => l.Key, l => (object)new Dictionary<string, object> { { "url", l.Value.Url }, { "files", l.Value.Files } });
-        try { File.WriteAllText(file, new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(map)); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        Settings.Write(file, map);
     }
 
-    static string Key(string folder) { return Path.GetFullPath(folder).TrimEnd('\\'); }
+    static string Key(string folder)
+    {
+        try { return Path.GetFullPath(folder).TrimEnd('\\'); }
+        catch (ArgumentException) { return folder; } // Not a folder of this PC.
+        catch (NotSupportedException) { return folder; }
+        catch (PathTooLongException) { return folder; }
+    }
+
+    /// <summary>In a worktree, as Claude makes them, .git is a file.</summary>
+    public static bool UsesGit(string folder) { string git = Path.Combine(folder, ".git"); return Directory.Exists(git) || File.Exists(git); }
 
     /// <summary>Owner, project and branch out of a GitHub link; null when it is not one.</summary>
     public static string[] Parse(string url)
@@ -235,7 +328,7 @@ class Sync
     static string Sum(byte[] data) { using (var sha = SHA1.Create()) return Convert.ToBase64String(sha.ComputeHash(data)); }
 
     /// <summary>Settings that make Claude run or connect to things are not taken from a download.</summary>
-    static bool IsUnsafe(string at) { return Regex.IsMatch(at, "(^|/)(\\.claude/(settings[^/]*\\.json|hooks/.*)|\\.mcp\\.json)$", RegexOptions.IgnoreCase) || Regex.IsMatch(at, "(^|/)\\.git/", RegexOptions.IgnoreCase); }
+    static bool IsUnsafe(string at) { return Regex.IsMatch(at, "(^|/)(\\.claude/(settings[^/]*\\.json|hooks/.*)|\\.mcp\\.json)$", RegexOptions.IgnoreCase) || Regex.IsMatch(at, "(^|/)\\.git(/|$)", RegexOptions.IgnoreCase); }
 
     public static byte[] Download(string[] repo)
     {
@@ -255,7 +348,7 @@ class Sync
                 for (int n; (n = s.Read(part, 0, part.Length)) > 0;)
                 {
                     m.Write(part, 0, n);
-                    if (m.Length > MostBytes) throw new Trouble("That project is over 300 MB, too big for this button");
+                    if (m.Length > MostBytes) throw new Trouble("That project is over 300 MB, too big for the overlay");
                 }
                 return m.ToArray();
             }
@@ -273,7 +366,7 @@ class Sync
     public Outcome Run(string folder, bool takeAll, Func<string[], byte[]> download)
     {
         string root = SavePoint.Check(folder);
-        if (Directory.Exists(root + ".git")) throw new Trouble("This folder uses Git itself");
+        if (UsesGit(root)) throw new Trouble("This folder uses Git itself");
         string[] repo = Parse(UrlFor(folder));
         if (repo == null) throw new Trouble("Paste a GitHub link first");
         Link link = links[Key(folder)];
@@ -289,8 +382,8 @@ class Sync
                     int cut = e.FullName.IndexOf('/'); // GitHub puts all in one folder, named after the project.
                     if (cut < 0 || e.FullName.EndsWith("/")) continue;
                     string at = e.FullName.Substring(cut + 1), to = SavePoint.Inside(root, at);
-                    if (to == null || IsUnsafe(at)) { done.Unsafe.Add(at); continue; }
-                    there.Add(at);
+                    if (!there.Add(at)) continue; // Two names that are one file on Windows.
+                    if (to == null || IsUnsafe(at) || SavePoint.HasLink(root, to)) { done.Unsafe.Add(at); continue; }
                     byte[] data = SavePoint.Bytes(e);
                     string sum = Sum(data), last;
                     known.TryGetValue(at, out last);
@@ -298,13 +391,16 @@ class Sync
                     {
                         // Deleted here on purpose, and the same on GitHub since: it stays deleted.
                         if (last == sum && !takeAll) continue;
-                        write[at] = data; done.New++;
+                        write[at] = data;
                         continue;
                     }
-                    string mine = Sum(SavePoint.Read(to));
+                    string mine;
+                    try { mine = Sum(SavePoint.Read(to)); }
+                    catch (IOException) { done.Failed++; continue; }
+                    catch (UnauthorizedAccessException) { done.Failed++; continue; }
                     if (mine == sum) { known[at] = sum; continue; }
                     if (mine != last && !takeAll) { done.Kept.Add(at); continue; }
-                    write[at] = data; done.Changed++;
+                    write[at] = data;
                 }
         }
         catch (InvalidDataException) { throw new Trouble("The download was broken. Nothing was changed"); }
@@ -313,22 +409,37 @@ class Sync
         foreach (string at in known.Keys.Where(k => !there.Contains(k)).ToList())
         {
             string to = SavePoint.Inside(root, at);
-            if (to != null && File.Exists(to) && Sum(SavePoint.Read(to)) == known[at]) { gone.Add(at); done.Removed++; }
-            else known.Remove(at);
+            try
+            {
+                if (to != null && !SavePoint.HasLink(root, to) && File.Exists(to) && Sum(SavePoint.Read(to)) == known[at]) gone.Add(at);
+                else known.Remove(at);
+            }
+            catch (IOException) { done.Failed++; }
+            catch (UnauthorizedAccessException) { done.Failed++; }
         }
-        if (write.Count + gone.Count > 0) SavePoint.Save(folder, "before sync");
+        SavePoint safe = write.Count + gone.Count > 0 ? SavePoint.Save(folder, "before sync") : null;
         foreach (var pair in write)
             try
             {
-                string to = SavePoint.Inside(root, pair.Key);
+                string to = SavePoint.Inside(root, pair.Key), last;
+                bool isThere = File.Exists(to);
+                known.TryGetValue(pair.Key, out last);
+                // Looked at again, as saving takes a while. The person's own version only goes when the save point has it.
+                if (isThere && Sum(SavePoint.Read(to)) != last && !(takeAll && safe.Holds(pair.Key, to))) { done.Kept.Add(pair.Key); continue; }
                 Directory.CreateDirectory(Path.GetDirectoryName(to));
-                File.WriteAllBytes(to, pair.Value);
+                SavePoint.Write(to, pair.Value);
                 known[pair.Key] = Sum(pair.Value);
+                if (isThere) done.Changed++; else done.New++;
             }
             catch (IOException) { done.Failed++; }
             catch (UnauthorizedAccessException) { done.Failed++; }
         foreach (string at in gone)
-            try { File.Delete(SavePoint.Inside(root, at)); known.Remove(at); }
+            try
+            {
+                string to = SavePoint.Inside(root, at);
+                if (File.Exists(to) && Sum(SavePoint.Read(to)) == known[at]) { File.Delete(to); done.Removed++; }
+                known.Remove(at);
+            }
             catch (IOException) { done.Failed++; }
             catch (UnauthorizedAccessException) { done.Failed++; }
         lock (links) { link.Files = known; Save(); }
@@ -346,16 +457,22 @@ class OwnButton
 /// <summary>Key combinations that work while Claude is in front.</summary>
 class Keys
 {
-    public static readonly string[] Actions = { "GalleryWalk", "Continue with New", "Save point", "Sync", "Logistics", "Usage", "My button 1", "My button 2", "My button 3" };
+    public static readonly string[] Actions = { "GalleryWalk", "Continue with New", "Save point", "Sync", "Logistics", "Usage", "My overlay button 1", "My overlay button 2", "My overlay button 3" };
     /// <summary>Ctrl+Alt with digits, E or M types signs like @ and € on many keyboards, so those are not used here.</summary>
     static readonly string[] First = { "Ctrl+Alt+G", "Ctrl+Alt+N", "Ctrl+Alt+S", "Ctrl+Alt+Y", "Ctrl+Alt+L", "Ctrl+Alt+U", "Ctrl+Shift+F1", "Ctrl+Shift+F2", "Ctrl+Shift+F3" };
 
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h, int id);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr none);
+    [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ToUnicodeEx(uint key, uint scan, byte[] held, StringBuilder text, int size, uint flags, IntPtr layout);
 
     public readonly Dictionary<string, string> Chosen = new Dictionary<string, string>();
     /// <summary>Those another app has already.</summary>
     public readonly HashSet<string> Taken = new HashSet<string>();
+    /// <summary>Those that type a letter or sign on this keyboard, as AltGr+S does in Polish. They are left alone.</summary>
+    public readonly HashSet<string> Typing = new HashSet<string>();
+    IntPtr layout;
     /// <summary>True while a new combination is being pressed.</summary>
     public bool IsPaused;
     bool isOn;
@@ -364,7 +481,7 @@ class Keys
     {
         for (int i = 0; i < Actions.Length; i++)
         {
-            string v = Reader.Get(map, Actions[i]) as string;
+            string v = (Reader.Get(map, Actions[i]) ?? Reader.Get(map, Actions[i].Replace("My overlay", "My"))) as string; // Their name in the first version.
             Chosen[Actions[i]] = v != null && (v == "" || Parse(v) != null) ? v : First[i];
         }
     }
@@ -396,17 +513,31 @@ class Keys
     /// <summary>"D1" is what Windows calls the 1 key.</summary>
     public static string Show(string combo) { return combo == "" ? "off" : Regex.Replace(combo, "D([0-9])$", "$1"); }
 
+    /// <summary>Windows sends AltGr as Ctrl+Alt, so such a key would be taken away from someone who is writing.</summary>
+    internal static bool IsTyping(uint[] key, IntPtr layout)
+    {
+        if ((key[0] & 3) != 3) return false;
+        var held = new byte[256];
+        held[0x11] = held[0x12] = 0x80;
+        if ((key[0] & 4) != 0) held[0x10] = 0x80;
+        return ToUnicodeEx(key[1], 0, held, new StringBuilder(8), 8, 4, layout) != 0; // 4: leaves a half-typed accent as it is.
+    }
+
     public void Listen(IntPtr h, bool on)
     {
         on = on && !IsPaused;
-        if (on == isOn) return;
+        IntPtr now = on ? GetKeyboardLayout(GetWindowThreadProcessId(Win.GetForegroundWindow(), IntPtr.Zero)) : layout;
+        if (on == isOn && now == layout) return;
+        if (on && isOn) for (int i = 0; i < Actions.Length; i++) UnregisterHotKey(h, i + 1); // Another keyboard language was picked.
         isOn = on;
-        if (on) Taken.Clear();
+        layout = now;
+        if (on) { Taken.Clear(); Typing.Clear(); }
         for (int i = 0; i < Actions.Length; i++)
         {
             if (!on) { UnregisterHotKey(h, i + 1); continue; }
             uint[] key = Parse(Chosen[Actions[i]]);
-            if (key != null && !RegisterHotKey(h, i + 1, key[0] | 0x4000, key[1])) Taken.Add(Actions[i]);
+            if (key != null && IsTyping(key, layout)) Typing.Add(Actions[i]);
+            else if (key != null && !RegisterHotKey(h, i + 1, key[0] | 0x4000, key[1])) Taken.Add(Actions[i]);
         }
     }
 
@@ -479,7 +610,7 @@ static partial class Menus
         if (chat == null || string.IsNullOrEmpty(chat.Folder)) return Frame(all, 340, theme);
         List<SavePoint> saves;
         try { saves = SavePoint.List(chat.Folder); } catch (IOException) { saves = new List<SavePoint>(); }
-        if (saves.Count == 0) all.Children.Add(Gap(Draw.Text("None yet. The button saves a copy of the whole project.", theme.Dim, 11), 5));
+        if (saves.Count == 0) all.Children.Add(Gap(Draw.Text("None yet. This overlay button saves a copy of the whole project.", theme.Dim, 11), 5));
         var list = new StackPanel();
         foreach (SavePoint each in saves)
         {
@@ -499,14 +630,48 @@ static partial class Menus
         return Frame(all, 340, theme);
     }
 
+    static UIElement SyncTabs(MenuState state, Theme theme)
+    {
+        var tabs = new StackPanel { Orientation = Orientation.Horizontal };
+        tabs.Children.Add(Tab("Sync", !state.IsOnPcs, theme, delegate { state.IsOnPcs = false; state.Asked = null; state.Changed(); }));
+        tabs.Children.Add(Tab("My PCs", state.IsOnPcs, theme, delegate { state.IsOnPcs = true; state.Asked = null; state.PcWords = ""; state.Changed(); }));
+        return tabs;
+    }
+
+    /// <summary>The Sync arrows, with a red dot at the top right when there is a new version.</summary>
+    public static UIElement SyncIcon(bool hasNew, Theme theme)
+    {
+        var icon = new Grid();
+        icon.Children.Add(Arrows(theme.Text));
+        if (hasNew) icon.Children.Add(new System.Windows.Shapes.Ellipse { Width = 6, Height = 6, Fill = Draw.Of(Red), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -2, -4, 0) });
+        return icon;
+    }
+
     public static UIElement SyncMenu(MenuState state, Chat chat, Sync sync, Theme theme)
     {
         var all = new StackPanel();
         string folder = chat == null || string.IsNullOrEmpty(chat.Folder) ? null : chat.Folder;
-        all.Children.Add(Draw.Text(folder == null ? "Open a Code chat first" : "Sync from GitHub: " + Path.GetFileName(folder.TrimEnd('\\')), theme.Text, 12, true));
-        if (folder == null) return Frame(all, 340, theme);
         string typed = sync.UrlFor(folder);
-        all.Children.Add(LineBox("GitHub link", typed, 300, theme, v => typed = v, delegate { if (typed.Trim() == "" || Sync.Parse(typed) != null) sync.SetUrl(folder, typed); }));
+        if (Sync.Parse(typed) == null) typed = Update.Home;
+        bool isHome = Update.IsHome(typed);
+        all.Children.Add(SyncTabs(state, theme));
+        if (state.HasNew) all.Children.Add(Gap(Row(Draw.Text("The latest version of the overlay is ready", theme.Text, 12, true), Small("Update", Draw.Of(Blue), delegate { state.UpdateNow(); })), 10));
+        Choices c = state.Choices;
+        if (c != null)
+        {
+            all.Children.Add(Gap(Row(Draw.Text("Auto sync", theme.Text, 12), Small(c.IsAutoSync ? "On" : "Off", c.IsAutoSync ? Draw.Of(Blue) : theme.Dim, delegate
+            {
+                c.IsAutoSync = !c.IsAutoSync;
+                c.Save();
+                if (c.IsAutoSync && state.HasNew) state.UpdateNow(); else state.Changed();
+            })), 11));
+            all.Children.Add(Wrapped(c.IsAutoSync ? "Each time you open Claude, the latest version of the overlay is installed by itself." : "Turn it on to get the latest version of the overlay by itself each time you open Claude.", theme.Dim));
+            all.Children.Add(Gap(new Border { Height = 1, Background = theme.Line }, 11));
+        }
+        all.Children.Add(Gap(Draw.Text(isHome ? "Sync the overlay" : "Sync from GitHub: " + Path.GetFileName(folder.TrimEnd('\\')), theme.Text, 12, true), 10));
+        // The link of the buttons is what a project without its own link has, so it is never kept for one.
+        Action keep = delegate { if (folder != null && (typed.Trim() == "" || Sync.Parse(typed) != null)) sync.SetUrl(folder, Update.IsHome(typed) ? "" : typed); };
+        all.Children.Add(LineBox("GitHub link", typed, 300, theme, v => typed = v, keep));
         Sync.Outcome last = state.SyncedFolder == folder ? state.Synced : null;
         if (state.SyncedFolder == folder && state.SyncWords != "") all.Children.Add(Gap(Wrapped(state.SyncWords, theme.Text), 9));
         if (last != null && last.Kept.Count > 0)
@@ -522,11 +687,12 @@ static partial class Menus
         if (last != null && last.Unsafe.Count > 0) all.Children.Add(Gap(Wrapped("Left out for safety: " + string.Join(", ", last.Unsafe.Take(5)), theme.Dim), 6));
         all.Children.Add(Go("Sync now", delegate
         {
-            if (Sync.Parse(typed) == null) { state.SyncedFolder = folder; state.Synced = null; state.SyncWords = "That isn't a GitHub project link. It looks like github.com/name/project"; state.Changed(); return; }
-            sync.SetUrl(folder, typed);
+            if (typed.Trim() != "" && Sync.Parse(typed) == null) { state.SyncedFolder = folder; state.Synced = null; state.SyncWords = "That isn't a GitHub project link. It looks like github.com/name/project"; state.Changed(); return; }
+            if (folder == null && typed.Trim() != "" && !Update.IsHome(typed)) { state.SyncedFolder = folder; state.Synced = null; state.SyncWords = "Open a Code chat first, so I know which folder it goes in."; state.Changed(); return; }
+            keep();
             state.RunSync(false);
         }));
-        all.Children.Add(Gap(Wrapped("Makes a save point first, and leaves files you changed alone. Public projects only.", theme.Dim), 7));
+        all.Children.Add(Gap(Wrapped(isHome ? "Gets the latest version of the overlay. To sync this chat's project instead, paste its GitHub link here." : "Makes a save point first, and leaves files you changed alone. Public projects only. Empty the link to go back to the overlay.", theme.Dim), 7));
         return Frame(all, 340, theme);
     }
 
@@ -542,8 +708,8 @@ static partial class Menus
         Choices c = state.Choices;
         var all = new StackPanel();
         var tabs = new StackPanel { Orientation = Orientation.Horizontal };
-        tabs.Children.Add(Tab("My buttons", !state.IsOnKeys, theme, delegate { state.IsOnKeys = false; state.Changed(); }));
-        tabs.Children.Add(Tab("Keys", state.IsOnKeys, theme, delegate { state.IsOnKeys = true; state.Editing = null; state.Changed(); }));
+        tabs.Children.Add(Tab("My overlay buttons", !state.IsOnKeys, theme, delegate { state.IsOnKeys = false; state.Changed(); }));
+        tabs.Children.Add(Tab("Keys", state.IsOnKeys, theme, delegate { state.IsOnKeys = true; state.Changed(); }));
         all.Children.Add(tabs);
         if (state.IsOnKeys) all.Children.Add(KeyList(state, theme));
         else if (state.Editing != null) all.Children.Add(Edit(state, theme));
@@ -565,7 +731,7 @@ static partial class Menus
                 list.Children.Add(Clickable(Row(name, ends), theme, own.Text, delegate { state.Press(own); }));
             }
             all.Children.Add(Gap(list, 8));
-            all.Children.Add(Gap(Draw.Text(c.Own.Count == 0 ? "Turn a prompt you use a lot into a button. Some to start with:" : "The first two also show in the title bar", theme.Dim, 11), 5));
+            all.Children.Add(Gap(Draw.Text(c.Own.Count == 0 ? "Prompts you use a lot, as an overlay button:" : "The first two also show in the title bar", theme.Dim, 11), 5));
             if (c.Own.Count == 0)
                 foreach (string[] each in Starters)
                 {
@@ -578,7 +744,7 @@ static partial class Menus
                     all.Children.Add(Gap(new Border { Child = Clickable(Row(row, Draw.Text("add", Draw.Of(Blue), 11)), theme, s[2], delegate { c.Own.Add(new OwnButton { Name = s[0], Icon = s[1], Text = s[2] }); c.Save(); state.Changed(); }) }, 2));
                 }
             if (c.Own.Count < OwnButton.Most)
-                all.Children.Add(Go("Make a button", delegate { state.Editing = new OwnButton(); state.Draft = new OwnButton { Icon = Glyphs[0] }; state.Changed(); }));
+                all.Children.Add(Go("Make an overlay button", delegate { state.Editing = new OwnButton(); state.Draft = new OwnButton { Icon = Glyphs[0] }; state.Changed(); }));
             TextBlock where = Draw.Text(chat == null ? "Open a Code chat to use them" : "Sends to: " + chat.Title, theme.Dim, 11);
             where.HorizontalAlignment = HorizontalAlignment.Center;
             all.Children.Add(Gap(where, 6));
@@ -636,10 +802,11 @@ static partial class Menus
         for (int i = 0; i < Keys.Actions.Length; i++)
         {
             string action = Keys.Actions[i], name = action;
-            if (action.StartsWith("My button ")) { int n = i - 6; name = n < c.Own.Count ? c.Own[n].Name : action; }
+            if (action.StartsWith("My overlay button ")) { int n = i - 6; name = n < c.Own.Count ? c.Own[n].Name : action; }
             var left = Draw.Text(name, theme.Text, 12);
             left.VerticalAlignment = VerticalAlignment.Center;
-            if (keys.Taken.Contains(action)) left.Inlines.Add(new System.Windows.Documents.Run("  used by another app") { Foreground = Draw.Of(Red), FontSize = 11 });
+            string why = keys.Typing.Contains(action) ? "types a sign on your keyboard" : keys.Taken.Contains(action) ? "used by another app" : "";
+            if (why != "") { left.Inlines.Add(new System.Windows.Documents.LineBreak()); left.Inlines.Add(new System.Windows.Documents.Run(why) { Foreground = Draw.Of(Red), FontSize = 11 }); }
             var box = new TextBox
             {
                 Text = Keys.Show(keys.Chosen[action]), IsReadOnly = true, IsReadOnlyCaretVisible = false, Width = 118, TextAlignment = TextAlignment.Center, Cursor = Cursors.Hand,
@@ -663,6 +830,7 @@ static partial class Menus
                 keys.Set(action, combo);
                 c.Save();
                 Keyboard.ClearFocus();
+                state.KeysChanged(); // Tried at once, so the list tells if another app has it.
                 state.Changed();
             };
             all.Children.Add(Gap((Border)Row2(left, box), 5));

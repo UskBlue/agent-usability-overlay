@@ -97,7 +97,7 @@ class Look
     }
 }
 
-/// <summary>Looks once a second while Claude is in front, and at once when told that something changed.</summary>
+/// <summary>Looks once a second while Claude is in front and the PC is in use, else every 4 seconds, and at once when told that something changed.</summary>
 class Watch
 {
     readonly AutoResetEvent soon = new AutoResetEvent(false);
@@ -116,6 +116,7 @@ class Watch
 
     void Run()
     {
+        Win.RealPixels();
         string last = null;
         var icons = new Dictionary<int, List<Span>>(); // By window width, as they were last seen.
         while (true)
@@ -127,6 +128,9 @@ class Watch
                 Look look;
                 try { look = Look.At(h, frame, Win.GetDpiForWindow(h) / 96.0); }
                 catch (Exception) { look = new Look(); } // Closed or busy: looked at again soon.
+                // Moved or resized meanwhile: the places do not belong together. Looked at again once it stays put.
+                Win.Rect now;
+                if (Win.DwmGetWindowAttribute(h, 9, out now, 16) == 0 && (now.L != frame.L || now.T != frame.T || now.R != frame.R || now.B != frame.B)) { Thread.Sleep(200); continue; }
                 // With a file or picture open on top, the app stops telling of its icons, though they are still there.
                 List<Span> before;
                 if (look.Taken.Count > 0) { if (icons.Count > 50) icons.Clear(); icons[frame.R - frame.L] = look.Taken; }
@@ -134,7 +138,9 @@ class Watch
                 string key = h + look.Key;
                 if (key != last) { last = key; onChange(look); }
             }
-            soon.WaitOne(h != IntPtr.Zero && Win.GetForegroundWindow() == h ? 1000 : 4000);
+            // A look costs Claude and the PC some work, and icons seldom move while nobody touches anything.
+            for (int i = 0; i < 4; i++)
+                if (soon.WaitOne(1000) || h != IntPtr.Zero && Win.GetForegroundWindow() == h && Win.IsInUse(10000)) break;
         }
     }
 }

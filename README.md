@@ -1,26 +1,27 @@
 # Claude Usability Overlay
 
-Small buttons in the title bar of the Claude app on Windows: see your usage per chat, keep track of changed files, and start common jobs with one click.
+A small overlay in the title bar of the Claude app on Windows: see your usage per chat, keep track of changed files, and start common jobs with one click.
 
 > **Unofficial.** This is a homemade project. It is not made, checked or supported by Anthropic. "Claude" is Anthropic's name for its own product.
 
-![The buttons and their menus, with made-up chats](docs/overlay.png)
+![The overlay and its menus, with made-up chats](docs/overlay.png)
 
 *The chats in the picture are made up.*
 
 ## What it does
 
-| Button | What you get |
+| Overlay button | What you get |
 |---|---|
 | **Usage** | Your 5-hour and weekly limits, and every Code chat from the last 24 hours with its tokens. Shows which chat is waiting for you. |
 | **Logistics** | Files that two chats both changed, and all files your chats made or changed in the last 24 hours. |
 | **GalleryWalk** | Asks Claude for a gallery of ideas about what you are working on. Choose how many, how thorough and which styles, or pick no style and be surprised. |
 | **Continue with New** | Writes a `HANDOFF.md` from the open chat and opens a new chat that reads it. It can also have `AGENTS.md` and `CLAUDE.md` set up. |
 | **Save point** | Saves a copy of the open chat's project. Put it back with a click if something goes wrong. |
-| **+** | Your own buttons: a name, an icon and a prompt. The keyboard shortcuts are here too. |
-| **Sync** | Gets the newest files of a public GitHub project, and leaves files you changed alone. |
+| **+** | Your own overlay buttons: a name, an icon and a prompt. The keyboard shortcuts are here too. |
+| **Sync** | Gets the latest version of the overlay with one click. A red dot means there is one. Or paste the link of another public GitHub project under the arrow, to get its newest files into the open chat's folder. |
+| **My PCs** | Under the Sync arrow. Shows the chats and tokens from all your PCs in one list. |
 
-The buttons move aside when Claude shows its own icons in the title bar.
+The overlay moves aside when Claude shows its own icons in the title bar.
 
 ## Install
 
@@ -28,20 +29,47 @@ You need 64-bit Windows 10 or 11 and the Claude desktop app, with at least one c
 
 1. On this page, press **Code**, then **Download ZIP**.
 2. Right-click the zip and choose **Extract All**.
-3. Open the new folder and double-click **Install**.
+3. Open the new folder, and the folder inside it, and double-click **Install**.
 4. Start a **new** Code chat. Your limits show after its first reply.
 
-Windows may warn about an unknown publisher, because the project is not signed. The code is all here to read first. If you trust it, choose **More info**, then **Run anyway**.
+Windows may warn about an unknown publisher, because the project is not signed. The code is all here to read first. If you trust it, choose **Run**, or **More info** and then **Run anyway**.
 
-Install builds the buttons on your PC with the compiler that comes with Windows. It does not need administrator rights.
+Install builds the overlay on your PC with the compiler that comes with Windows. It does not need administrator rights.
+
+The overlay starts when the Claude app starts and closes when it closes. Nothing runs while Claude is closed. Install adds a small Windows task for that, called "Claude Usability Overlay". Closing only the window can leave Claude itself running beside the clock. The overlay is then hidden, and closes once you quit Claude there.
 
 To remove everything, double-click **Uninstall**. Your save points are kept.
 
+## Update
+
+Press **Sync** when it has a red dot. It gets the latest version of the overlay, builds it on your PC, installs it and restarts the overlay. Your settings are kept.
+
+To skip even that, open the arrow beside **Sync** and turn on **Auto sync**. The latest version of the overlay is then installed by itself each time you open Claude. It is off until you turn it on.
+
+**Do you have the very first version?** Its Sync can't do this yet. Download the project and run **Install** once more, as above. After that, just press Sync.
+
+If you pasted another project's link under the Sync arrow, Sync gets that project for that chat's folder. It makes a save point first and leaves files you changed alone. If the folder uses Git, Sync asks Claude in the open chat to do it instead, which uses your limit. Empty the link to go back to updating the overlay.
+
+## My PCs
+
+Install the overlay on each PC. Then open the arrow beside **Sync**, choose **My PCs**, and pick one way:
+
+- **With Tailscale:** if your PCs are on your own Tailscale, turn on **Find them with Tailscale** on each PC. It is off after you install.
+- **By hand,** on your home network or your own VPN:
+  1. On one PC, press **Make a code**, then **Copy**.
+  2. Paste the code under **My PCs** on the other PC.
+  3. On one of the two, type the other PC's name or address.
+  4. Press **Connect**.
+
+Windows may ask about the network. Press **Allow** for private networks, on both PCs.
+
+Keep the code to yourself. If someone else got it, make a new one and paste it on your PCs again.
+
 ## Keyboard shortcuts
 
-They only work while Claude is in front. Change them under **+**, then **Keys**.
+They only work while Claude is in front. Change them under **+**, then **Keys**. One that types a letter on your keyboard, as AltGr+S does in Polish, is left alone.
 
-| Keys | Button |
+| Keys | Overlay button |
 |---|---|
 | Ctrl+Alt+G | GalleryWalk |
 | Ctrl+Alt+N | Continue with New |
@@ -49,30 +77,34 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 | Ctrl+Alt+Y | Sync |
 | Ctrl+Alt+L | Logistics |
 | Ctrl+Alt+U | Usage |
-| Ctrl+Shift+F1 to F3 | Your first three buttons |
+| Ctrl+Shift+F1 to F3 | Your first three overlay buttons |
 
 ## Good to know
 
-- It lists Code chats on this PC, not normal Claude chats or cloud chats. Those still count toward your limits.
-- The % beside a chat is an estimate: your used limit, split by tokens.
+- It lists Code chats on this PC, and on your other PCs if you use My PCs. It does not list normal Claude chats or cloud chats. Those still count toward your limits.
+- Tokens include what Claude reads again on every reply, so long chats grow fast.
+- The % beside a chat is an estimate: your used limit, split by tokens. Use outside the listed chats is spread over them.
 - Files made by a command can be missing in Logistics.
-- GalleryWalk and your own buttons send a prompt to the open chat, so they use your limit like any other prompt.
+- GalleryWalk and your own overlay buttons send a prompt to the open chat, so they use your limit like any other prompt.
 - An update to the Claude app can break some of this until the project catches up.
 
 ## Privacy
 
-- It reads the chat files Claude Code saves on your PC, to count tokens, show names, list files and write `HANDOFF.md`.
+- It reads the chat files Claude Code and the Claude app save on your PC, to count tokens, show names, list files and write `HANDOFF.md`.
+- `HANDOFF.md` and the `continue-notes` folder hold parts of your chat, word for word, in your project folder. Look through them before you share the project or put it on GitHub.
 - It uses the Windows feature made for screen readers to find the icons and the chat name at the top of the Claude window.
-- It has no account and no tracking. It goes online for one thing: Sync downloads from GitHub when you press it.
-- Linking two PCs is off until you turn it on by right-clicking the usage button. It works over your own Tailscale, and shows chat names and token counts to your own PCs only.
-- It adds one small mod to Claude Code and changes none of Claude's own files.
+- It has no account and no tracking.
+- It goes online by itself for one thing: shortly after it starts, and then once an hour, it looks at this project's version number on GitHub. It sends nothing about you. Like any website, GitHub sees your internet address.
+- Sync downloads from GitHub when you press it, or when Claude opens if you turned on Auto sync.
+- My PCs is off until you turn on Tailscale there, or make or paste a code. Your PCs then swap their lists straight with each other: chat names, token counts, when each chat was last used and whether it is working or waiting, your limits and the PC's name. Nothing from inside your chats. By hand, that is encrypted with your code. With Tailscale, Tailscale encrypts it.
+- It adds one small mod to Claude Code, which Claude Code then lists in its settings. The mod writes your limits and what each chat is doing right now to a file on your PC, for the overlay. None of Claude's program files are changed.
 
 ## What is in here
 
 | Path | What it is |
 |---|---|
 | `Install.cmd`, `Uninstall.cmd` | Double-click these |
-| `files/app` | The buttons, written in C# |
+| `files/app` | The overlay, written in C# |
 | `files/mod` | The Claude Code mod that reads your limits and sends the prompts you click |
 | `files/*.ps1` | What Install and Uninstall run |
 | `docs` | The picture above |

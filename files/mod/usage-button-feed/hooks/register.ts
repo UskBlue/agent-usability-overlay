@@ -12,6 +12,8 @@ const KEY = 'session:'
 /** A prompt from the buttons is taken this soon, or never. */
 const PROMPT_MS = 8_000
 const MOST_PROMPT = 6_000
+/** A longer text is refused by the redaction, which would end the hook. */
+const MOST_REDACT = 100_000
 
 const clip = (text: string, max: number): string =>
   text.length <= max ? text : text.slice(0, Math.max(0, max - 1)) + '\u2026'
@@ -29,6 +31,7 @@ let ownId = ''
 let lastSent = ''
 let lastSentAt = 0
 let isTicking = false
+let cleanedAt = 0
 /** The number of the last prompt taken, which tells the button it arrived. */
 let taken = ''
 
@@ -95,6 +98,8 @@ async function promptFor($: EngineInterface, id: string, now: number): Promise<s
 async function tick($: EngineInterface): Promise<void> {
   if (isTicking) return
   isTicking = true
+  const takenBefore = taken
+  let isTold = false
   try {
     const now = await $.clock.now()
     const id = await $.session.id()
@@ -116,15 +121,21 @@ async function tick($: EngineInterface): Promise<void> {
       lastSent = sent
       lastSentAt = now
     }
+    isTold = true
     // Told first, sent second: the button must never think it failed and start another.
     if (prompt !== undefined) void $.prompt.submit({ text: prompt }).catch(() => undefined)
 
+    // Only tidying up, so not on every tick.
+    if (now - cleanedAt < HEARTBEAT_MS) return
+    cleanedAt = now
     for (const key of await $.store.keys()) {
       if (!key.startsWith(KEY) || key === KEY + id) continue
       const entry = (await $.store.get(key)) as SessionEntry | undefined
       if (entry !== undefined && now - entry.at > FORGET_MS) await $.store.delete(key)
     }
   } finally {
+    // Not written down, so not sent either: the next tick takes the press again.
+    if (!isTold) taken = takenBefore
     isTicking = false
   }
 }
@@ -177,7 +188,7 @@ export const register: Register = on => {
 
   on('tool.call', async ($, e, next) => {
     const args = e as unknown as Readonly<Record<string, unknown>>
-    const text = clip(await $.session.redact(describeTool(String(e.tool), args)), 160)
+    const text = clip(await $.session.redact(clip(describeTool(String(e.tool), args), MOST_REDACT)), 160)
     calls.set(e.tool_use_id, {
       agentId: e.agentId ?? '',
       text,
@@ -200,7 +211,7 @@ export const register: Register = on => {
       (e.background_tasks ?? [])
         .filter(t => t.type !== 'subagent')
         .map(async t =>
-          clip(await $.session.redact(oneLine(t.description || t.command || t.type)), 160),
+          clip(await $.session.redact(clip(oneLine(t.description || t.command || t.type), MOST_REDACT)), 160),
         ),
     )
     refresh($)

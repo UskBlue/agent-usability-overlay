@@ -7,6 +7,8 @@ limits.json
 history.json
 choices.json
 sync.json
+pcs.json
+last-error.txt
 linking-off
 
 # Written into a project by the buttons

@@ -28,6 +28,42 @@ class FileUse
 
 class Idea { public string Walk, Name, What, Page; public int Number; }
 
+/// <summary>Reads and writes a settings file so that a cut-off or locked one loses nothing. The version before is kept beside it, as .old.</summary>
+static class Settings
+{
+    /// <summary>The file as last written, or else the version before it; null when there is neither.</summary>
+    public static object Read(string file)
+    {
+        foreach (string each in new[] { file, file + ".old" })
+            for (int turn = 0; turn < 5; turn++)
+                try
+                {
+                    var map = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.DeserializeObject(File.ReadAllText(each)) as Dictionary<string, object>;
+                    if (map != null) return map;
+                    break;
+                }
+                catch (FileNotFoundException) { break; }
+                catch (IOException) { System.Threading.Thread.Sleep(100); } // In use for a moment, as by a virus scanner.
+                catch (Exception) { break; } // Not whole.
+        return null;
+    }
+
+    /// <summary>Written beside it first, then swapped in, so the file is never half there.</summary>
+    public static void Write(string file, object map)
+    {
+        string text = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(map);
+        for (int turn = 0; turn < 3; turn++)
+            try
+            {
+                File.WriteAllText(file + ".new", text, Ask.Plain);
+                if (File.Exists(file)) File.Replace(file + ".new", file, file + ".old", true); else File.Move(file + ".new", file);
+                return;
+            }
+            catch (IOException) { System.Threading.Thread.Sleep(50); }
+            catch (UnauthorizedAccessException) { return; }
+    }
+}
+
 /// <summary>What the person picked in the two menus, kept between runs.</summary>
 class Choices
 {
@@ -55,6 +91,8 @@ class Choices
     /// <summary>The styles picked. None means random.</summary>
     public List<string> Picked = new List<string> { "Visual", "Function" };
     public bool IsRemembering = true;
+    /// <summary>A new version of the buttons is put in place by itself when they start, which is when Claude starts.</summary>
+    public bool IsAutoSync;
     readonly string file;
 
     static string OneOf(object map, string key, string[] all, string other) { string v = Reader.Str(map, key); return all.Contains(v) ? v : other; }
@@ -73,8 +111,7 @@ class Choices
     public Choices(string file)
     {
         this.file = file;
-        object map = null;
-        try { map = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(file)); } catch { }
+        object map = Settings.Read(file);
         SetCount(Reader.Str(map, "count"));
         Level = OneOf(map, "level", Levels, Level);
         var picked = Styles.Keys.Where(s => Reader.Items(map, "styles").Contains(s)).ToList();
@@ -88,19 +125,15 @@ class Choices
         WalkExtra = Reader.Str(map, "walkExtra");
         NewExtra = Reader.Str(map, "newExtra");
         if (Reader.Get(map, "remember") is bool) IsRemembering = (bool)Reader.Get(map, "remember");
+        IsAutoSync = Reader.Get(map, "autoSync") is bool && (bool)Reader.Get(map, "autoSync");
     }
 
     public void Save()
     {
-        try
-        {
-            File.WriteAllText(file, new JavaScriptSerializer().Serialize(new Dictionary<string, object> {
-                { "count", Count }, { "level", Level }, { "styles", Picked }, { "walkExtra", WalkExtra }, { "remember", IsRemembering },
-                { "detail", Detail }, { "agents", Agents }, { "action", Action }, { "newExtra", NewExtra },
-                { "own", Own.Select(o => new Dictionary<string, object> { { "name", o.Name }, { "icon", o.Icon }, { "text", o.Text } }).ToList() }, { "keys", Keys.Chosen } }));
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        Settings.Write(file, new Dictionary<string, object> {
+            { "count", Count }, { "level", Level }, { "styles", Picked }, { "walkExtra", WalkExtra }, { "remember", IsRemembering }, { "autoSync", IsAutoSync },
+            { "detail", Detail }, { "agents", Agents }, { "action", Action }, { "newExtra", NewExtra },
+            { "own", Own.Select(o => new Dictionary<string, object> { { "name", o.Name }, { "icon", o.Icon }, { "text", o.Text } }).ToList() }, { "keys", Keys.Chosen } });
     }
 }
 
@@ -110,6 +143,8 @@ static class Ask
     public const string Ideas = "gallery-walk";
     public const string Notes = "continue-notes";
     public const string Handoff = "HANDOFF.md";
+    /// <summary>Puts a mark for half an emoji, where the usual one stops and leaves the file empty.</summary>
+    public static readonly Encoding Plain = new UTF8Encoding(false);
 
     public static bool Has(string folder, string name) { return File.Exists(Path.Combine(folder, name)); }
 
@@ -140,7 +175,7 @@ static class Ask
             Directory.CreateDirectory(Path.GetDirectoryName(kept));
             File.Copy(file, kept, true);
         }
-        File.WriteAllText(file, note);
+        File.WriteAllText(file, note, Plain);
     }
 
     public static string Walk(Choices c)
@@ -179,12 +214,19 @@ static class Ask
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+        catch (ArgumentException) { } // Not a folder's name.
         return all;
     }
 
     class Turn { public string Asked, Answer = ""; public bool IsPosted; }
 
-    static string Clip(string s, int most) { s = s.Trim(); return s.Length <= most ? s : s.Substring(0, most).TrimEnd() + " [cut]"; }
+    static string Clip(string s, int most)
+    {
+        s = s.Trim();
+        if (s.Length <= most) return s;
+        if (char.IsHighSurrogate(s[most - 1])) most--; // Never half an emoji.
+        return s.Substring(0, most).TrimEnd() + " [cut]";
+    }
 
     static IEnumerable<string> Texts(object content)
     {
@@ -203,7 +245,7 @@ static class Ask
             return string.Join("\n", own);
         }
         text = Regex.Replace(text, "<(system-reminder)[^>]*>.*?</\\1>", "", RegexOptions.Singleline).Trim();
-        return Regex.IsMatch(text, "^(<[a-z][a-z-]*[ >]|\\[SYSTEM NOTIFICATION|\\[Request interrupted|This session is being continued|Another Claude session|Caveat: )") ? "" : text;
+        return Regex.IsMatch(text, "^(<(relay|channel|tick|[a-z]+[_-][a-z_-]*)[ >]|\\[SYSTEM NOTIFICATION|\\[Request interrupted|This session is being continued|Another Claude session|Caveat: )") ? "" : text;
     }
 
     /// <summary>A note about a saved chat, made of its own lines: no model writes it, so it costs nothing.</summary>
@@ -246,10 +288,11 @@ static class Ask
         }
         int most = c.Detail == "Short" ? 3 : c.Detail == "Long" ? 60 : 10, answer = c.Detail == "Short" ? 500 : c.Detail == "Long" ? 2500 : 1200;
         var s = new StringBuilder();
-        s.Append("# Handoff from: " + title + "\n\nWritten " + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + " by the Continue with New button. These are lines from the old chat, not a summary, so long ones are cut.\n");
+        s.Append("# Handoff from: " + title + "\n\nWritten " + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + " by the Continue with New overlay button. These are lines from the old chat, not a summary, so long ones are cut.\n");
         if (c.NewExtra.Trim() != "") s.Append("\n## What I want now\n\n" + c.NewExtra.Trim() + "\n");
         s.Append(setup);
-        if (turns.Count > 0) s.Append("\n## How it started\n\n**I asked:** " + Clip(turns[0].Asked, 800) + "\n");
+        if (turns.Count > 0) s.Append("\n## How it started\n\n**I asked:** " + Clip(turns[0].Asked, 800) + "\n"
+            + (turns.Count > most || turns[0].Answer == "" ? "" : "\n**Claude answered:** " + Clip(turns[0].Answer, answer) + "\n"));
         if (c.Detail == "Long" && summary != "") s.Append("\n## Claude's own summary of the earlier part\n\n" + Clip(summary, 12000) + "\n");
         s.Append("\n## The latest part, oldest first\n");
         foreach (Turn turn in turns.Skip(Math.Max(1, turns.Count - most)))
@@ -271,9 +314,13 @@ static class Ask
     /// <summary>Opens a new Code chat with these words ready to send. Windows takes only short links, so the words must be few.</summary>
     public static bool OpenNew(string folder, string words)
     {
-        string link = "claude://code/new?q=" + Uri.EscapeDataString(words) + (string.IsNullOrEmpty(folder) ? "" : "&folder=" + Uri.EscapeDataString(folder));
-        try { Process.Start(new ProcessStartInfo(link) { UseShellExecute = true }); return true; }
-        catch (System.ComponentModel.Win32Exception) { return false; }
+        try
+        {
+            string link = "claude://code/new?q=" + Uri.EscapeDataString(words) + (string.IsNullOrEmpty(folder) ? "" : "&folder=" + Uri.EscapeDataString(folder));
+            Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
+            return true;
+        }
+        catch (Exception) { return false; } // The button must be able to say so.
     }
 }
 
@@ -293,7 +340,7 @@ class Courier
         Directory.CreateDirectory(Path.GetDirectoryName(file));
         string next = file + ".new";
         File.WriteAllText(next, new JavaScriptSerializer().Serialize(new Dictionary<string, object> {
-            { "number", number }, { "chat", chat }, { "kind", kind }, { "at", Math.Round((DateTime.UtcNow - Epoch).TotalMilliseconds) }, { "text", text } }));
+            { "number", number }, { "chat", chat }, { "kind", kind }, { "at", Math.Round((DateTime.UtcNow - Epoch).TotalMilliseconds) }, { "text", text } }), Ask.Plain);
         Cancel();
         File.Move(next, file);
     }
@@ -302,12 +349,10 @@ class Courier
 
     public bool IsTaken()
     {
-        try
-        {
-            foreach (string store in Directory.GetFiles(Path.Combine(home, ".claude", "plugins", "store"), "usage-button-feed_*.json"))
-                if (File.ReadAllText(store).Contains(number)) return true;
-        }
-        catch (IOException) { }
+        foreach (FileInfo store in Reader.Stores(home))
+            try { if (Reader.ReadText(store.FullName).Contains(number)) return true; }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         return false;
     }
 }
@@ -322,7 +367,12 @@ class MenuState
     public OwnButton Editing, Draft;
     /// <summary>What was clicked once and needs a second click.</summary>
     public string Asked;
-    public string SyncedFolder, SyncWords = "";
+    public string SyncedFolder, SyncWords = "", PcWords = "";
+    public Action<string> AddPc = delegate { };
+    /// <summary>GitHub has a newer version of these buttons.</summary>
+    public bool HasNew;
+    public bool IsOnPcs;
+    public Action UpdateNow = delegate { };
     public Sync.Outcome Synced;
     public Action Changed = delegate { }, Walk = delegate { }, New = delegate { }, MakeSave = delegate { }, KeysChanged = delegate { };
     public Action<SavePoint> PutBack = delegate { };
@@ -397,14 +447,14 @@ static partial class Menus
 
     static Border Clickable(UIElement child, Theme theme, string tip, Action onClick)
     {
-        var b = new Border { Child = child, Padding = new Thickness(7, 3, 7, 3), Margin = new Thickness(-7, 0, -7, 0), CornerRadius = new CornerRadius(6), Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = tip };
+        var b = new Border { Child = child, Padding = new Thickness(7, 3, 7, 3), Margin = new Thickness(-7, 0, -7, 0), CornerRadius = new CornerRadius(6), Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = tip == null ? null : new TextBlock { Text = tip, TextWrapping = TextWrapping.Wrap, MaxWidth = 420 } };
         b.MouseEnter += delegate { b.Background = theme.Raised; };
         b.MouseLeave += delegate { b.Background = Brushes.Transparent; };
         b.MouseLeftButtonUp += delegate { onClick(); };
         return b;
     }
 
-    static ScrollViewer Scroll(UIElement child, double most)
+    internal static ScrollViewer Scroll(UIElement child, double most)
     {
         var view = new ScrollViewer { Content = child, MaxHeight = most, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(7, 0, 7, 0), Margin = new Thickness(-7, 0, -7, 0), Focusable = false };
         view.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), SlimBar);
@@ -412,7 +462,7 @@ static partial class Menus
     }
 
     /// <summary>A thin gray scroll bar in place of Windows' white one.</summary>
-    static readonly Style SlimBar = (Style)System.Windows.Markup.XamlReader.Parse(@"<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ScrollBar'>
+    internal static readonly Style SlimBar = (Style)System.Windows.Markup.XamlReader.Parse(@"<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ScrollBar'>
 <Setter Property='Width' Value='9'/><Setter Property='MinWidth' Value='9'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ScrollBar'><Border Background='Transparent'>
 <Track x:Name='PART_Track' IsDirectionReversed='True'><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType='Thumb'><Border Background='#808080' Opacity='0.6' CornerRadius='3' Margin='2,0,1,0'/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track>
 </Border></ControlTemplate></Setter.Value></Setter></Style>");
@@ -606,6 +656,7 @@ static partial class Menus
             Background = theme.Raised, Foreground = theme.Text, CaretBrush = theme.Text, BorderBrush = theme.Line, BorderThickness = new Thickness(1), Padding = new Thickness(6, 4, 6, 4),
             FontSize = 12, FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"), Margin = new Thickness(0, 4, 0, 0)
         };
+        box.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), SlimBar);
         box.TextChanged += delegate { onText(box.Text); };
         box.LostKeyboardFocus += delegate { onLeave(); };
         all.Children.Add(box);

@@ -1,5 +1,5 @@
 {
   "name": "usage-button-feed",
   "version": "1.1.0",
-  "description": "Gives the title bar buttons your limits and what each Code chat is doing, and sends the prompts you click"
+  "description": "Gives the Claude Usability Overlay your limits and what each Code chat is doing, and sends the prompts you click"
 }

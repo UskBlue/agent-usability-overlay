@@ -65,3 +65,67 @@ test('a press is sent once, and only when fresh and for this chat', async ($, on
   await press({ kind: 'own', text: ' ' })
   expect(sent).toEqual(['GalleryWalk: 50 ideas', 'Explain that'])
 })
+
+/** A chat with the calls it makes counted, and a store that can refuse to write. */
+const counted = (on: any, saved: Record<string, any>) => {
+  const seen = { calls: {} as Record<string, number>, sent: [] as string[], fails: 0, request: {} as object }
+  const clock = mock.clock(on, { now: NOW })
+  const count = (name: string) => { seen.calls[name] = (seen.calls[name] ?? 0) + 1 }
+  mock.env(on, { USERPROFILE: 'C:\\Users\\me' })
+  on('fs.read', () => { count('fs.read'); return { value: JSON.stringify(seen.request) } })
+  on('store.set', (_: unknown, e: any) => {
+    count('store.set')
+    if (seen.fails > 0) { seen.fails--; throw new Error('locked') }
+    saved[e.key] = e.value
+    return { value: undefined }
+  })
+  on('store.get', (_: unknown, e: any) => { count('store.get'); return { value: saved[e.key] } })
+  on('store.keys', () => { count('store.keys'); return { value: Object.keys(saved) } })
+  on('store.delete', (_: unknown, e: any) => { delete saved[e.key]; return { value: undefined } })
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 'own' }))
+  on('session.cwd', () => ({ value: 'C:\\work' }))
+  on('session.info', () => ({ value: { transcriptPath: '' } }))
+  on('session.redact', (_: unknown, e: any) => {
+    if ((e.text ?? e).length > 100_000) throw new Error('too long')
+    return { value: e.text ?? e }
+  })
+  on('agent.list', () => ({ value: [] }))
+  on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 1, tokens: 0, percent: 0 }, rateLimits: [] } }))
+  on('prompt.submit', (_: unknown, e: any) => { seen.sent.push(e.text); return { text: e.text } })
+  return { clock, seen }
+}
+
+test('a press is not lost when the store is locked for a moment', async ($, on) => {
+  const saved: Record<string, any> = {}
+  const { clock, seen } = counted(on, saved)
+  await $.session.start({ cwd: 'C:\\work', surface: 'desktop', isInteractive: true })
+  await clock.advance(4_000)
+  seen.fails = 1
+  seen.request = { number: 'n1', chat: 'own', kind: 'own', at: clock.now(), text: 'Explain that' }
+  await clock.advance(20_000)
+  expect([seen.sent, saved['session:own'].taken]).toEqual([['Explain that'], 'n1'])
+})
+
+test('ten open chats: the others are looked at once per heartbeat', async ($, on) => {
+  const saved: Record<string, any> = {}
+  for (let n = 0; n < 9; n++) saved[`session:${n}`] = { id: String(n), at: NOW + 60_000 }
+  const { clock, seen } = counted(on, saved)
+  await $.session.start({ cwd: 'C:\\work', surface: 'desktop', isInteractive: true })
+  for (let n = 0; n < 20; n++) await clock.advance(3_000)
+  expect(seen.calls['store.get']! <= 4 * 9).toBe(true)
+})
+
+test('a very long command still shows as a step', async ($, on) => {
+  const saved: Record<string, any> = {}
+  const { clock } = counted(on, saved)
+  let shown = ''
+  on('tool.call', async () => {
+    await clock.advance(4_000)
+    shown = saved['session:own'].doing[0]?.text ?? ''
+    return { result: 'ran' } as any
+  })
+  await $.session.start({ cwd: 'C:\\work', surface: 'desktop', isInteractive: true })
+  await $.tool.call({ tool: 'Bash', command: 'x'.repeat(150_000), tool_use_id: 't1' } as any)
+  expect(shown.length).toBe(160)
+})
