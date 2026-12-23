@@ -108,3 +108,7 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 | `files/mod` | The Claude Code mod that reads your limits and sends the prompts you click |
 | `files/*.ps1` | What Install and Uninstall run |
 | `docs` | The picture above |
+
+## Tests
+
+`powershell -ExecutionPolicy Bypass -File tests\run.ps1` builds the overlay and runs every test in about a minute. It shows nothing on the screen and leaves the installed overlay alone.
