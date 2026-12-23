@@ -11,10 +11,10 @@ $q = Start-Process "$play\build\ClaudeUsage.exe" -ArgumentList '--sample', "`"$p
 $refs = 'WPF\PresentationFramework', 'WPF\PresentationCore', 'WPF\WindowsBase', 'WPF\UIAutomationClient', 'WPF\UIAutomationTypes', 'System.Xaml', 'System.Web.Extensions', 'System.IO.Compression', 'System.IO.Compression.FileSystem' | ForEach-Object { "`"/r:$net\$_.dll`"" }
 $src = $names | ForEach-Object { "`"$app\$_.cs`"" }
 # {0} is the test's own empty folder.
-$all = @(
+$all = @(@(
     @('WindowTest', ''), @('KeysTest', 'x'), @('EdgeTest', 'x'), @('PcsTest', '"{0}"'), @('CheckTest', '"{0}"'), @('UpdateTest', "`"$files`" `"{0}`""), @('ExtraTests', '"{0}\xt"'),
     @('Tests', "`"{0}`" `"$PSScriptRoot\made-up\chat.jsonl`" `"$PSScriptRoot\made-up`""), @('NumTest', ''), @('FoldTest', ''), @('LifeTest', "`"$files`" `"{0}`""),
-    @('GuardTest', '"{0}\w"'), @('HandTest', '"{0}\w"'), @('MineTest', '"{0}\w"'), @('LinkTest', '"{0}"')) | Where-Object { -not $Only -or $_[0] -in $Only }
+    @('GuardTest', '"{0}\w"'), @('HandTest', '"{0}\w"'), @('MineTest', '"{0}\w"'), @('LinkTest', '"{0}"')) | Where-Object { -not $Only -or $_[0] -in $Only })
 function Wait-Slot($list, $most) { while (@($list | Where-Object { -not $_.P.HasExited }).Count -ge $most) { Start-Sleep -Milliseconds 100 } }
 $made = @(); foreach ($a in $all) {
     Wait-Slot $made 4; $d = "$play\$($a[0])"; New-Item -ItemType Directory $d | Out-Null

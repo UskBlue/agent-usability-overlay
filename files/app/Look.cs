@@ -65,6 +65,7 @@ class Look
         ask.Add(AutomationElement.NameProperty);
         ask.Add(AutomationElement.BoundingRectangleProperty);
         ask.Add(AutomationElement.ControlTypeProperty);
+        ask.Add(ScrollPattern.VerticallyScrollableProperty);
         AutomationElement window = AutomationElement.FromHandle(claude);
         look.Name(window.Current.Name);
         int left = 400; // Never a long walk, whatever the app shows.
@@ -98,7 +99,8 @@ class Look
             if (isSolid) continue;
             if (type == ControlType.Document && k.Name != "") IsRead = true;
             if (isSized && (type == ControlType.Document || type == ControlType.Group || type == ControlType.ToolBar)) Name(k.Name);
-            // Messages scroll by underneath: their buttons are no part of the title bar.
+            // Messages scroll by underneath, also behind the title bar: their words and buttons are no part of it.
+            if (type != ControlType.Document && true.Equals(kid.GetCachedPropertyValue(ScrollPattern.VerticallyScrollableProperty))) continue;
             if (k.Name == "Chat messages" || isSized && r.Top < frame.T - 12 * scale) continue;
             Walk(kid, ask, frame, scale, ref left);
         }
