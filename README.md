@@ -1,0 +1,78 @@
+# Claude Usability Overlay
+
+Small buttons in the title bar of the Claude app on Windows: see your usage per chat, keep track of changed files, and start common jobs with one click.
+
+> **Unofficial.** This is a homemade project. It is not made, checked or supported by Anthropic. "Claude" is Anthropic's name for its own product.
+
+![The buttons and their menus, with made-up chats](docs/overlay.png)
+
+*The chats in the picture are made up.*
+
+## What it does
+
+| Button | What you get |
+|---|---|
+| **Usage** | Your 5-hour and weekly limits, and every Code chat from the last 24 hours with its tokens. Shows which chat is waiting for you. |
+| **Logistics** | Files that two chats both changed, and all files your chats made or changed in the last 24 hours. |
+| **GalleryWalk** | Asks Claude for a gallery of ideas about what you are working on. Choose how many, how thorough and which styles, or pick no style and be surprised. |
+| **Continue with New** | Writes a `HANDOFF.md` from the open chat and opens a new chat that reads it. It can also have `AGENTS.md` and `CLAUDE.md` set up. |
+| **Save point** | Saves a copy of the open chat's project. Put it back with a click if something goes wrong. |
+| **+** | Your own buttons: a name, an icon and a prompt. The keyboard shortcuts are here too. |
+| **Sync** | Gets the newest files of a public GitHub project, and leaves files you changed alone. |
+
+The buttons move aside when Claude shows its own icons in the title bar.
+
+## Install
+
+You need 64-bit Windows 10 or 11 and the Claude desktop app, with at least one chat started in its **Code** tab.
+
+1. On this page, press **Code**, then **Download ZIP**.
+2. Right-click the zip and choose **Extract All**.
+3. Open the new folder and double-click **Install**.
+4. Start a **new** Code chat. Your limits show after its first reply.
+
+Windows may warn about an unknown publisher, because the project is not signed. The code is all here to read first. If you trust it, choose **More info**, then **Run anyway**.
+
+Install builds the buttons on your PC with the compiler that comes with Windows. It does not need administrator rights.
+
+To remove everything, double-click **Uninstall**. Your save points are kept.
+
+## Keyboard shortcuts
+
+They only work while Claude is in front. Change them under **+**, then **Keys**.
+
+| Keys | Button |
+|---|---|
+| Ctrl+Alt+G | GalleryWalk |
+| Ctrl+Alt+N | Continue with New |
+| Ctrl+Alt+S | Save point |
+| Ctrl+Alt+Y | Sync |
+| Ctrl+Alt+L | Logistics |
+| Ctrl+Alt+U | Usage |
+| Ctrl+Shift+F1 to F3 | Your first three buttons |
+
+## Good to know
+
+- It lists Code chats on this PC, not normal Claude chats or cloud chats. Those still count toward your limits.
+- The % beside a chat is an estimate: your used limit, split by tokens.
+- Files made by a command can be missing in Logistics.
+- GalleryWalk and your own buttons send a prompt to the open chat, so they use your limit like any other prompt.
+- An update to the Claude app can break some of this until the project catches up.
+
+## Privacy
+
+- It reads the chat files Claude Code saves on your PC, to count tokens, show names, list files and write `HANDOFF.md`.
+- It uses the Windows feature made for screen readers to find the icons and the chat name at the top of the Claude window.
+- It has no account and no tracking. It goes online for one thing: Sync downloads from GitHub when you press it.
+- Linking two PCs is off until you turn it on by right-clicking the usage button. It works over your own Tailscale, and shows chat names and token counts to your own PCs only.
+- It adds one small mod to Claude Code and changes none of Claude's own files.
+
+## What is in here
+
+| Path | What it is |
+|---|---|
+| `Install.cmd`, `Uninstall.cmd` | Double-click these |
+| `files/app` | The buttons, written in C# |
+| `files/mod` | The Claude Code mod that reads your limits and sends the prompts you click |
+| `files/*.ps1` | What Install and Uninstall run |
+| `docs` | The picture above |

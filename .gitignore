@@ -1,0 +1,26 @@
+# Built on each PC by Install
+*.exe
+*.pdb
+
+# What the buttons save while running
+limits.json
+history.json
+choices.json
+sync.json
+linking-off
+
+# Written into a project by the buttons
+HANDOFF.md
+continue-notes/
+gallery-walk/
+
+# Made by Claude Code while working on the mod
+.claude/
+files/mod/usage-button-feed/.claude-plugin/types/
+
+# Windows and packaging
+Thumbs.db
+desktop.ini
+*.lnk
+*.zip
+*.log

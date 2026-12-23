@@ -1,0 +1,140 @@
+// Looks at the top strip of the Claude window through Windows' accessibility feature, the one
+// screen readers use: where the app's own icons are, and which chat is on screen. It reads the
+// names of panes and the places of icons there, not the messages, and keeps nothing.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Windows.Automation;
+
+/// <summary>A piece of the title bar, in pixels from the window's left edge.</summary>
+struct Span
+{
+    public int L, R;
+    public Span(int l, int r) { L = l; R = r; }
+
+    /// <summary>The place for something this wide that is nearest to where it wants to be and covers nothing; null if there is none.</summary>
+    public static int? Fit(IEnumerable<Span> taken, int from, int to, int width, int want, int gap)
+    {
+        var all = taken.ToList();
+        var places = new List<int> { Math.Max(from, Math.Min(want, to - width)), from, to - width };
+        foreach (Span s in all) { places.Add(s.L - gap - width); places.Add(s.R + gap); }
+        var free = places.Where(x => x >= from && x + width <= to && all.All(s => x + width + gap <= s.L || x >= s.R + gap)).ToList();
+        return free.Count == 0 ? (int?)null : free.OrderBy(x => Math.Abs(x - want)).First();
+    }
+}
+
+class Look
+{
+    /// <summary>False while the app does not tell what is on screen.</summary>
+    public bool IsRead;
+    public List<Span> Taken = new List<Span>();
+    /// <summary>What the window and its panes are called, the window first.</summary>
+    public List<string> Names = new List<string>();
+    public string Key { get { return IsRead + "|" + string.Join(",", Taken.Select(s => s.L + "-" + s.R)) + "|" + string.Join("|", Names); } }
+
+    const double BarHeight = 44, NamesHeight = 90, Caption = 3 * 46;
+    static readonly ControlType[] Solid =
+    {
+        ControlType.Button, ControlType.SplitButton, ControlType.Hyperlink, ControlType.Edit, ControlType.ComboBox, ControlType.TabItem,
+        ControlType.CheckBox, ControlType.RadioButton, ControlType.MenuItem, ControlType.Text, ControlType.Image
+    };
+
+    static string Clean(string name)
+    {
+        name = string.Join(" ", (name ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+        foreach (string tail in new[] { " \u2014 Claude", " - Claude Code", " - Claude", " controls" })
+            if (name.EndsWith(tail, StringComparison.Ordinal)) return name.Substring(0, name.Length - tail.Length);
+        return name;
+    }
+
+    void Name(string name) { name = Clean(name); if (name != "" && !Names.Contains(name)) Names.Add(name); }
+
+    public static Look At(IntPtr claude, Win.Rect frame, double scale)
+    {
+        var look = new Look();
+        var ask = new CacheRequest();
+        ask.Add(AutomationElement.NameProperty);
+        ask.Add(AutomationElement.BoundingRectangleProperty);
+        ask.Add(AutomationElement.ControlTypeProperty);
+        AutomationElement window = AutomationElement.FromHandle(claude);
+        look.Name(window.Current.Name);
+        int left = 400; // Never a long walk, whatever the app shows.
+        look.Walk(window, ask, frame, scale, ref left);
+        look.Taken = look.Taken.OrderBy(s => s.L).ThenBy(s => s.R).ToList();
+        return look;
+    }
+
+    void Walk(AutomationElement parent, CacheRequest ask, Win.Rect frame, double scale, ref int left)
+    {
+        if (left-- <= 0) return;
+        AutomationElementCollection kids;
+        try { using (ask.Activate()) kids = parent.FindAll(TreeScope.Children, Condition.TrueCondition); }
+        catch (ElementNotAvailableException) { return; } // Gone since it was found.
+        foreach (AutomationElement kid in kids)
+        {
+            var k = kid.Cached;
+            var r = k.BoundingRectangle;
+            ControlType type = k.ControlType;
+            // A holder without a size of its own can still hold things that have one.
+            bool isSized = !r.IsEmpty && r.Width > 3 && r.Height > 3;
+            if (isSized && (r.Top >= frame.T + NamesHeight * scale || r.Bottom <= frame.T)) continue;
+            bool isSolid = Solid.Contains(type);
+            if (isSized && isSolid)
+            {
+                double middle = (r.Top + r.Bottom) / 2;
+                if (middle < frame.T + BarHeight * scale && r.Height <= (BarHeight + 4) * scale && r.Width < (frame.R - frame.L) / 2.0
+                    && r.Left < frame.R - (Caption + 2) * scale && r.Right > frame.L)
+                    Taken.Add(new Span((int)r.Left - frame.L, (int)Math.Ceiling(r.Right) - frame.L));
+            }
+            if (isSolid) continue;
+            if (type == ControlType.Document && k.Name != "") IsRead = true;
+            if (isSized && (type == ControlType.Document || type == ControlType.Group || type == ControlType.ToolBar)) Name(k.Name);
+            // Messages scroll by underneath: their buttons are no part of the title bar.
+            if (k.Name == "Chat messages" || isSized && r.Top < frame.T - 12 * scale) continue;
+            Walk(kid, ask, frame, scale, ref left);
+        }
+    }
+}
+
+/// <summary>Looks once a second while Claude is in front, and at once when told that something changed.</summary>
+class Watch
+{
+    readonly AutoResetEvent soon = new AutoResetEvent(false);
+    readonly Action<Look> onChange;
+    volatile object target;
+
+    public Watch(Action<Look> onChange)
+    {
+        this.onChange = onChange;
+        new Thread(Run) { IsBackground = true, Name = "Look" }.Start();
+    }
+
+    /// <summary>The window to look at; zero while it cannot be seen.</summary>
+    public IntPtr Target { set { bool isNew = target == null || (IntPtr)target != value; target = value; if (isNew) Soon(); } }
+    public void Soon() { soon.Set(); }
+
+    void Run()
+    {
+        string last = null;
+        var icons = new Dictionary<int, List<Span>>(); // By window width, as they were last seen.
+        while (true)
+        {
+            IntPtr h = target == null ? IntPtr.Zero : (IntPtr)target;
+            Win.Rect frame;
+            if (h != IntPtr.Zero && Win.DwmGetWindowAttribute(h, 9, out frame, 16) == 0)
+            {
+                Look look;
+                try { look = Look.At(h, frame, Win.GetDpiForWindow(h) / 96.0); }
+                catch (Exception) { look = new Look(); } // Closed or busy: looked at again soon.
+                // With a file or picture open on top, the app stops telling of its icons, though they are still there.
+                List<Span> before;
+                if (look.Taken.Count > 0) { if (icons.Count > 50) icons.Clear(); icons[frame.R - frame.L] = look.Taken; }
+                else if (icons.TryGetValue(frame.R - frame.L, out before)) look.Taken = before;
+                string key = h + look.Key;
+                if (key != last) { last = key; onChange(look); }
+            }
+            soon.WaitOne(h != IntPtr.Zero && Win.GetForegroundWindow() == h ? 1000 : 4000);
+        }
+    }
+}

@@ -1,0 +1,209 @@
+import type { EngineInterface, Register } from 'claude-code'
+
+import type { Limit, SessionEntry } from '../types'
+import { describeTool, oneLine } from './describe'
+
+// Leaves limits and what this chat is doing in the mod's store on this PC, for the buttons,
+// and sends the prompt of a button the person pressed.
+const TICK_MS = 3_000
+const HEARTBEAT_MS = 20_000
+const FORGET_MS = 10 * 60_000
+const KEY = 'session:'
+/** A prompt from the buttons is taken this soon, or never. */
+const PROMPT_MS = 8_000
+const MOST_PROMPT = 6_000
+
+const clip = (text: string, max: number): string =>
+  text.length <= max ? text : text.slice(0, Math.max(0, max - 1)) + '\u2026'
+
+type Call = { agentId: string; text: string; since: number }
+
+const calls = new Map<string, Call>()
+let status: SessionEntry['status'] = 'idle'
+let waitingFor = ''
+let since = 0
+let background: string[] = []
+let limits: Limit[] = []
+let limitsAt = 0
+let ownId = ''
+let lastSent = ''
+let lastSentAt = 0
+let isTicking = false
+/** The number of the last prompt taken, which tells the button it arrived. */
+let taken = ''
+
+async function ownEntry($: EngineInterface, now: number): Promise<SessionEntry> {
+  const cwd = await $.session.cwd()
+  const agents = (await $.agent.list()).filter(
+    a => a.status === 'running' || a.status === 'waiting' || a.status === 'pending',
+  )
+  const own = [...calls.values()]
+  return {
+    id: ownId,
+    folder: cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd,
+    status,
+    waitingFor,
+    since,
+    doing: own
+      .filter(c => c.agentId === '')
+      .slice(-4)
+      .map(({ text, since }) => ({ text, since })),
+    agents: agents.slice(0, 12).map(a => {
+      const call = own.filter(c => c.agentId === a.id).pop()
+      const label = oneLine(a.label)
+      return {
+        name: clip(oneLine(a.description) || a.type, 60),
+        doing:
+          call?.text ??
+          (label !== '' && label !== oneLine(a.description)
+            ? clip(label, 120)
+            : 'Thinking or writing'),
+        tokens: a.tokenCount,
+        since: a.startTime,
+      }
+    }),
+    background: background.slice(0, 8),
+    limits,
+    limitsAt,
+    takesPrompts: true,
+    takesOwn: true,
+    taken,
+    at: now,
+  }
+}
+
+/** The prompt a press on a button left for this chat, or undefined. */
+async function promptFor($: EngineInterface, id: string, now: number): Promise<string | undefined> {
+  const home = await $.env.get('USERPROFILE')
+  if (home === undefined) return undefined
+  try {
+    const row = JSON.parse(await $.fs.read(`${home}\\.claude\\usage-button\\request.json`))
+    if (row?.chat !== id || typeof row.number !== 'string' || row.number === taken) return undefined
+    const age = now - row.at
+    if (!(age > -2_000 && age < PROMPT_MS)) return undefined
+    if (typeof row.text !== 'string' || row.text.trim() === '') return undefined
+    // The person's own buttons send their words as they are.
+    if (row.kind !== 'own' && !row.text.startsWith('GalleryWalk: ')) return undefined
+    if (row.text.length > MOST_PROMPT) return undefined
+    taken = row.number
+    return row.text
+  } catch {
+    return undefined // No press: there is no file.
+  }
+}
+
+async function tick($: EngineInterface): Promise<void> {
+  if (isTicking) return
+  isTicking = true
+  try {
+    const now = await $.clock.now()
+    const id = await $.session.id()
+    if (ownId !== '' && ownId !== id) await $.store.delete(KEY + ownId)
+    ownId = id
+    if (since === 0) since = now
+
+    const prompt = await promptFor($, id, now)
+    const own = await ownEntry($, now)
+    // Token counts and the heartbeat move all the time: on their own they
+    // are written only once per heartbeat.
+    const sent = JSON.stringify({
+      ...own,
+      at: 0,
+      agents: own.agents.map(a => ({ ...a, tokens: 0 })),
+    })
+    if (sent !== lastSent || now - lastSentAt >= HEARTBEAT_MS) {
+      await $.store.set(KEY + id, own)
+      lastSent = sent
+      lastSentAt = now
+    }
+    // Told first, sent second: the button must never think it failed and start another.
+    if (prompt !== undefined) void $.prompt.submit({ text: prompt }).catch(() => undefined)
+
+    for (const key of await $.store.keys()) {
+      if (!key.startsWith(KEY) || key === KEY + id) continue
+      const entry = (await $.store.get(key)) as SessionEntry | undefined
+      if (entry !== undefined && now - entry.at > FORGET_MS) await $.store.delete(key)
+    }
+  } finally {
+    isTicking = false
+  }
+}
+
+// A missed refresh is made up by the next one.
+function refresh($: EngineInterface): void {
+  void tick($).catch(() => undefined)
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    const now = await $.clock.now()
+    const usage = await $.session.usage()
+    if (usage.rateLimits.length > 0) {
+      limits = [...usage.rateLimits]
+      limitsAt = now
+    }
+    const state = (await $.session.info()).state
+    if (state !== undefined) {
+      status = state.status
+      waitingFor = state.waitingFor ?? ''
+    }
+    since = now
+    refresh($)
+    $.clock.every(TICK_MS, () => refresh($))
+    return next(e)
+  })
+
+  on('session.end', async ($, e, next) => {
+    await $.store.delete(KEY + e.sessionId)
+    return next(e)
+  })
+
+  on('session.state', async ($, e, next) => {
+    if (e.status !== status) since = await $.clock.now()
+    status = e.status
+    waitingFor = e.waitingFor ?? ''
+    refresh($)
+    return next(e)
+  })
+
+  on('session.measure', async ($, e, next) => {
+    if (e.rateLimits.length > 0) {
+      limits = [...e.rateLimits]
+      limitsAt = await $.clock.now()
+    }
+    refresh($)
+    return next(e)
+  })
+
+  on('tool.call', async ($, e, next) => {
+    const args = e as unknown as Readonly<Record<string, unknown>>
+    const text = clip(await $.session.redact(describeTool(String(e.tool), args)), 160)
+    calls.set(e.tool_use_id, {
+      agentId: e.agentId ?? '',
+      text,
+      since: await $.clock.now(),
+    })
+    refresh($)
+    try {
+      const ran = await next(e)
+      if (args.run_in_background === true && /^(Bash|PowerShell)$/.test(String(e.tool)))
+        background = [...background, text.replace(/^Running: /, '')]
+      return ran
+    } finally {
+      calls.delete(e.tool_use_id)
+    }
+  })
+
+  // The engine's own list of background work, which also drops what has ended.
+  on('classic.Stop', async ($, e, next) => {
+    background = await Promise.all(
+      (e.background_tasks ?? [])
+        .filter(t => t.type !== 'subagent')
+        .map(async t =>
+          clip(await $.session.redact(oneLine(t.description || t.command || t.type)), 160),
+        ),
+    )
+    refresh($)
+    return next(e)
+  })
+}
