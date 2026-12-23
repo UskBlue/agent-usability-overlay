@@ -1862,20 +1862,20 @@ class Bar : Window
         int y = frame.T + px(22), gap = px(8), wide = frame.R - frame.L;
         // Windows' three buttons take 46 pixels each; the app's own reach about 300 in from the left.
         int from = px(300), to = wide - px(3 * 46 + 6);
-        if (wide != lastWide) { lastWide = wide; watch.Soon(); } // The app's icons go along with its right edge.
+        if (wide != lastWide) { lastWide = wide; watch.Soon(); }
+        List<Span> taken = look.TakenAt(wide);
 
         var row = (FrameworkElement)Content;
         if (!isRightCompact && row.ActualWidth > 0) fullRight = row.ActualWidth;
-        bool isTight = Span.Fit(look.Taken, from, to, px(fullRight), to, gap) == null;
+        bool isTight = Span.Fit(taken, from, to, px(fullRight), to, gap) == null;
         if (isTight != isRightCompact) { isRightCompact = isTight; Redraw(); UpdateLayout(); }
         mine = Win.RealRect(handle);
         int width = mine.R - mine.L;
-        int? at = Span.Fit(look.Taken, from, to, width, to - width, gap);
+        int? at = Span.Fit(taken, from, to, width, to - width, gap);
         // No room at all: out of sight, as it must not cover the app's own buttons.
         if (at == null) { logistics.Close(); usage.Close(); }
         if (Put(handle, claude, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - (mine.B - mine.T) / 2)) { logistics.Follow(); usage.Follow(); }
 
-        var taken = look.Taken.ToList();
         if (at != null) taken.Add(new Span(at.Value - gap, at.Value + width + gap));
         // Sync: as far left as it can be, beside the app's own Chat and Code buttons.
         if (!left.IsVisible) left.Show();

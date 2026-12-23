@@ -29,9 +29,17 @@ class Look
     /// <summary>False while the app does not tell what is on screen.</summary>
     public bool IsRead;
     public List<Span> Taken = new List<Span>();
+    /// <summary>How wide the window was then.</summary>
+    public int Wide;
     /// <summary>What the window and its panes are called, the window first.</summary>
     public List<string> Names = new List<string>();
-    public string Key { get { return IsRead + "|" + string.Join(",", Taken.Select(s => s.L + "-" + s.R)) + "|" + string.Join("|", Names); } }
+    public string Key { get { return IsRead + "|" + Wide + "|" + string.Join(",", Taken.Select(s => s.L + "-" + s.R)) + "|" + string.Join("|", Names); } }
+
+    /// <summary>Where the icons are once the window has another width: those in the right half go along with its right edge.</summary>
+    public List<Span> TakenAt(int wide)
+    {
+        return Taken.Select(s => Wide == 0 || s.L + s.R < Wide ? s : new Span(s.L + wide - Wide, s.R + wide - Wide)).ToList();
+    }
 
     const double BarHeight = 44, NamesHeight = 90, Caption = 3 * 46;
     static readonly ControlType[] Solid =
@@ -52,7 +60,7 @@ class Look
 
     public static Look At(IntPtr claude, Win.Rect frame, double scale)
     {
-        var look = new Look();
+        var look = new Look { Wide = frame.R - frame.L };
         var ask = new CacheRequest();
         ask.Add(AutomationElement.NameProperty);
         ask.Add(AutomationElement.BoundingRectangleProperty);
@@ -114,10 +122,13 @@ class Watch
     public IntPtr Target { set { bool isNew = target == null || (IntPtr)target != value; target = value; if (isNew) Soon(); } }
     public void Soon() { soon.Set(); }
 
+    static bool Same(Win.Rect a, Win.Rect b) { return a.L == b.L && a.T == b.T && a.R == b.R && a.B == b.B; }
+
     void Run()
     {
         Win.RealPixels();
         string last = null;
+        var lastFrame = new Win.Rect();
         var icons = new Dictionary<int, List<Span>>(); // By window width, as they were last seen.
         while (true)
         {
@@ -125,12 +136,14 @@ class Watch
             Win.Rect frame;
             if (h != IntPtr.Zero && Win.DwmGetWindowAttribute(h, 9, out frame, 16) == 0)
             {
+                // While it is dragged or resized, a look would only slow Claude down: once it stays put.
+                if (!Same(frame, lastFrame)) { lastFrame = frame; Thread.Sleep(50); continue; }
                 Look look;
                 try { look = Look.At(h, frame, Win.GetDpiForWindow(h) / 96.0); }
-                catch (Exception) { look = new Look(); } // Closed or busy: looked at again soon.
+                catch (Exception) { look = new Look { Wide = frame.R - frame.L }; } // Closed or busy: looked at again soon.
                 // Moved or resized meanwhile: the places do not belong together. Looked at again once it stays put.
                 Win.Rect now;
-                if (Win.DwmGetWindowAttribute(h, 9, out now, 16) == 0 && (now.L != frame.L || now.T != frame.T || now.R != frame.R || now.B != frame.B)) { Thread.Sleep(200); continue; }
+                if (Win.DwmGetWindowAttribute(h, 9, out now, 16) == 0 && !Same(now, frame)) continue;
                 // With a file or picture open on top, the app stops telling of its icons, though they are still there.
                 List<Span> before;
                 if (look.Taken.Count > 0) { if (icons.Count > 50) icons.Clear(); icons[frame.R - frame.L] = look.Taken; }

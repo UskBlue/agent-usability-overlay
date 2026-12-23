@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 static class Update
 {
     /// <summary>Raised by one with each version put on GitHub. Only a higher number replaces what is installed.</summary>
-    public const int Version = 2;
+    public const int Version = 3;
     public const string Home = "https://github.com/UskBlue/claude-usability-overlay";
     const string Exe = "ClaudeUsage.exe", OldExe = "ClaudeUsage.old.exe", FreshExe = "ClaudeUsage.new.exe";
     const int MostText = 200 * 1024;
