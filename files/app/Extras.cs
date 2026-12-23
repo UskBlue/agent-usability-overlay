@@ -565,6 +565,7 @@ static partial class Menus
     {
         var b = (Border)MainPart(icon, words, theme, isLit);
         b.CornerRadius = new CornerRadius(7);
+        b.BorderThickness = new Thickness(1);
         b.Padding = new Thickness(9, 0, 9, 0);
         return b;
     }
@@ -592,6 +593,17 @@ static partial class Menus
         var b = new Border { Child = t, Background = Brushes.Transparent, Cursor = Cursors.Hand, Padding = new Thickness(6, 2, 6, 2), VerticalAlignment = VerticalAlignment.Center };
         b.MouseLeftButtonUp += (s, e) => { e.Handled = true; onClick(); };
         return b;
+    }
+
+    /// <summary>A switch: blue with the knob at the right when on, gray with the knob at the left when off.</summary>
+    public static Border Switch(bool isOn, Theme theme, Action onClick)
+    {
+        var knob = new System.Windows.Shapes.Ellipse { Width = 12, Height = 12, Fill = isOn ? Brushes.White : theme.Dim, Margin = new Thickness(2, 0, 2, 0), HorizontalAlignment = isOn ? HorizontalAlignment.Right : HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+        var track = new Border { Child = knob, Width = 30, Height = 16, CornerRadius = new CornerRadius(8), Background = isOn ? Draw.Of(Blue) : theme.Line };
+        // A little larger than it looks, so it is easy to hit.
+        var all = new Border { Child = track, Tag = isOn ? "on" : "off", Background = Brushes.Transparent, Cursor = Cursors.Hand, Padding = new Thickness(6, 2, 0, 2), VerticalAlignment = VerticalAlignment.Center };
+        all.MouseLeftButtonUp += (s, e) => { e.Handled = true; onClick(); };
+        return all;
     }
 
     static DockPanel Row(UIElement left, UIElement right)
@@ -655,19 +667,35 @@ static partial class Menus
         Choices c = state.Choices;
         var all = new StackPanel();
         all.Children.Add(Draw.Text("Settings", theme.Text, 12, true));
-        all.Children.Add(Gap(Draw.Text("Overlay buttons in the title bar", theme.Dim, 11), 8));
+        all.Children.Add(Gap(Draw.Text("Show in the title bar", theme.Dim, 11), 3));
         foreach (string each in Choices.Parts)
         {
             string part = each;
             bool isShown = c.Shows(part);
-            all.Children.Add(Gap(Row(Draw.Text(part, isShown ? theme.Text : theme.Dim, 12), Small(isShown ? "Shown" : "Hidden", isShown ? Draw.Of(Blue) : theme.Dim, delegate
+            Brush color = isShown ? theme.Text : theme.Dim;
+            UIElement icon = part == "Sync" ? Arrows(color) : part == "GalleryWalk" ? Frames(color) : part == "Continue with New" ? Baton(color) : part == "Save point" ? Disk(color)
+                : part == "Logistics" ? Road(color) : part == "Usage" ? Draw.Ring(35, isShown ? Blue : "#808080", 14) : Glyph("\uE710", color, 12);
+            var name = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var words = Draw.Text(part, color, 12);
+            words.VerticalAlignment = VerticalAlignment.Center;
+            name.Children.Add(new Border { Child = icon, Width = 24 });
+            name.Children.Add(words);
+            ((FrameworkElement)icon).HorizontalAlignment = HorizontalAlignment.Left;
+            // The whole row can be clicked, and a line sets it apart from the next.
+            Action turn = delegate
             {
                 if (isShown) c.Hidden.Add(part); else c.Hidden.Remove(part);
                 c.Save();
                 state.PartsChanged();
-            })), 3));
+            };
+            Border row = Clickable(Row(name, Switch(isShown, theme, turn)), theme, null, turn);
+            row.Padding = new Thickness(7, 6, 7, 6);
+            if (part != Choices.Parts[0]) all.Children.Add(new Border { Height = 1, Background = theme.Line });
+            all.Children.Add(Gap(row, 2));
+            row.Margin = new Thickness(-7, 2, -7, 2);
         }
-        all.Children.Add(Gap(Wrapped("Click to show or hide one. Hidden ones still work with their keys.", theme.Dim), 8));
+        all.Children.Add(Gap(new Border { Height = 1, Background = theme.Line }, 0));
+        all.Children.Add(Gap(Wrapped("Hidden ones still work with their keys.", theme.Dim), 9));
         if (c.Hidden.Count > 0) all.Children.Add(Go("Show all", delegate { c.Hidden.Clear(); c.Save(); state.PartsChanged(); }));
         return Frame(all, 270, theme);
     }
@@ -692,7 +720,7 @@ static partial class Menus
         Choices c = state.Choices;
         if (c != null)
         {
-            all.Children.Add(Gap(Row(Draw.Text("Auto sync", theme.Text, 12), Small(c.IsAutoSync ? "On" : "Off", c.IsAutoSync ? Draw.Of(Blue) : theme.Dim, delegate
+            all.Children.Add(Gap(Row(Draw.Text("Auto sync", theme.Text, 12), Switch(c.IsAutoSync, theme, delegate
             {
                 c.IsAutoSync = !c.IsAutoSync;
                 c.Save();

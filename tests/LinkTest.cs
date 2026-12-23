@@ -134,7 +134,7 @@ static class LT
         // A switch that can't be changed.
         File.SetAttributes(off, FileAttributes.ReadOnly);
         var state = new MenuState();
-        string press = Fails(() => ((UIElement)All(Menus.MyPcs(state, new Pcs("", "ME", lo, 0, 0), odd, "", Theme.Current())).OfType<System.Windows.Controls.TextBlock>().First(t => t.Text == "Off").Parent).RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent }));
+        string press = Fails(() => All(Menus.MyPcs(state, new Pcs("", "ME", lo, 0, 0), odd, "", Theme.Current())).OfType<System.Windows.Controls.Border>().First(b => "off".Equals(b.Tag)).RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent }));
         Is(press == "" && !odd.IsOn, "a switch file that can't be deleted: " + press);
         File.SetAttributes(off, FileAttributes.Normal); File.Delete(off);
 

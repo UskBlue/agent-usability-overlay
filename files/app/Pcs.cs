@@ -381,7 +381,7 @@ static partial class Menus
 
         bool isOn = tailscale != null && tailscale.IsOn;
         List<string> found = isOn ? tailscale.Found : new List<string>();
-        all.Children.Add(Gap(Row(Draw.Text("Find them with Tailscale", theme.Text, 12), Small(isOn ? "On" : "Off", isOn ? Draw.Of(Blue) : theme.Dim, delegate
+        all.Children.Add(Gap(Row(Draw.Text("Find them with Tailscale", theme.Text, 12), Switch(isOn, theme, delegate
         {
             if (tailscale != null) try { tailscale.IsOn = !isOn; } catch (IOException) { } catch (UnauthorizedAccessException) { }
             state.Changed();

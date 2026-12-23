@@ -417,8 +417,9 @@ static partial class Menus
         var text = Draw.Text(isCompact ? "" : "Logistics", theme.Text, 12);
         text.Margin = new Thickness(7, 0, 6, 0);
         row.Children.Add(text);
+        row.Children.Add(Draw.Dots(theme));
         row.Children.Add(Arrow(isOpen, theme));
-        return new Border { Height = 26, Padding = new Thickness(9, 0, 9, 0), CornerRadius = new CornerRadius(7), Background = isLit ? theme.Raised : Clear, Child = row };
+        return new Border { Height = 26, Padding = new Thickness(9, 0, 8, 0), CornerRadius = new CornerRadius(7), BorderBrush = theme.Line, BorderThickness = new Thickness(1), Background = isLit ? theme.Raised : Clear, Child = row };
     }
 
     /// <summary>The part of a two-part button that acts at once.</summary>
@@ -432,11 +433,14 @@ static partial class Menus
             text.Margin = new Thickness(7, 0, 0, 0);
             row.Children.Add(text);
         }
-        return new Border { Height = 26, Padding = new Thickness(9, 0, 7, 0), CornerRadius = new CornerRadius(7, 0, 0, 7), Background = isLit ? theme.Raised : Clear, Child = row };
+        return new Border { Height = 26, Padding = new Thickness(9, 0, 7, 0), CornerRadius = new CornerRadius(7, 0, 0, 7), BorderBrush = theme.Line, BorderThickness = new Thickness(1, 1, 0, 1), Background = isLit ? theme.Raised : Clear, Child = row };
     }
     public static UIElement ArrowPart(Theme theme, bool isLit, bool isOpen)
     {
-        return new Border { Height = 26, Padding = new Thickness(6, 0, 8, 0), CornerRadius = new CornerRadius(0, 7, 7, 0), Background = isLit || isOpen ? theme.Raised : Clear, Child = Arrow(isOpen, theme) };
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(Draw.Dots(theme));
+        row.Children.Add(Arrow(isOpen, theme));
+        return new Border { Height = 26, Padding = new Thickness(0, 0, 8, 0), CornerRadius = new CornerRadius(0, 7, 7, 0), BorderBrush = theme.Line, BorderThickness = new Thickness(0, 1, 1, 1), Background = isLit || isOpen ? theme.Raised : Clear, Child = row };
     }
 
     static Border Frame(UIElement child, double width, Theme theme)

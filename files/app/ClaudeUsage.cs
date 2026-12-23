@@ -1134,6 +1134,12 @@ static class Draw
         return string.Join("|", shot.Waiting, shot.IsFresh, shot.IsBusy, isLit, isOpen, open == null ? "" : open.Color + open.Percent + open.Title);
     }
 
+    /// <summary>The thin dotted line between a button's words and its arrow.</summary>
+    public static UIElement Dots(Theme theme)
+    {
+        return new Line { X1 = 0.5, X2 = 0.5, Y1 = 1, Y2 = 23, Width = 1, Height = 24, Stroke = theme.Dim, Opacity = 0.75, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 1, 2 }, Margin = new Thickness(0, 0, 7, 0) };
+    }
+
     public static Border Pill(Snapshot shot, Theme theme, bool isLit, bool isOpen)
     {
         Chat open = shot.Open;
@@ -1159,13 +1165,14 @@ static class Draw
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         row.Children.Add(dial);
         var text = Text(words, ink, 12, shot.Waiting > 0);
-        text.Margin = new Thickness(6, 0, 6, 0);
+        text.Margin = new Thickness(6, 0, 7, 0);
         row.Children.Add(text);
+        row.Children.Add(Dots(theme));
         row.Children.Add(new System.Windows.Shapes.Path
         {
             Data = Geometry.Parse(isOpen ? "M0,3.5 L3.5,0 L7,3.5" : "M0,0 L3.5,3.5 L7,0"), Stroke = theme.Dim, StrokeThickness = 1.2, VerticalAlignment = VerticalAlignment.Center
         });
-        return new Border { Height = 26, Padding = new Thickness(9, 0, 9, 0), CornerRadius = new CornerRadius(7), Background = back, Child = row };
+        return new Border { Height = 26, Padding = new Thickness(9, 0, 8, 0), CornerRadius = new CornerRadius(7), BorderBrush = theme.Line, BorderThickness = new Thickness(1), Background = back, Child = row };
     }
 
     /// <summary>Slides the panel down out of the button and fades it in.</summary>
@@ -1317,7 +1324,7 @@ class Bar : Window
         menu.Choices = new Choices(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "choices.json"));
         var right = new StackPanel { Orientation = Orientation.Horizontal };
         logisticsSpot = Spot(right, 0, () => logistics.Toggle());
-        usageSpot = Spot(right, 4, () => usage.Toggle());
+        usageSpot = Spot(right, 6, () => usage.Toggle());
         Content = right;
         var centre = new StackPanel { Orientation = Orientation.Horizontal };
         walkSpot = Spot(centre, 0, StartWalk);
@@ -1344,7 +1351,7 @@ class Bar : Window
         var far = new StackPanel { Orientation = Orientation.Horizontal };
         syncSpot = Spot(far, 0, () => StartSync(false));
         syncArrow = Spot(far, 0, () => { menu.Asked = null; menu.IsOnPcs = false; syncMenu.Toggle(); });
-        dotSpot = Spot(far, 2, () => settings.Toggle());
+        dotSpot = Spot(far, 6, () => settings.Toggle());
         left.Content = far;
 
         logistics = new Fold("Claude logistics", logisticsSpot, true, () => Menus.Logistics(shot.Files, Theme.Current()), Redraw);
@@ -2020,6 +2027,7 @@ static class Program
             row.Children.Add(Menus.MainPart(Menus.SyncIcon(true, theme), "", theme, false));
             row.Children.Add(Menus.ArrowPart(theme, false, false));
             row.Children.Add(Menus.Whole(Menus.SettingsIcon(false, theme), "", theme, false));
+            foreach (Panel line in new[] { row, pills }) foreach (Border b in line.Children) if (b.CornerRadius.TopLeft > 0) b.Margin = new Thickness(8, 0, 0, 0);
             Save(page, args[1]);
             return;
         }
