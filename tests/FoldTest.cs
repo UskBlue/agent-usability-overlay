@@ -29,7 +29,7 @@ static class F3
             int all = 0;
             IntPtr d = CreateDesktop("overlay-test-fold", IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero);
             if (d == IntPtr.Zero) { Console.WriteLine("no desktop"); return 1; }
-            foreach (string part in new[] { "throw", "fold", "win", "look" })
+            foreach (string part in new[] { "throw", "fold", "win", "look", "scroll" })
             {
                 string o = Path.Combine(dir, "out-" + part + ".txt"), run = exe;
                 File.WriteAllText(o, "");
@@ -46,7 +46,7 @@ static class F3
         log = new StreamWriter(a[1]);
         if (a[0] == "throw") return Throw();
         if (a[0] == "hung") { var hc = new WC { proc = wp, name = "HungOne" }; RegisterClass(ref hc); CreateWindowEx(0, "HungOne", "hung", 0x10CF0000, 100, 100, 800, 600, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero); System.Threading.Thread.Sleep(14000); return 0; }
-        try { if (a[0] == "fold") Folds(); else if (a[0] == "win") Wins(); else Looks(a[1]); } catch (Exception e) { Is(false, e.ToString()); }
+        try { if (a[0] == "fold") Folds(); else if (a[0] == "win") Wins(); else if (a[0] == "scroll") Scrolls(); else Looks(a[1]); } catch (Exception e) { Is(false, e.ToString()); }
         return bad;
     }
 
@@ -103,6 +103,25 @@ static class F3
         var lost = new Fold("t", new Border(), true, () => new Border { Width = 10, Height = 10 }, delegate { });
         bool threw = false; try { lost.Toggle(); } catch (InvalidOperationException) { threw = true; }
         Is(!threw && !lost.IsOpen, "button that is nowhere: no error, nothing opens");
+    }
+
+    // A title bar with two icons, and a chat that scrolls behind it: only the icons count, however far it is scrolled.
+    static void Scrolls()
+    {
+        var chat = new StackPanel(); for (int i = 0; i < 60; i++) chat.Children.Add(new Button { Content = "message " + i, Height = 30, Width = 120 + i * 3, Margin = new Thickness(0, 0, 0, 9) });
+        var view = new ScrollViewer { Content = chat, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
+        var bar = new Canvas { Height = 44, VerticalAlignment = VerticalAlignment.Top };
+        foreach (int x in new[] { 60, 600 }) { var b = new Button { Content = "icon", Width = 32, Height = 26 }; Canvas.SetLeft(b, x); Canvas.SetTop(b, 8); bar.Children.Add(b); }
+        var all = new Grid(); all.Children.Add(view); all.Children.Add(bar);
+        var w = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowActivated = false, Width = 900, Height = 500, Left = 50, Top = 50, Content = all }; w.Show(); Pump(300);
+        IntPtr h = new WindowInteropHelper(w).Handle; Win.Rect frame = R(h); double scale = Win.GetDpiForWindow(h) / 96.0; string first = null; int other = 0;
+        for (int y = 0; y < 400; y += 13)
+        {
+            view.ScrollToVerticalOffset(y); Pump(20); Look look = null;
+            var t = new System.Threading.Thread(() => look = Look.At(h, frame, scale)); t.Start(); while (t.IsAlive) Pump(5);
+            string s = string.Join(",", look.Taken.ConvertAll(p => p.L + "-" + p.R)); if (first == null) { first = s; Is(look.Taken.Count == 2, "the two icons count, the chat behind them does not: " + s); } else if (s != first) { if (other++ == 0) Say("     scrolled " + y + ": " + s); }
+        }
+        Is(other == 0, "the same icons however far the chat is scrolled (" + other + " times others)");
     }
 
     static void Looks(string o)
