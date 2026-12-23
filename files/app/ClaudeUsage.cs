@@ -1200,6 +1200,10 @@ class Fold
         win.KeyDown += (s, e) => { if (e.Key == Key.Escape) Close(); };
     }
 
+    /// <summary>Where it hangs while its own button is hidden.</summary>
+    public FrameworkElement Other;
+    FrameworkElement At { get { return Other == null || anchor.Visibility == Visibility.Visible ? anchor : Other; } }
+
     public bool IsOpen { get { return win.IsVisible; } }
     /// <summary>Goes along when its button moves.</summary>
     public void Follow() { if (win.IsVisible) Place(); }
@@ -1210,7 +1214,7 @@ class Fold
     {
         if (win.IsVisible) { Close(); return; }
         // By a key, while there is no room for the button: it would open out of sight and take the keyboard.
-        var source = PresentationSource.FromVisual(anchor) as HwndSource;
+        var source = PresentationSource.FromVisual(At) as HwndSource;
         if (source == null || !Win.IsWindowVisible(source.Handle) || Win.RealRect(source.Handle).T == -4000) return;
         UIElement content = draw();
         view.Content = content;
@@ -1228,16 +1232,18 @@ class Fold
     {
         Win.Rect size;
         IntPtr p = new WindowInteropHelper(win).Handle;
-        var source = PresentationSource.FromVisual(anchor) as HwndSource;
+        FrameworkElement at = At;
+        bool isRight = isRightEdge && at == anchor;
+        var source = PresentationSource.FromVisual(at) as HwndSource;
         if (source == null) return;
-        Point a = anchor.PointToScreen(new Point(isRightEdge ? anchor.ActualWidth : 0, anchor.ActualHeight));
+        Point a = at.PointToScreen(new Point(isRight ? at.ActualWidth : 0, at.ActualHeight));
         var screen = new Win.Screen { Size = Marshal.SizeOf(typeof(Win.Screen)) };
         bool isKnown = Win.GetMonitorInfo(Win.MonitorFromWindow(source.Handle, 2), ref screen);
         // Too tall for the space below: it scrolls. With hardly any space there, it moves up instead.
         view.MaxHeight = isKnown ? Math.Max(screen.Work.B - a.Y - 4, Math.Min(400, screen.Work.B - screen.Work.T)) / source.CompositionTarget.TransformToDevice.M22 : double.PositiveInfinity;
         win.UpdateLayout();
         Win.GetWindowRect(p, out size);
-        int x = (int)a.X - (isRightEdge ? size.R - size.L : 0), y = (int)a.Y + 4;
+        int x = (int)a.X - (isRight ? size.R - size.L : 0), y = (int)a.Y + 4;
         if (isKnown)
         {
             x = Math.Max(screen.Work.L, Math.Min(x, screen.Work.R - (size.R - size.L)));
@@ -1258,9 +1264,9 @@ class Bar : Window
     readonly PanelState state = new PanelState();
     readonly MenuState menu = new MenuState();
     readonly Courier courier = new Courier(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
-    readonly Border usageSpot, logisticsSpot, walkSpot, walkArrow, newSpot, newArrow, saveSpot, saveArrow, moreSpot, syncSpot, syncArrow;
+    readonly Border usageSpot, logisticsSpot, walkSpot, walkArrow, newSpot, newArrow, saveSpot, saveArrow, moreSpot, syncSpot, syncArrow, dotSpot;
     readonly Border[] ownSpots = new Border[OwnButton.OnBar];
-    readonly Fold usage, logistics, walk, fresh, saves, my, syncMenu;
+    readonly Fold usage, logistics, walk, fresh, saves, my, syncMenu, settings;
     readonly Sync sync = new Sync(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "sync.json"));
     string pillKey, walkSays = "", newSays = "", saveSays = "", ownSays = "", syncSays = "";
     /// <summary>The program it closes with. Another name is only for checking.</summary>
@@ -1338,6 +1344,7 @@ class Bar : Window
         var far = new StackPanel { Orientation = Orientation.Horizontal };
         syncSpot = Spot(far, 0, () => StartSync(false));
         syncArrow = Spot(far, 0, () => { menu.Asked = null; menu.IsOnPcs = false; syncMenu.Toggle(); });
+        dotSpot = Spot(far, 2, () => settings.Toggle());
         left.Content = far;
 
         logistics = new Fold("Claude logistics", logisticsSpot, true, () => Menus.Logistics(shot.Files, Theme.Current()), Redraw);
@@ -1353,6 +1360,16 @@ class Bar : Window
         menu.UpdateNow = () => StartUpdate(Here == null ? null : Here.Folder);
         menu.AddPc = AddPc;
         syncMenu = new Fold("Sync", syncSpot, false, () => menu.IsOnPcs ? Menus.MyPcs(menu, reader.Pcs, reader.Link, Pcs.Here(), Theme.Current()) : Menus.SyncMenu(menu, Here, sync, Theme.Current()), Redraw);
+        settings = new Fold("Overlay settings", dotSpot, false, () => Menus.SettingsMenu(menu, Theme.Current()), Redraw);
+        foreach (Fold f in new[] { logistics, usage, walk, fresh, saves, my, syncMenu }) f.Other = dotSpot;
+        menu.PartsChanged = delegate
+        {
+            isCompact = isRightCompact = false; // How wide it all is has changed: measured again.
+            Redraw();
+            UpdateLayout(); middle.UpdateLayout(); left.UpdateLayout();
+            Place();
+            settings.Redraw();
+        };
         menu.Changed = delegate { Redraw(); foreach (Fold f in new[] { walk, fresh, saves, my, syncMenu }) f.Redraw(); };
         menu.MakeSave = StartSave;
         menu.PutBack = PutBack;
@@ -1490,13 +1507,20 @@ class Bar : Window
 
     void Redraw()
     {
-        if (syncMenu == null) return;
+        if (settings == null) return;
+        Choices bar = menu.Choices;
+        Action<string, FrameworkElement[]> show = (part, spots) => { foreach (FrameworkElement s in spots) s.Visibility = bar.Shows(part) ? Visibility.Visible : Visibility.Collapsed; };
+        show("Usage", new[] { usageSpot }); show("Logistics", new[] { logisticsSpot }); show("GalleryWalk", new[] { walkSpot, walkArrow }); show("Continue with New", new[] { newSpot, newArrow });
+        show("Save point", new[] { saveSpot, saveArrow }); show("My overlay buttons", new[] { moreSpot }); show("Sync", new[] { syncSpot, syncArrow });
+        // A hidden button can still be used by its key: what it says then shows at the dots.
+        string says = !bar.Shows("GalleryWalk") && walkSays != "" ? walkSays : !bar.Shows("Continue with New") && newSays != "" ? newSays : !bar.Shows("Save point") && saveSays != "" ? saveSays
+            : !bar.Shows("My overlay buttons") && ownSays != "" ? ownSays : !bar.Shows("Sync") ? syncSays : "";
         Theme theme = Theme.Current();
         bool isLit = usageSpot.IsMouseOver || usage.IsOpen;
         int shared = shot.Files.Count(f => f.Chats.Count > 1);
         string key = string.Join("|", Draw.PillKey(shot, isLit, usage.IsOpen), theme.Text, shared, logisticsSpot.IsMouseOver, logistics.IsOpen, walkSpot.IsMouseOver, walkArrow.IsMouseOver,
             walk.IsOpen, newSpot.IsMouseOver, newArrow.IsMouseOver, fresh.IsOpen, walkSays, newSays, isCompact, isRightCompact, menu.Choices.Count, Here == null ? "" : Here.Title + Here.CanTakePrompts,
-            saveSays, ownSays, syncSays, saveSpot.IsMouseOver, saveArrow.IsMouseOver, saves.IsOpen, moreSpot.IsMouseOver, my.IsOpen, syncSpot.IsMouseOver, syncArrow.IsMouseOver, syncMenu.IsOpen, menu.HasNew,
+            saveSays, ownSays, syncSays, saveSpot.IsMouseOver, saveArrow.IsMouseOver, saves.IsOpen, moreSpot.IsMouseOver, my.IsOpen, syncSpot.IsMouseOver, syncArrow.IsMouseOver, syncMenu.IsOpen, menu.HasNew, dotSpot.IsMouseOver, settings.IsOpen, string.Join("/", bar.Hidden), says,
             string.Join("/", ownSpots.Select(o => o.IsMouseOver)), string.Join("/", menu.Choices.Own.Take(ownSpots.Length).Select(o => o.Icon + o.Name + o.Text)));
         if (key == pillKey) return;
         pillKey = key;
@@ -1520,7 +1544,7 @@ class Bar : Window
         for (int i = 0; i < ownSpots.Length; i++)
         {
             OwnButton own = i < menu.Choices.Own.Count ? menu.Choices.Own[i] : null;
-            ownSpots[i].Visibility = own == null ? Visibility.Collapsed : Visibility.Visible;
+            ownSpots[i].Visibility = own == null || !bar.Shows("My overlay buttons") ? Visibility.Collapsed : Visibility.Visible;
             if (own == null) continue;
             ownSpots[i].Child = Menus.Whole(Menus.Glyph(own.Icon, theme.Text), isCompact ? "" : own.Name, theme, ownSpots[i].IsMouseOver);
             ownSpots[i].ToolTip = own.Name + (Here == null ? "" : ". Sends to: " + Here.Title);
@@ -1529,6 +1553,8 @@ class Bar : Window
         moreSpot.ToolTip = my.IsOpen ? null : "My overlay buttons and keys";
         syncSpot.Child = Menus.MainPart(Menus.SyncIcon(menu.HasNew, theme), syncSays, theme, syncSpot.IsMouseOver);
         syncArrow.Child = Menus.ArrowPart(theme, syncArrow.IsMouseOver, syncMenu.IsOpen);
+        dotSpot.Child = Menus.Whole(Menus.SettingsIcon(menu.HasNew && !bar.Shows("Sync"), theme), says, theme, dotSpot.IsMouseOver || settings.IsOpen);
+        dotSpot.ToolTip = settings.IsOpen ? null : "Overlay settings";
         syncSpot.ToolTip = Here == null || Sync.Parse(sync.UrlFor(Here.Folder)) == null ? menu.HasNew ? "The latest version of the overlay is ready. Click to update" : "Get the latest version of the overlay" : "Get the newest version of this project from GitHub";
     }
 
@@ -1682,7 +1708,7 @@ class Bar : Window
     void AutoSync()
     {
         if (!menu.Choices.IsAutoSync || !menu.HasNew) return;
-        if (syncSays != "" || new[] { usage, logistics, walk, fresh, saves, my, syncMenu }.Any(f => f.IsOpen)) { After(5, AutoSync); return; }
+        if (syncSays != "" || new[] { usage, logistics, walk, fresh, saves, my, syncMenu, settings }.Any(f => f.IsOpen)) { After(5, AutoSync); return; }
         StartUpdate(Here == null ? null : Here.Folder, true);
     }
 
@@ -1813,7 +1839,7 @@ class Bar : Window
 
     public void Try(int step)
     {
-        Fold[] all = { logistics, usage, walk, fresh, saves, my, syncMenu };
+        Fold[] all = { logistics, usage, walk, fresh, saves, my, syncMenu, settings };
         if (step > 0 && step <= all.Length) all[step - 1].Close();
         if (step < all.Length) all[step].Toggle();
     }
@@ -1832,7 +1858,7 @@ class Bar : Window
     /// <summary>The menus are on top of everything, so they may not stay when another app comes to the front.</summary>
     void CloseMenus()
     {
-        foreach (Fold f in new[] { logistics, usage, walk, fresh, saves, my, syncMenu }) f.Close();
+        foreach (Fold f in new[] { logistics, usage, walk, fresh, saves, my, syncMenu, settings }) f.Close();
         ContextMenu.IsOpen = false;
     }
 
@@ -1875,9 +1901,10 @@ class Bar : Window
         if (isTight != isRightCompact) { isRightCompact = isTight; Redraw(); UpdateLayout(); }
         mine = Win.RealRect(handle);
         int width = mine.R - mine.L;
-        int? at = Span.Fit(taken, from, to, width, to - width, gap);
+        bool isEmpty = !menu.Choices.Shows("Logistics") && !menu.Choices.Shows("Usage");
+        int? at = isEmpty ? null : Span.Fit(taken, from, to, width, to - width, gap);
         // No room at all: out of sight, as it must not cover the app's own buttons.
-        if (at == null) { logistics.Close(); usage.Close(); }
+        if (at == null && !isEmpty) { logistics.Close(); usage.Close(); }
         if (Put(handle, claude, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - (mine.B - mine.T) / 2)) { logistics.Follow(); usage.Follow(); }
 
         if (at != null) taken.Add(new Span(at.Value - gap, at.Value + width + gap));
@@ -1887,9 +1914,9 @@ class Bar : Window
         mine = Win.RealRect(leftHandle);
         width = mine.R - mine.L;
         at = Span.Fit(taken, px(286), to, width, px(286), gap);
-        if (at == null) syncMenu.Close();
+        if (at == null) { syncMenu.Close(); settings.Close(); }
         else taken.Add(new Span(at.Value - gap, at.Value + width + gap));
-        if (Put(leftHandle, middle.IsVisible ? middleHandle : handle, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - (mine.B - mine.T) / 2)) syncMenu.Follow();
+        if (Put(leftHandle, middle.IsVisible ? middleHandle : handle, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - (mine.B - mine.T) / 2)) foreach (Fold f in new[] { logistics, usage, walk, fresh, saves, my, syncMenu, settings }) f.Follow();
 
         row = (FrameworkElement)middle.Content;
         bool isSaying = walkSays != "" || newSays != "" || saveSays != "" || ownSays != "";
@@ -1900,8 +1927,9 @@ class Bar : Window
         if (!middle.IsVisible) middle.Show();
         mine = Win.RealRect(middleHandle);
         width = mine.R - mine.L;
-        at = Span.Fit(taken, from, to, width, (wide - width) / 2, gap);
-        if (at == null) { walk.Close(); fresh.Close(); saves.Close(); my.Close(); }
+        isEmpty = new[] { "GalleryWalk", "Continue with New", "Save point", "My overlay buttons" }.All(p => !menu.Choices.Shows(p));
+        at = isEmpty ? null : Span.Fit(taken, from, to, width, (wide - width) / 2, gap);
+        if (at == null && !isEmpty) { walk.Close(); fresh.Close(); saves.Close(); my.Close(); }
         if (Put(middleHandle, handle, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - (mine.B - mine.T) / 2)) { walk.Follow(); fresh.Follow(); saves.Follow(); my.Follow(); }
     }
 }
@@ -1980,7 +2008,7 @@ static class Program
                 Menus.Walk(new MenuState { Choices = choices, IsOnPast = true }, here, true, past, theme), Menus.New(new MenuState { Choices = choices }, here, theme),
                 Menus.Mine(new MenuState { Choices = new Choices("") }, here, theme), Menus.Mine(new MenuState { Choices = new Choices("") { Own = { new OwnButton { Name = "Explain", Icon = Menus.Glyphs[1], Text = "x" }, new OwnButton { Name = "Test it", Icon = Menus.Glyphs[2], Text = "x" } } } }, here, theme),
                 Menus.Mine(new MenuState { Choices = new Choices(""), IsOnKeys = true }, here, theme), Menus.Mine(new MenuState { Choices = new Choices(""), Editing = new OwnButton(), Draft = new OwnButton { Name = "Explain", Icon = Menus.Glyphs[1], Text = "Explain what you just did" } }, here, theme),
-                Menus.Saves(new MenuState(), samplePlace, theme), Menus.SyncMenu(new MenuState { Choices = new Choices("") { IsAutoSync = true }, SyncedFolder = samplePlace.Folder, SyncWords = "You already have the latest version of the overlay." }, samplePlace, new Sync(""), theme), Menus.MyPcs(new MenuState { IsOnPcs = true }, new Pcs("", "MY-LAPTOP", System.Net.IPAddress.Loopback, 0, 0), null, "192.168.1.20", theme) })
+                Menus.SettingsMenu(new MenuState { Choices = new Choices("") { Hidden = { "Logistics" } } }, theme), Menus.Saves(new MenuState(), samplePlace, theme), Menus.SyncMenu(new MenuState { Choices = new Choices("") { IsAutoSync = true }, SyncedFolder = samplePlace.Folder, SyncWords = "You already have the latest version of the overlay." }, samplePlace, new Sync(""), theme), Menus.MyPcs(new MenuState { IsOnPcs = true }, new Pcs("", "MY-LAPTOP", System.Net.IPAddress.Loopback, 0, 0), null, "192.168.1.20", theme) })
                 panels.Children.Add(new Border { Child = panel, Margin = new Thickness(0, 0, 14, 14), VerticalAlignment = VerticalAlignment.Top });
             var page = new StackPanel();
             page.Children.Add(row);
@@ -1991,6 +2019,7 @@ static class Program
             row.Children.Add(Menus.Whole(Menus.Glyph("\uE710", theme.Text, 12), "", theme, false));
             row.Children.Add(Menus.MainPart(Menus.SyncIcon(true, theme), "", theme, false));
             row.Children.Add(Menus.ArrowPart(theme, false, false));
+            row.Children.Add(Menus.Whole(Menus.SettingsIcon(false, theme), "", theme, false));
             Save(page, args[1]);
             return;
         }

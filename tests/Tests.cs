@@ -17,6 +17,9 @@ static class T
         d.Save();
         var e = new Choices(p);
         Is(e.Count == "75" && e.WalkExtra == "x\"y" && !e.IsRemembering, "choices kept");
+        var hides = new Choices(p); hides.Hidden.Add("Logistics"); hides.Save();
+        Is(new Choices(p).Hidden.SequenceEqual(new[] { "Logistics" }) && !new Choices(p).Shows("Logistics") && new Choices(p).Shows("Sync"), "hidden overlay buttons kept");
+        File.WriteAllText(p, "{\"hidden\":[\"nonsense\",5,\"Usage\"]}"); Is(new Choices(p).Hidden.SequenceEqual(new[] { "Usage" }) && d.Hidden.Count == 0, "all shown at first, and unknown ones skipped");
         c.Count = "75"; c.Level = "Deep"; c.WalkExtra = "only \"tiny\" ones"; c.IsRemembering = false;
         string walk = Ask.Walk(c);
         Is(walk.StartsWith("GalleryWalk: ") && walk.Contains("at least 75") && walk.Contains("4 helper") && walk.Contains("tiny") && !walk.Contains("ideas.jsonl"), "walk words, not remembering");

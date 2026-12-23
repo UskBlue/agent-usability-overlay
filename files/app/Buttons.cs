@@ -93,6 +93,10 @@ class Choices
     public bool IsRemembering = true;
     /// <summary>A new version of the buttons is put in place by itself when they start, which is when Claude starts.</summary>
     public bool IsAutoSync;
+    /// <summary>What can be left out of the title bar, in the order it has there. The three dots always show, or nothing could be brought back.</summary>
+    public static readonly string[] Parts = { "Sync", "GalleryWalk", "Continue with New", "Save point", "My overlay buttons", "Logistics", "Usage" };
+    public List<string> Hidden = new List<string>();
+    public bool Shows(string part) { return !Hidden.Contains(part); }
     readonly string file;
 
     static string OneOf(object map, string key, string[] all, string other) { string v = Reader.Str(map, key); return all.Contains(v) ? v : other; }
@@ -125,13 +129,14 @@ class Choices
         WalkExtra = Reader.Str(map, "walkExtra");
         NewExtra = Reader.Str(map, "newExtra");
         if (Reader.Get(map, "remember") is bool) IsRemembering = (bool)Reader.Get(map, "remember");
+        Hidden = Parts.Where(p => Reader.Items(map, "hidden").Contains(p)).ToList();
         IsAutoSync = Reader.Get(map, "autoSync") is bool && (bool)Reader.Get(map, "autoSync");
     }
 
     public void Save()
     {
         Settings.Write(file, new Dictionary<string, object> {
-            { "count", Count }, { "level", Level }, { "styles", Picked }, { "walkExtra", WalkExtra }, { "remember", IsRemembering }, { "autoSync", IsAutoSync },
+            { "count", Count }, { "level", Level }, { "styles", Picked }, { "walkExtra", WalkExtra }, { "remember", IsRemembering }, { "autoSync", IsAutoSync }, { "hidden", Hidden },
             { "detail", Detail }, { "agents", Agents }, { "action", Action }, { "newExtra", NewExtra },
             { "own", Own.Select(o => new Dictionary<string, object> { { "name", o.Name }, { "icon", o.Icon }, { "text", o.Text } }).ToList() }, { "keys", Keys.Chosen } });
     }
@@ -372,7 +377,7 @@ class MenuState
     /// <summary>GitHub has a newer version of these buttons.</summary>
     public bool HasNew;
     public bool IsOnPcs;
-    public Action UpdateNow = delegate { };
+    public Action UpdateNow = delegate { }, PartsChanged = delegate { };
     public Sync.Outcome Synced;
     public Action Changed = delegate { }, Walk = delegate { }, New = delegate { }, MakeSave = delegate { }, KeysChanged = delegate { };
     public Action<SavePoint> PutBack = delegate { };

@@ -19,6 +19,7 @@ A small overlay in the title bar of the Claude app on Windows: see your usage pe
 | **Save point** | Saves a copy of the open chat's project. Put it back with a click if something goes wrong. |
 | **+** | Your own overlay buttons: a name, an icon and a prompt. The keyboard shortcuts are here too. |
 | **Sync** | Gets the latest version of the overlay with one click. A red dot means there is one. Or paste the link of another public GitHub project under the arrow, to get its newest files into the open chat's folder. |
+| **Three dots** | Settings, next to Sync. Choose which overlay buttons show in the title bar. |
 | **My PCs** | Under the Sync arrow. Shows the chats and tokens from all your PCs in one list. |
 
 The overlay moves aside when Claude shows its own icons in the title bar.
