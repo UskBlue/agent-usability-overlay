@@ -808,6 +808,55 @@ static class Win
     }
 }
 
+/// <summary>
+/// While a window is dragged to the top of the screen, Windows shows its snap bar and draws the window small, but still tells its full size.
+/// The overlay can't shrink along, so it is out of sight until the window is let go or dragged away from there.
+/// </summary>
+static class Snap
+{
+    struct Point { public int X, Y; }
+    struct Info { public int Size, Flags; public IntPtr Active, Focus, Capture, Menu, Moved, Caret; public Win.Rect Place; }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref Info info);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title);
+
+    /// <summary>For the tests: they can't drag with a real mouse.</summary>
+    internal static Func<bool> Pretend = null;
+
+    public static bool IsNow(IntPtr claude, Win.Rect frame, double scale)
+    {
+        if (Pretend != null) return Pretend();
+        uint pid;
+        var info = new Info { Size = Marshal.SizeOf(typeof(Info)) };
+        if (!GetGUIThreadInfo(Win.GetWindowThreadProcessId(claude, out pid), ref info) || (info.Flags & 2) == 0) return false;
+        var screen = new Win.Screen { Size = Marshal.SizeOf(typeof(Win.Screen)) };
+        Point p;
+        IntPtr was = Win.RealPixels();
+        bool isRead = GetCursorPos(out p) & Win.GetMonitorInfo(Win.MonitorFromWindow(claude, 2), ref screen);
+        Win.SetThreadDpiAwarenessContext(was);
+        return isRead && Hides(p.X, p.Y, frame, screen.All.T, IsBarShown(), scale);
+    }
+
+    /// <summary>For a window that is being dragged or resized.</summary>
+    internal static bool Hides(int x, int y, Win.Rect frame, int screenTop, bool isBarShown, double scale)
+    {
+        // At an edge of the window it is resized, not moved.
+        double edge = 8 * scale;
+        if (x < frame.L + edge || x > frame.R - edge || y < frame.T + edge && frame.T > screenTop || y > frame.B - edge) return false;
+        return isBarShown || y < screenTop + 40 * scale;
+    }
+
+    static bool IsBarShown()
+    {
+        for (IntPtr h = IntPtr.Zero; (h = FindWindowEx(IntPtr.Zero, h, "XamlExplorerHostIslandWindow", null)) != IntPtr.Zero; )
+        {
+            int cloaked;
+            if (Win.IsWindowVisible(h) && (Win.DwmGetWindowAttribute(h, 14, out cloaked, 4) != 0 || cloaked == 0)) return true;
+        }
+        return false;
+    }
+}
+
 class Theme
 {
     public Brush Back, Raised, Line, Text, Dim;
@@ -1437,7 +1486,8 @@ class Bar : Window
             }
             catch (Exception) { } // The timer below does the same within half a second, inside the net.
         };
-        foreach (uint ev in new uint[] { 0x0003, 0x0016, 0x0017 })
+        // 0x000B: a window was let go after a drag.
+        foreach (uint ev in new uint[] { 0x0003, 0x000B, 0x0016, 0x0017 })
             Win.SetWinEventHook(ev, ev, IntPtr.Zero, onEvent, 0, 0, 0);
         var follow = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         follow.Tick += delegate { claude = Win.FindClaude(); HearClaude(); Place(); ListenKeys(); };
@@ -1893,8 +1943,9 @@ class Bar : Window
             || Win.DwmGetWindowAttribute(claude, 9, out frame, 16) != 0
             || Win.DwmGetWindowAttribute(claude, 14, out cloaked, 4) == 0 && cloaked != 0) { watch.Target = IntPtr.Zero; SetShown(false); return; }
         watch.Target = claude;
-        SetShown(true);
         double scale = Win.GetDpiForWindow(claude) / 96.0;
+        if (Snap.IsNow(claude, frame, scale)) { SetShown(false); return; }
+        SetShown(true);
         Func<double, int> px = v => (int)Math.Round(v * scale);
         int y = frame.T + px(22), gap = px(8), wide = frame.R - frame.L;
         // Windows' three buttons take 46 pixels each; the app's own reach about 300 in from the left.

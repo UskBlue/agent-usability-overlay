@@ -85,6 +85,13 @@ static class WT
         foreach (string part in Choices.Parts) if (menu.Choices.Shows(part)) menu.Choices.Hidden.Add(part);
         menu.Choices.Hidden.Remove("Save point"); menu.PartsChanged(); Wait(600); say(at("middleHandle").T > 0 && at("handle").T == -4000, "one shown again: only its part comes back");
         menu.Choices.Hidden.Clear(); menu.PartsChanged(); Wait(600); say(all() == before, "all shown again: just as before");
+        // Dragged into Windows' snap bar: nothing of the overlay may float there, and it comes back as it was.
+        Func<int> seen = () => new[] { "handle", "middleHandle", "leftHandle" }.Count(n => Win.IsWindowVisible((IntPtr)get(n)));
+        ((Fold)get("usage")).Toggle(false); Wait(200); Snap.Pretend = () => true; Wait(600); say(seen() == 0 && !((Fold)get("usage")).IsOpen, "in the snap bar: the overlay and its menus are out of sight");
+        Snap.Pretend = () => false; Wait(600); say(seen() == 3 && all() == before, "let go: the overlay is back in its place"); Snap.Pretend = null;
+        var w = new Win.Rect { L = 200, T = 0, R = 1400, B = 800 }; var low = new Win.Rect { L = 200, T = 300, R = 1400, B = 1100 };
+        say(Snap.Hides(700, 12, w, 0, false, 1) && Snap.Hides(700, 320, low, 0, true, 1) && Snap.Hides(700, -1428, new Win.Rect { L = 200, T = -1440, R = 1400, B = -500 }, -1440, false, 1), "hides at the top of the screen or with the snap bar open, also on a screen above");
+        say(!Snap.Hides(700, 320, low, 0, false, 1) && !Snap.Hides(203, 400, low, 0, true, 1) && !Snap.Hides(1398, 20, w, 0, false, 1) && !Snap.Hides(700, 303, low, 0, true, 1), "stays for a normal drag and while resizing");
         me.Refresh(); long mb = me.PrivateMemorySize64 / 1048576;
         File.AppendAllText(o, (mb < 100 ? "ok   " : "FAIL ") + "uses " + mb + " MB of memory after all menus were open, " + idle.ToString("0.0") + "% of a core when idle\nok   end\n");
     }
