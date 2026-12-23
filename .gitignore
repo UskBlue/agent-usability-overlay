@@ -26,3 +26,6 @@ desktop.ini
 *.lnk
 *.zip
 *.log
+
+# Made-up data for the tests
+!tests/made-up/gallery-walk/

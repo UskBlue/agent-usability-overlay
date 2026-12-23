@@ -1203,7 +1203,7 @@ class Fold
     public bool IsOpen { get { return win.IsVisible; } }
     /// <summary>Goes along when its button moves.</summary>
     public void Follow() { if (win.IsVisible) Place(); }
-    public void Close() { if (!win.IsVisible) return; Keyboard.ClearFocus(); win.Hide(); onChange(); }
+    public void Close() { if (!win.IsVisible) return; Keyboard.ClearFocus(); win.Hide(); view.Content = null; onChange(); } // Drawn anew when it opens, so nothing is kept.
     public void Redraw() { if (win.IsVisible) { view.Content = draw(); Place(); } }
     /// <summary>One that opens by itself leaves the keyboard where it is.</summary>
     public void Toggle(bool isAsked = true)
@@ -1266,7 +1266,7 @@ class Bar : Window
     /// <summary>The program it closes with. Another name is only for checking.</summary>
     public static string With = "claude";
     bool isSending;
-    bool isShown, isReading, isCompact, isRightCompact;
+    bool isTidied, isShown, isReading, isCompact, isRightCompact;
     double fullWidth, fullRight;
     int lastWide;
     uint heardPid;
@@ -1300,6 +1300,8 @@ class Bar : Window
 
     public Bar()
     {
+        // Without the graphics card: for these few small windows it would take some 80 MB of memory, and it is no faster.
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false; ShowActivated = false; SizeToContent = SizeToContent.WidthAndHeight; Left = -4000; Top = -4000;
         WindowStartupLocation = WindowStartupLocation.Manual; UseLayoutRounding = true; Title = "Claude usage";
@@ -1471,6 +1473,8 @@ class Bar : Window
         {
             Snapshot next = null;
             try { next = reader.Read(); } catch (Exception) { } // Tried again in a few seconds.
+            // The first read goes through every chat. What that took is given back once.
+            if (!isTidied) { isTidied = true; GC.Collect(2, GCCollectionMode.Forced, true, true); }
             Dispatcher.BeginInvoke((Action)delegate
             {
                 isReading = false;
