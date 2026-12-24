@@ -1,0 +1,196 @@
+//! What the person picked in the menus, kept between runs.
+use crate::{settings, Keys};
+use overlay_model::json::{items, str};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+pub const COUNTS: [&str; 5] = ["10", "25", "50", "75", "100"];
+pub const LEVELS: [&str; 3] = ["Quick", "Normal", "Deep"];
+/// What the ideas are about, and how that is put to Claude.
+pub const STYLES: [(&str, &str); 10] = [
+    ("Visual", "how it looks: colors, shapes, icons, type"),
+    ("Function", "new things it can do"),
+    ("Optimization", "making it faster, lighter and cheaper to run"),
+    ("Layout", "where things sit, and what is seen first"),
+    ("Ease of use", "fewer clicks, clearer words, easier to learn"),
+    ("Automation", "things it could do by itself"),
+    ("Motion", "animation, transitions and feedback when something happens"),
+    ("Reliability", "fewer errors, and safer when something goes wrong"),
+    ("Connections", "working together with other apps, files and devices"),
+    ("Cleanup", "what to simplify, merge or take away"),
+];
+pub const SIZES: [&str; 3] = ["Short", "Medium", "Long"];
+pub const ACTIONS: [&str; 3] = ["Just catch up", "Next step", "Keep going"];
+/// What can be left out of the title bar, in the order it has there. The three dots always show, or nothing could be brought back.
+pub const PARTS: [&str; 7] = ["Sync", "GalleryWalk", "Continue with New", "Save point", "My overlay buttons", "Logistics", "Usage"];
+pub const MOST_IDEAS: u32 = 200;
+
+/// A button the person made: its prompt goes to the open chat.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnButton { pub name: String, pub icon: String, pub text: String }
+impl OwnButton {
+    pub const MOST: usize = 12;
+    pub const ON_BAR: usize = 2;
+    pub const LONGEST_NAME: usize = 18;
+}
+
+#[derive(Debug, Clone)]
+pub struct Choices {
+    pub count: String,
+    pub level: String,
+    pub walk_extra: String,
+    /// The length of HANDOFF.md and of AGENTS.md.
+    pub detail: String,
+    pub agents: String,
+    pub action: String,
+    pub new_extra: String,
+    pub own: Vec<OwnButton>,
+    pub keys: Keys,
+    /// The styles picked. None means random.
+    pub picked: Vec<String>,
+    pub is_remembering: bool,
+    pub hidden: Vec<String>,
+    /// What the person chose; None when they never touched the switch, and then it isn't saved either. Versions 2 to 11 saved "off" for both, so an "off" in the file stays off.
+    auto_sync: Option<bool>,
+    file: PathBuf,
+}
+
+fn one_of(map: &Value, key: &str, all: &[&str], other: &str) -> String { let v = str(map, key); if all.contains(&v) { v } else { other }.into() }
+
+impl Choices {
+    /// An empty name gives the first choices, and keeps nothing.
+    pub fn new(file: &Path) -> Choices {
+        let map = settings::read(file).map_or(Value::Null, Value::Object);
+        let picks = |key: &str, name: &str| items(&map, key).iter().any(|v| v.as_str() == Some(name));
+        let mut c = Choices {
+            count: "50".into(), level: one_of(&map, "level", &LEVELS, "Normal"), walk_extra: str(&map, "walkExtra").into(), detail: one_of(&map, "detail", &SIZES, "Medium"),
+            agents: one_of(&map, "agents", &SIZES, "Short"), action: one_of(&map, "action", &ACTIONS, "Next step"), new_extra: str(&map, "newExtra").into(),
+            own: items(&map, "own").iter().take(OwnButton::MOST).filter(|r| !str(r, "name").is_empty() && !str(r, "text").is_empty())
+                .map(|r| OwnButton { name: str(r, "name").into(), icon: str(r, "icon").into(), text: str(r, "text").into() }).collect(),
+            keys: Keys::of(&map), picked: STYLES.iter().filter(|s| picks("styles", s.0)).map(|s| s.0.into()).collect(),
+            is_remembering: map.get("remember").and_then(Value::as_bool).unwrap_or(true), hidden: PARTS.iter().filter(|p| picks("hidden", p)).map(|p| p.to_string()).collect(),
+            auto_sync: map.get("autoSync").and_then(Value::as_bool), file: file.into(),
+        };
+        c.set_count(str(&map, "count"));
+        if c.picked.is_empty() && map.get("styles").is_none_or(Value::is_null) { c.picked = vec!["Visual".into(), "Function".into()]; }
+        c
+    }
+
+    /// False when it could not be written.
+    pub fn save(&self) -> bool {
+        let mut map = json!({
+            "count": self.count, "level": self.level, "styles": self.picked, "walkExtra": self.walk_extra, "remember": self.is_remembering, "hidden": self.hidden,
+            "detail": self.detail, "agents": self.agents, "action": self.action, "newExtra": self.new_extra,
+            "own": self.own.iter().map(|o| json!({ "name": o.name, "icon": o.icon, "text": o.text })).collect::<Vec<_>>(), "keys": self.keys.json() });
+        if let Some(on) = self.auto_sync { map["autoSync"] = on.into(); }
+        settings::write(&self.file, &map)
+    }
+
+    /// Takes a typed number of ideas, at most 200. Anything else changes nothing.
+    pub fn set_count(&mut self, text: &str) -> bool {
+        if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) { return false; }
+        let Some(n) = text.parse::<i32>().ok().filter(|n| *n > 0) else { return false };
+        self.count = (n as u32).min(MOST_IDEAS).to_string();
+        true
+    }
+    pub fn shows(&self, part: &str) -> bool { !self.hidden.iter().any(|h| h == part) }
+    /// A new version of the buttons is put in place by itself when they start, which is when Claude starts. On until the person turns it off.
+    pub fn is_auto_sync(&self) -> bool { self.auto_sync.unwrap_or(true) }
+    pub fn set_auto_sync(&mut self, on: bool) { self.auto_sync = Some(on); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ask, keys, test_dir};
+    use std::fs;
+
+    #[test]
+    fn choices_are_kept() {
+        let dir = test_dir("choices");
+        let c = Choices::new(&dir.join("none.json"));
+        assert!(c.count == "50" && c.is_remembering && c.is_auto_sync() && c.hidden.is_empty() && c.picked == ["Visual", "Function"]);
+        let p = dir.join("c.json");
+        let mut d = Choices::new(&p);
+        d.count = "75".into(); d.walk_extra = "x\"y".into(); d.is_remembering = false; d.hidden.push("Logistics".into());
+        assert!(d.save());
+        assert!(!fs::read_to_string(&p).unwrap().contains("autoSync"), "a switch never touched is not saved");
+        let mut e = Choices::new(&p);
+        assert!(e.count == "75" && e.walk_extra == "x\"y" && !e.is_remembering && e.hidden == ["Logistics"] && !e.shows("Logistics") && e.shows("Sync"));
+        e.set_auto_sync(false); e.save();
+        assert!(!Choices::new(&p).is_auto_sync());
+        fs::write(&p, r#"{"hidden":["nonsense",5,"Usage"]}"#).unwrap();
+        assert_eq!(Choices::new(&p).hidden, ["Usage"], "unknown ones skipped");
+        let mut one = Choices::new(&p); one.picked = vec!["Optimization".into()]; one.save();
+        assert!(Choices::new(&p).picked == ["Optimization"] && ask::walk(&Choices::new(&p)).contains("every idea is about this:\n  - Optimization: "));
+        fs::write(&p, r#"{"style":"Fun"}"#).unwrap();
+        assert_eq!(Choices::new(&p).picked.len(), 2, "older style choice still opens");
+        let mut own = Choices::new(&p);
+        assert!(own.set_count("33") && own.count == "33" && own.set_count("999") && own.count == "200");
+        for bad in ["0", "-5", "+5", "ab", "", " 5", "99999999999"] { assert!(!own.set_count(bad) && own.count == "200", "{bad}"); }
+        own.set_count("33"); own.save();
+        assert!(Choices::new(&p).count == "33" && ask::walk(&Choices::new(&p)).contains("at least 33 unique"));
+        let mut kept = Choices::new(&p); kept.agents = "Long".into(); kept.detail = "Short".into(); kept.save();
+        assert!(Choices::new(&p).agents == "Long" && Choices::new(&p).detail == "Short");
+        fs::write(&p, r#"{"detail":"Full"}"#).unwrap();
+        assert!(Choices::new(&p).detail == "Medium" && Choices::new(&p).agents == "Short", "older choices still open");
+    }
+
+    #[test]
+    fn own_buttons_and_random() {
+        let p = test_dir("own").join("c.json");
+        let mut c = Choices::new(&p);
+        c.picked.clear(); c.keys.set(5, "Ctrl+Alt+G");
+        c.own.push(OwnButton { name: "Explain".into(), icon: "\u{E82F}".into(), text: "Explain \"it\"\nplease".into() });
+        c.save();
+        let d = Choices::new(&p);
+        assert!(d.picked.is_empty() && ask::walk(&d).contains("- Style: random.") && !ask::walk(&d).contains("every idea is about"));
+        assert_eq!(d.own, c.own);
+        assert_eq!((d.keys.chosen(5), d.keys.chosen(0)), ("Ctrl+Alt+G", ""));
+    }
+
+    fn fill(cf: &Path) -> String {
+        for end in ["", ".old", ".new"] { let _ = fs::remove_file(cf.with_file_name(format!("choices.json{end}"))); }
+        let mut c = Choices::new(cf);
+        c.own.push(OwnButton { name: "Explain".into(), icon: "x".into(), text: "t".into() }); c.save();
+        c.level = "Deep".into(); c.save();
+        fs::read_to_string(cf).unwrap()
+    }
+
+    #[test]
+    fn a_broken_file_loses_nothing() {
+        let cf = test_dir("broken").join("choices.json");
+        let whole = fill(&cf);
+        fs::write(&cf, &whole[..60]).unwrap();
+        assert_eq!(Choices::new(&cf).own.len(), 1, "cut off");
+        fill(&cf); fs::write(&cf, "").unwrap();
+        let e = Choices::new(&cf);
+        assert_eq!(e.own.len(), 1, "empty");
+        e.save();
+        assert_eq!(Choices::new(&cf).own.len(), 1, "and after the next change");
+        for junk in ["null", "[]", "5", r#"{"own":5,"styles":"x","keys":[1],"count":7}"#, r#"{"own":[1,null,{"name":3}],"keys":{"Sync":5}}"#] {
+            let _ = fs::remove_file(cf.with_file_name("choices.json.old"));
+            fs::write(&cf, junk).unwrap();
+            let j = Choices::new(&cf);
+            assert!(j.count == "50" && (0..9).all(|i| j.keys.combo(i).is_some()), "{junk}");
+        }
+        assert!(!Choices::new(Path::new("")).save(), "a picture keeps nothing");
+        assert_eq!(keys::ACTIONS.len(), 9);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_file_loses_nothing() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let cf = test_dir("locked").join("choices.json");
+        let lock = { let cf = cf.clone(); move || fs::File::options().read(true).write(true).share_mode(0).open(&cf).unwrap() };
+        fill(&cf);
+        { let _held = lock(); let l = Choices::new(&cf); assert_eq!(l.own.len(), 1, "locked at the start"); l.save(); }
+        assert_eq!(Choices::new(&cf).own.len(), 1, "and the file is whole after");
+        fill(&cf);
+        let held = lock();
+        let t = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(250)); drop(held); });
+        assert_eq!(Choices::new(&cf).level, "Deep", "locked for a moment: the newest are read");
+        t.join().unwrap();
+    }
+}
