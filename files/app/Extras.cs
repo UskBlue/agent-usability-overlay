@@ -190,7 +190,9 @@ class SavePoint
             Directory.CreateDirectory(place);
             foreach (string half in Directory.GetFiles(place, "*.tmp")) Remove(half); // The overlay was closed while it saved.
             DateTime now = DateTime.Now;
-            string name = Path.Combine(place, now.ToString("yyyy-MM-dd HH.mm.ss.fff", CultureInfo.InvariantCulture) + (label == "" ? "" : " " + label));
+            Func<string> named = () => Path.Combine(place, now.ToString("yyyy-MM-dd HH.mm.ss.fff", CultureInfo.InvariantCulture) + (label == "" ? "" : " " + label));
+            while (System.IO.File.Exists(named() + ".zip")) now = now.AddMilliseconds(1); // Windows' clock can stand still for 16 ms.
+            string name = named();
             var made = new SavePoint { File = name + ".zip", Label = label, At = now, left = left };
             try
             {

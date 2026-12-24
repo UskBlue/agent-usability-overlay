@@ -35,6 +35,7 @@ static class G
     [STAThread] static int Main(string[] a)
     {
         dir = a[0]; Directory.CreateDirectory(dir); SavePoint.Root = Path.Combine(dir, "saves");
+        T("saves right after each other get their own names", () => { var p = New("Quick"); W(p + "a", "1"); return Enumerable.Range(0, 8).Select(i => SavePoint.Save(p, "").File).Distinct().Count() == 8; });
         T("read-only and hidden files are put back", () => { var p = New("Attr"); W(p + "r", "1"); W(p + "h", "1"); var s = SavePoint.Save(p, ""); W(p + "r", "2"); W(p + "h", "2"); W(p + "n", "new"); File.SetAttributes(p + "r", FileAttributes.ReadOnly); File.SetAttributes(p + "h", FileAttributes.Hidden); File.SetAttributes(p + "n", FileAttributes.ReadOnly);
             int f = SavePoint.Restore(p, s.File); return f == 0 && R(p + "r") == "1" && R(p + "h") == "1" && R(p + "n") == null && (File.GetAttributes(p + "r") & FileAttributes.ReadOnly) != 0; });
         T("a file grown over 100 MB is not written over when it can't be saved", () => { var p = New("Grown"); Big(p + "b.bin", 1000, 1); var s = SavePoint.Save(p, ""); Big(p + "b.bin", 101L << 20, 2); int f = SavePoint.Restore(p, s.File); return f == 1 && First(p + "b.bin") == 2; });
