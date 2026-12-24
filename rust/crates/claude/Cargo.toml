@@ -1,0 +1,15 @@
+[package]
+name = "overlay-claude"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+serde.workspace = true
+overlay-model.workspace = true
+memchr = "2"
+
+[[bin]]
+name = "dump"
+path = "src/bin/dump.rs"

@@ -18,3 +18,13 @@ lto = "fat"
 codegen-units = 1
 panic = "unwind"
 strip = true
+
+# Their tests make checksums and zips of over 100 MB. Checks for overflow and the like stay on.
+[profile.dev.package.overlay-sync]
+opt-level = 2
+[profile.dev.package.overlay-actions]
+opt-level = 2
+[profile.dev.package.zip]
+opt-level = 2
+[profile.dev.package.zlib-rs]
+opt-level = 2
