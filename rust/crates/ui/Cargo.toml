@@ -1,0 +1,23 @@
+[package]
+name = "overlay-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+overlay-model.workspace = true
+# Shapes text, reads font outlines and colour emoji. Pure Rust. It brings zeno along, which also draws the icons.
+swash = "0.2.11"
+zeno = "0.3.3"
+memmap2 = "0.9"
+unicode-bidi = "0.3"
+unicode-segmentation = "1"
+png = { version = "0.18", optional = true }
+
+[features]
+# For the programs in src/bin only.
+sample = ["dep:png"]
+
+[[bin]]
+name = "sample"
+required-features = ["sample"]

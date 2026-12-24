@@ -1,0 +1,343 @@
+//! The menus themselves. Words and sizes are those of the C# version.
+use crate::{act::MenuAction as A, act::*, state::*};
+use overlay_model::time;
+use overlay_ui::{boxed, check, chip, clickable, column, ends, go, icon, key_box, line, line_box, menu, number_chip, pick, ring, room, row, scroll, sign, small, strong, switch, tab, text, text_box, wrap, wrapped, Align, Color, El, Icon, Id, Keyed, KeyTold, Skin, Theme, Told, BLUE, PICKED, RED};
+
+type E = El<MenuAction>;
+
+/// The tree of a menu, for how things are now. Usage and Logistics are drawn by `overlay_ui::usage` and `logistics`: here they are empty.
+pub fn draw(which: Menu, state: &MenuState, facts: &Facts, theme: &Theme) -> E {
+    match which {
+        Menu::Walk => walk(state, facts, theme),
+        Menu::New => new(state, facts, theme),
+        Menu::Saves => saves(state, facts, theme),
+        Menu::Mine => mine(state, facts, theme),
+        Menu::Settings => settings(state, facts, theme),
+        Menu::Usage | Menu::Logistics => column(vec![]),
+        Menu::Sync => if state.is_on_pcs && facts.caps.pcs { my_pcs(state, facts, theme) } else { sync(state, facts, theme) },
+    }
+}
+
+fn told() -> Told<A> { Told::new(|id, words| A::Typed(Slot::of(id), words)).left(|id| A::Left(Slot::of(id))) }
+fn dim(words: impl Into<String>, theme: &Theme) -> E { text(words, theme.dim, 11.0) }
+fn centered(words: impl Into<String>, theme: &Theme) -> E { dim(words, theme).across(Align::Middle).gap(6.0) }
+
+fn chips(label: &str, options: &[&str], now: &str, theme: &Theme, what: Pick) -> E {
+    pick(label, options.iter().map(|o| chip(o, *o == now, theme, A::Pick(what, (*o).into()))).collect(), theme)
+}
+
+// ---- GalleryWalk ----
+
+fn walk(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
+    let c = &state.choices;
+    let past = if facts.past.is_empty() { "Past ideas".to_string() } else { format!("Past ideas ({})", facts.past.len()) };
+    let mut all = vec![row(vec![tab("New walk", !state.is_on_past, theme, A::WalkTab { is_past: false }), tab(&past, state.is_on_past, theme, A::WalkTab { is_past: true })])];
+    if state.is_on_past {
+        all.push(past_list(facts, theme));
+        return menu(column(all), 360.0, theme);
+    }
+    // The usual numbers, and a box for any other.
+    let own = state.count_box.clone().unwrap_or_else(|| if c.has_usual_count() { String::new() } else { c.count.clone() });
+    let mut counts: Vec<E> = COUNTS.iter().map(|n| chip(n, own.is_empty() && c.count == *n, theme, A::Count((*n).into()))).collect();
+    counts.push(number_chip(Slot::Count.name(), &own, "Custom", 3, theme, told()).tip(format!("Your own number, up to {MOST_IDEAS}")));
+    all.push(pick("How many ideas", counts, theme));
+    all.push(chips("Level", &LEVELS, &c.level, theme, Pick::Level));
+    all.push(dim(match c.level.as_str() { "Deep" => "4 helpers brainstorm. Uses the most of your limit.", "Quick" => "Short ideas, uses the least of your limit.", _ => "Looks at your project first." }, theme).gap(4.0));
+    let styles = STYLES.iter().map(|(name, what)| {
+        let what = what[..1].to_uppercase() + &what[1..];
+        chip(name, c.picked.iter().any(|p| p == name), theme, A::Pick(Pick::Style, (*name).into())).quick_tip(what)
+    });
+    all.push(pick("Style, pick as many as you like", styles.collect(), theme));
+    if c.picked.is_empty() { all.push(dim(format!("Nothing picked, so {} surprises you", facts.app.name()), theme).gap(4.0)); }
+    all.push(text_box(Slot::WalkExtra.name(), "Add to the prompt", &c.walk_extra, 58.0, theme, told()));
+    all.push(check("remember", c.is_remembering, "Remember ideas, so they don't come back", theme, A::Remember).high(15.0).gap(11.0));
+    all.push(go("Start GalleryWalk", A::StartWalk));
+    all.push(centered(match &facts.here { Some(h) if h.can_take_prompts => format!("Sends to: {}", h.title), _ => "Opens a new chat, then press Enter there".into() }, theme));
+    menu(column(all), 360.0, theme)
+}
+
+/// The ideas of earlier walks, the last walk first.
+fn past_list(facts: &Facts, theme: &Theme) -> E {
+    if facts.past.is_empty() { return dim("Ideas show here after a walk with \"Remember\" ticked", theme).gap(11.0); }
+    let mut walks: Vec<(&str, Vec<&Idea>)> = vec![];
+    for idea in &facts.past {
+        match walks.iter_mut().find(|w| w.0 == idea.walk) { Some(w) => w.1.push(idea), None => walks.push((&idea.walk, vec![idea])) }
+    }
+    let mut list = vec![];
+    for (name, ideas) in walks.iter().rev() {
+        let page = &ideas[0].page;
+        let head = strong(format!("{name} ({})", ideas.len()), theme.text, 12.0);
+        list.push(if page.is_empty() { head } else {
+            let folder = facts.here.as_ref().map_or(String::new(), |h| h.folder.clone());
+            clickable(ends(head, text(if page.starts_with("http") { "open gallery" } else { "show file" }, BLUE, 11.0)), theme, "", A::OpenPage { page: page.clone(), folder })
+        });
+        for idea in ideas {
+            let words = if idea.number > 0 { format!("{}  {}", idea.number, idea.name) } else { idea.name.clone() };
+            list.push(text(words, theme.dim, 12.0).tip(idea.what.clone()).tip_width(300.0).margin(0.0, 1.0, 0.0, 2.0));
+        }
+        list.push(room(9.0));
+    }
+    column(vec![scroll("past", column(list), 330.0)]).gap(9.0)
+}
+
+// ---- Continue with New ----
+
+fn new(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
+    let c = &state.choices;
+    let app = facts.app.name();
+    let mut all = vec![
+        strong(facts.here.as_ref().map_or(format!("Open {} first", facts.a_chat()), |h| format!("Continue: {}", h.title)), theme.text, 12.0),
+        chips("HANDOFF.md, what we did and what is next", &SIZES, &c.detail, theme, Pick::Detail),
+        dim(match c.detail.as_str() { "Short" => "Your last 3 requests and the files", "Long" => "Your last 60 requests, and where to find the rest", _ => "Your last 10 requests, the answers and the files" }, theme).gap(4.0),
+    ];
+    match facts.here.as_ref().filter(|h| !h.folder.is_empty() && h.has_agents) {
+        Some(h) => all.push(dim(format!("AGENTS.md is already there, and stays as it is{}", if h.has_claude { "" } else { ". Adds CLAUDE.md" }), theme).gap(11.0)),
+        None => {
+            all.push(chips("AGENTS.md, what the project is", &SIZES, &c.agents, theme, Pick::Agents));
+            all.push(dim(match c.agents.as_str() { "Short" => "The basics and main folders. Best for your limit", "Long" => "Every folder and file that matters. Uses the most", _ => "Also what each main folder is for" }, theme).gap(4.0));
+        }
+    }
+    all.push(chips(&format!("How much {app} should do"), &ACTIONS, &c.action, theme, Pick::Action));
+    all.push(dim(match c.action.as_str() { "Just catch up" => "Tells you where things are, then waits", "Keep going" => "Works through everything that is left", _ => "Does one step, then shows you" }, theme).gap(4.0));
+    all.push(text_box(Slot::NewExtra.name(), "What to focus on", &c.new_extra, 58.0, theme, told()));
+    all.push(go("Continue with New", A::StartNew));
+    all.push(centered(format!("OK the folder in {app}, then press Enter"), theme));
+    menu(column(all), 360.0, theme)
+}
+
+// ---- Save points ----
+
+/// "Today 14:05" or "3 Dec 09:12".
+fn when(at: time::Ms, now: time::Ms) -> String {
+    let t = time::text(at);
+    if at.div_euclid(time::DAY) == now.div_euclid(time::DAY) { return format!("Today {}", &t[11..16]); }
+    let month = t[5..7].parse::<usize>().unwrap_or(1);
+    let names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    format!("{} {} {}", t[8..10].trim_start_matches('0'), names[(month - 1) % 12], &t[11..16])
+}
+
+fn saves(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
+    let title = facts.here.as_ref().map_or(format!("Open {} first", facts.a_chat()), |h| format!("Save points: {}", last_name(&h.folder)));
+    let mut all = vec![strong(title, theme.text, 12.0)];
+    if facts.folder().is_none() { return menu(column(all), 340.0, theme); }
+    if facts.saves.is_empty() { all.push(dim("None yet. This overlay button saves a copy of the whole project.", theme).gap(5.0)); }
+    let list = facts.saves.iter().map(|s| {
+        let mut left = text(when(s.local, facts.local_now), theme.text, 12.0);
+        if !s.label.is_empty() { left = left.and(format!("  {}", s.label), theme.dim, 11.0); }
+        let is_asked = state.asked == Some(Asked::Save(s.file.clone()));
+        ends(left, small(if is_asked { "Sure? Click again" } else { "Put back" }, if is_asked { RED } else { BLUE }, A::PutBack(s.file.clone()))).gap(2.0)
+    });
+    all.push(column(vec![scroll("saves", column(list.collect()), 230.0)]).gap(5.0));
+    all.push(wrapped("Putting one back saves how things are now first, so you can undo it. Keeps the last 8. Leaves out files over 100 MB and folders like node_modules.", theme.dim).gap(8.0));
+    all.push(go("Make a save point", A::MakeSave));
+    menu(column(all), 340.0, theme)
+}
+
+// ---- Sync and My PCs ----
+
+fn sync_tabs(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
+    let on_pcs = state.is_on_pcs && facts.caps.pcs;
+    let mut tabs = vec![tab("Sync", !on_pcs, theme, A::SyncTab { is_pcs: false })];
+    if facts.caps.pcs { tabs.push(tab("My PCs", on_pcs, theme, A::SyncTab { is_pcs: true })); }
+    row(tabs)
+}
+
+fn sync(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
+    let folder = facts.folder();
+    if facts.caps.projects { if let Some(choice) = state.choice.as_ref().filter(|c| state.has_choice(folder, &c.url) && c.url == facts.link) { return parts(choice, theme); } }
+    let app = facts.app.name();
+    // Which of the two it is goes by the saved link, so the words stand still while a new one is typed.
+    let is_home = !facts.caps.projects || is_home(MenuState::saved_link(facts));
+    let mut all = vec![sync_tabs(state, facts, theme)];
+    if facts.has_new { all.push(ends(strong("The latest version of the overlay is ready", theme.text, 12.0), small("Update", BLUE, A::Update)).gap(10.0)); }
+    let is_auto = state.choices.is_auto_sync;
+    all.push(ends(text("Auto sync", theme.text, 12.0), switch(is_auto, theme, A::AutoSync)).gap(11.0));
+    all.push(wrapped(if is_auto { format!("Each time you open {app}, the latest version of the overlay is installed by itself.") } else { format!("Turn it on to get the latest version of the overlay by itself each time you open {app}.") }, theme.dim));
+    all.push(line(theme).gap(11.0));
+    all.push(strong(if is_home { "Sync the overlay".into() } else { format!("Sync from GitHub: {}", last_name(folder.unwrap_or_default())) }, theme.text, 12.0).gap(10.0));
+    if facts.caps.projects { all.push(line_box((Slot::Link.name(), state.turn), "GitHub link", state.link(facts), 300, theme, told())); }
+    if let (false, Some(out), Some(f)) = (is_home, &facts.left_out, folder) {
+        let words = if out.is_empty() { "Takes everything".into() } else { format!("Leaves out: {}", out.join(", ")) };
+        all.push(ends(dim(words, theme), small("Choose parts", BLUE, A::ChooseParts(f.into()))).gap(7.0));
+    }
+    let here = folder.map(String::from);
+    let last = &state.synced;
+    if last.folder == here {
+        if !last.words.is_empty() { all.push(wrapped(&last.words, theme.text).gap(9.0)); }
+        if !last.kept.is_empty() {
+            let is_asked = state.asked == Some(Asked::TakeAll);
+            let take = small(if is_asked { "Sure? Click again" } else { "Use GitHub's" }, if is_asked { RED } else { BLUE }, A::TakeAll(here.clone()));
+            all.push(ends(text(format!("Not updated, yours is different ({})", last.kept.len()), theme.text, 12.0), take).gap(9.0));
+            all.push(column(vec![scroll("kept", column(last.kept.iter().take(100).map(|at| dim(at, theme)).collect()), 110.0)]).gap(3.0));
+        }
+        if !last.unsafes.is_empty() { all.push(wrapped(format!("Left out for safety: {}", last.unsafes[..last.unsafes.len().min(5)].join(", ")), theme.dim).gap(6.0)); }
+    }
+    all.push(go("Sync now", A::SyncNow(here)));
+    all.push(wrapped(
+        if !facts.caps.projects { "Gets the latest version of the overlay." }
+        else if is_home { "Gets the latest version of the overlay. To sync this chat's project instead, paste its GitHub link here." }
+        else { "Lets you choose what to take, makes a save point first, and leaves files you changed alone. Public projects only. Empty the link to go back to the overlay." },
+        theme.dim).gap(7.0));
+    menu(column(all), 340.0, theme)
+}
+
+/// Shown before anything is taken from a project that is not the overlay's own.
+fn parts(choice: &Choice, theme: &Theme) -> E {
+    let repo = parse_link(&choice.url).unwrap_or_default();
+    let mut all = vec![
+        strong("This isn't the overlay's own project", theme.text, 13.0),
+        wrapped(format!("The link goes to {}/{}. Choose what Sync may put in your folder \"{}\".", repo[0], repo[1], last_name(&choice.folder)), theme.text).gap(4.0),
+    ];
+    if choice.parts.iter().any(|p| p.is_new) { all.push(wrapped("It has something new since you last chose.", BLUE).gap(4.0)); }
+    let mut list: Vec<E> = vec![];
+    for (is_claude, title, words) in [
+        (true, "Things Claude acts on", "These can make Claude run things on your PC, so skills, agents and commands start off. Only take them from people you trust."),
+        (false, "The project's files", "Everything else in the project."),
+    ] {
+        let mine: Vec<&Part> = choice.parts.iter().filter(|p| p.is_for_claude() == is_claude).collect();
+        if mine.is_empty() { continue; }
+        list.push(strong(title, theme.text, 12.0).gap(if list.is_empty() { 0.0 } else { 12.0 }));
+        list.push(wrapped(words, theme.dim).gap(1.0));
+        list.extend(mine.into_iter().map(|p| part_row(p, theme)));
+    }
+    all.push(column(vec![scroll("parts", column(list), 330.0)]).gap(11.0));
+    if !choice.is_known() { all.push(wrapped("GitHub doesn't show me what is in this project, so I can only ask about these. All its other files come along.", theme.dim).gap(9.0)); }
+    all.push(wrapped("Never taken: Claude settings, hooks and .mcp.json. What you leave out stays as it is in your folder.", theme.dim).gap(9.0));
+    all.push(go(if choice.can_sync() { "Sync what is on" } else { "Turn on at least one" }, A::TakeParts { folder: choice.folder.clone(), url: choice.url.clone() }));
+    all.push(small("Cancel, get nothing", theme.dim, A::CancelParts).across(Align::Middle).gap(7.0));
+    menu(column(all), 340.0, theme)
+}
+
+fn part_row(part: &Part, theme: &Theme) -> E {
+    let mut head = text(part.name(), if part.is_taken { theme.text } else { theme.dim }, 12.0);
+    if part.files > 0 { head = head.and(format!("  {} file{}", part.files, if part.files == 1 { "" } else { "s" }), theme.dim, 11.0); }
+    if part.is_new { head = head.and("  New", BLUE, 11.0); }
+    let some = |most: usize, between: &str, more: &str| part.names[..part.names.len().min(most)].join(between) + if part.names.len() > most { more } else { "" };
+    let mut name = vec![head];
+    if !part.names.is_empty() && (part.is_for_claude() || part.key.is_empty()) { name.push(dim(some(12, ", ", ", ..."), theme)); }
+    let turn = A::TurnPart(part.key.clone());
+    let tip = if part.files > 0 { some(30, "\n", "\n...") } else { String::new() };
+    clickable(ends(column(name).down(Align::Middle), switch(part.is_taken, theme, turn.clone())), theme, &tip, turn).pad(7.0, 5.0, 7.0, 5.0).margin(-7.0, 2.0, -7.0, 0.0)
+}
+
+fn my_pcs(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
+    let pcs = &facts.pcs;
+    let on = pcs.is_tailscale_on;
+    let code = state.code_box.as_deref().unwrap_or(&pcs.code);
+    let is_asked = state.asked == Some(Asked::Code);
+    let mut under = vec![];
+    if !pcs.code.is_empty() { under.push(small("Copy", BLUE, A::CopyCode)); }
+    under.push(small(if pcs.code.is_empty() { "Make a code" } else if is_asked { "Sure? The old one stops working" } else { "New code" }, if is_asked { RED } else { BLUE }, A::NewCode));
+    let mut all = vec![
+        sync_tabs(state, facts, theme),
+        wrapped("See the chats and tokens from all your PCs in one list. They share chat and project names, tokens, status and limits, never what is in a chat, and only with each other.", theme.dim).gap(10.0),
+        ends(text("Find them with Tailscale", theme.text, 12.0), switch(on, theme, A::Tailscale)).gap(11.0),
+        wrapped(if !on { "For PCs on your own Tailscale. Nothing to fill in.".into() } else if pcs.found.is_empty() { "On, for PCs signed in to the same Tailscale account. None found yet.".into() } else { format!("Found: {}", pcs.found.join(", ")) }, theme.dim),
+        line(theme).gap(11.0),
+        text("Or connect them yourself", theme.text, 12.0).gap(9.0),
+        wrapped("On the same home network, or your own VPN.", theme.dim),
+        line_box((Slot::Code.name(), state.turn), "1. Code, the same one on all your PCs", code, 40, theme, told()),
+        row(under).across(Align::End),
+        line_box((Slot::Address.name(), state.turn), "2. The other PC's name or address, on one of them only", &state.address_box, 253, theme, told()),
+        go("Connect", A::Connect),
+    ];
+    if !state.pc_words.is_empty() { all.push(wrapped(&state.pc_words, theme.text).gap(8.0)); }
+    for pc in &pcs.all {
+        let name = if pc.name.is_empty() { &pc.address } else { &pc.name };
+        let words = text(format!("{name}{}", if pc.is_near { ", connected" } else { ", not reached now" }), if pc.is_near { theme.text } else { theme.dim }, 12.0);
+        all.push(ends(words, small("remove", theme.dim, A::RemovePc(pc.id))).gap(7.0));
+    }
+    all.push(wrapped(format!("This PC is {}{}", pcs.name, if pcs.here.is_empty() { String::new() } else { format!(", {}", pcs.here) }), theme.dim).gap(9.0));
+    menu(column(all), 340.0, theme)
+}
+
+// ---- The three dots: what shows in the title bar ----
+
+fn settings(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
+    let c = &state.choices;
+    let mut all = vec![strong("Settings", theme.text, 12.0), dim("Show in the title bar", theme).gap(3.0)];
+    for (i, part) in PARTS.iter().filter(|p| facts.caps.has(p)).enumerate() {
+        let is_shown = c.shows(part);
+        let color = if is_shown { theme.text } else { theme.dim };
+        let picture = match *part {
+            "Sync" => icon(Icon::Arrows, color),
+            "GalleryWalk" => icon(Icon::Frames, color),
+            "Continue with New" => icon(Icon::Baton, color),
+            "Save point" => icon(Icon::Disk, color),
+            "Logistics" => icon(Icon::Road, color),
+            "Usage" => ring(35.0, if is_shown { BLUE } else { Color::rgb(0x808080) }, 14.0),
+            _ => sign("\u{E710}", color, 12.0),
+        };
+        let name = row(vec![boxed(picture.across(Align::Start), Skin::default()).wide(24.0), text(*part, color, 12.0)]).down(Align::Middle);
+        // The whole row can be clicked, and a line sets it apart from the next.
+        let turn = A::TurnShown((*part).into());
+        if i > 0 { all.push(line(theme)); }
+        all.push(clickable(ends(name, switch(is_shown, theme, turn.clone())), theme, "", turn).pad(7.0, 6.0, 7.0, 6.0).margin(-7.0, 2.0, -7.0, 2.0));
+    }
+    all.push(line(theme));
+    if facts.caps.keys { all.push(wrapped("Hidden ones still work with their keys.", theme.dim).gap(9.0)); }
+    if !c.hidden.is_empty() { all.push(go("Show all", A::ShowAll)); }
+    menu(column(all), 270.0, theme)
+}
+
+// ---- The person's own buttons, and keys ----
+
+fn mine(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
+    let c = &state.choices;
+    let on_keys = facts.caps.keys && (state.is_on_keys || !facts.caps.own);
+    let mut tabs = vec![];
+    if facts.caps.own { tabs.push(tab("My overlay buttons", !on_keys, theme, A::OwnTab { is_keys: false })); }
+    if facts.caps.keys { tabs.push(tab("Keys", on_keys, theme, A::OwnTab { is_keys: true })); }
+    let mut all = vec![row(tabs)];
+    if on_keys { all.push(key_list(c, facts, theme)); return menu(column(all), 340.0, theme); }
+    if let Some(e) = &state.editing { all.extend(edit(e, theme)); return menu(column(all), 340.0, theme); }
+
+    let named = |icon: &str, name: &str| row(vec![sign(icon, theme.text, 14.0), text(name, theme.text, 12.0).margin(9.0, 0.0, 0.0, 0.0)]);
+    let list = c.own.iter().enumerate().map(|(i, own)| {
+        let mut right = vec![];
+        if i > 0 { right.push(small("up", theme.dim, A::Up(i))); }
+        right.push(small("change", BLUE, A::Change(i)));
+        clickable(ends(named(&own.icon, &own.name), row(right)), theme, &own.text, A::PressOwn(i))
+    });
+    all.push(column(list.collect()).gap(8.0));
+    all.push(dim(if c.own.is_empty() { "Prompts you use a lot, as an overlay button:" } else { "The first two also show in the title bar" }, theme).gap(5.0));
+    if c.own.is_empty() {
+        for (i, (name, icon, words)) in STARTERS.iter().enumerate() {
+            all.push(column(vec![clickable(ends(named(icon, name), text("add", BLUE, 11.0)), theme, words, A::AddStarter(i))]).gap(2.0));
+        }
+    }
+    if c.own.len() < MOST_OWN { all.push(go("Make an overlay button", A::MakeOwn)); }
+    all.push(centered(facts.here.as_ref().map_or(format!("Open {} to use them", facts.a_chat()), |h| format!("Sends to: {}", h.title)), theme));
+    menu(column(all), 340.0, theme)
+}
+
+fn edit(e: &Editing, theme: &Theme) -> Vec<E> {
+    let icons = GLYPHS.iter().map(|g| {
+        let is_on = e.draft.icon == *g;
+        let skin = Skin { back: if is_on { PICKED } else { theme.raised }, round: [7.0; 4], ..Skin::default() };
+        boxed(sign(g, if is_on { Color::WHITE } else { theme.text }, 14.0), skin).pad(7.0, 6.0, 7.0, 6.0).margin(0.0, 0.0, 3.0, 3.0).on(A::OwnIcon((*g).into()))
+    });
+    let delete = if e.at.is_some() { small("Delete", RED, A::DeleteOwn) } else { row(vec![]) };
+    vec![
+        line_box(Slot::OwnName.name(), "Name", &e.draft.name, LONGEST_NAME, theme, told()),
+        column(vec![dim("Icon", theme), wrap(icons.collect()).gap(4.0)]).gap(11.0),
+        text_box(Slot::OwnText.name(), "Prompt it sends", &e.draft.text, 110.0, theme, told()),
+        text(if e.is_missing { "Give it a name and a prompt first" } else { "" }, RED, 11.0).gap(5.0),
+        go("Save", A::SaveOwn).gap(6.0),
+        ends(small("Back", theme.dim, A::BackOwn).across(Align::Start), delete).gap(6.0),
+    ]
+}
+
+fn key_list(c: &Choices, facts: &Facts, theme: &Theme) -> E {
+    let keyed = Keyed { turned: |id: Id, told| A::KeyTurned(id.1 as usize, told == KeyTold::Start), pressed: |id: Id, combo| A::KeyPressed(id.1 as usize, combo) };
+    let mut all = vec![];
+    for (i, action) in KEY_ACTIONS.iter().enumerate().filter(|(_, a)| facts.caps.has(a)) {
+        let own = if i >= 6 { c.own.get(i - 6) } else { None };
+        let mut left = text(own.map_or(*action, |o| o.name.as_str()), theme.text, 12.0);
+        let why = if c.keys.typing[i] { "types a sign on your keyboard" } else if c.keys.taken[i] { "used by another app" } else { "" };
+        if !why.is_empty() { left = left.and(format!("\n{why}"), RED, 11.0); }
+        all.push(ends(left.across(Align::Start), key_box(("key", i), &Keys::show(&c.keys.chosen[i]), theme, keyed)).gap(5.0));
+    }
+    all.push(wrapped(format!("Click one and press new keys, such as Ctrl+Alt+K. Backspace turns it off. They only work while {} is in front.", facts.app.name()), theme.dim).gap(9.0));
+    column(all).gap(6.0)
+}

@@ -1,0 +1,18 @@
+[package]
+name = "overlay-menus"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+overlay-model.workspace = true
+overlay-ui = { path = "../ui" }
+png = { version = "0.18", optional = true }
+
+[features]
+# For src/bin/menus_sample.rs only.
+sample = ["dep:png"]
+
+[[bin]]
+name = "menus_sample"
+required-features = ["sample"]
