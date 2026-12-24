@@ -823,38 +823,39 @@ static class Snap
     /// <summary>For the tests: they can't drag with a real mouse.</summary>
     internal static Func<bool> Pretend = null;
 
-    static bool isDragged, isAway, isHidden;
+    static bool isDragged, isResized, isAway;
     static Point start;
+    static readonly SnapBar bar = new SnapBar();
 
     public static bool IsNow(IntPtr claude, Win.Rect frame, double scale)
     {
         if (Pretend != null) return Pretend();
         uint pid;
         var info = new Info { Size = Marshal.SizeOf(typeof(Info)) };
-        if (!GetGUIThreadInfo(Win.GetWindowThreadProcessId(claude, out pid), ref info) || (info.Flags & 2) == 0) return isDragged = isHidden = false;
+        if (!GetGUIThreadInfo(Win.GetWindowThreadProcessId(claude, out pid), ref info) || (info.Flags & 2) == 0) return isDragged = false;
         var screen = new Win.Screen { Size = Marshal.SizeOf(typeof(Win.Screen)) };
         Point p;
         IntPtr was = Win.RealPixels();
         bool isRead = GetCursorPos(out p) & Win.GetMonitorInfo(Win.MonitorFromWindow(claude, 2), ref screen);
         Win.SetThreadDpiAwarenessContext(was);
         if (!isRead) return false;
-        if (!isDragged) { isDragged = true; isAway = false; start = p; }
+        if (!isDragged)
+        {
+            isDragged = true; isAway = false; start = p; bar.Close();
+            // Only asked at the start: in a fast move the pointer is ahead of the window.
+            isResized = IsAtEdge(p.X, p.Y, frame, screen.All.T, scale);
+        }
         if (Math.Abs(p.X - start.X) + Math.Abs(p.Y - start.Y) > 30 * scale) isAway = true;
-        return isHidden = isAway && IsBarShown() && Hides(p.X, p.Y, frame, screen.All.T, isHidden, scale);
+        return !isResized && isAway && IsBarShown() && bar.Hides((p.Y - screen.All.T) / scale, Environment.TickCount);
     }
 
-    /// <summary>
-    /// For a window that is being dragged or resized. Windows has the bar's window open during every drag, so that alone says nothing:
-    /// the bar comes down once the pointer is at the top, and stays until the pointer is below it.
-    /// </summary>
-    internal static bool Hides(int x, int y, Win.Rect frame, int screenTop, bool wasHidden, double scale)
+    internal static bool IsAtEdge(int x, int y, Win.Rect frame, int screenTop, double scale)
     {
-        // At an edge of the window it is resized, not moved.
-        double edge = 8 * scale;
-        if (x < frame.L + edge || x > frame.R - edge || y < frame.T + edge && frame.T > screenTop || y > frame.B - edge) return false;
-        return y < screenTop + (wasHidden ? 130 : 40) * scale;
+        double edge = 6 * scale;
+        return x < frame.L + edge || x > frame.R - edge || y < frame.T + edge && frame.T > screenTop || y > frame.B - edge;
     }
 
+    /// <summary>Windows has the bar's window open during every drag, so this alone says nothing. It is never there if the bar is turned off.</summary>
     static bool IsBarShown()
     {
         for (IntPtr h = IntPtr.Zero; (h = FindWindowEx(IntPtr.Zero, h, "XamlExplorerHostIslandWindow", null)) != IntPtr.Zero; )
@@ -863,6 +864,29 @@ static class Snap
             if (Win.IsWindowVisible(h) && (Win.DwmGetWindowAttribute(h, 14, out cloaked, 4) != 0 || cloaked == 0)) return true;
         }
         return false;
+    }
+}
+
+/// <summary>
+/// When the snap bar is down, told from the pointer alone, as measured on Windows 11: it comes down once the pointer is at the very top,
+/// the window is small while the pointer is on it, and it goes back up about half a second after the pointer went well below it.
+/// Until then the window gets small again as soon as the pointer is back on the bar.
+/// </summary>
+class SnapBar
+{
+    bool isDown;
+    int? below;
+
+    public void Close() { isDown = false; below = null; }
+
+    /// <summary>The pointer's distance from the top of the screen, and the time in milliseconds.</summary>
+    public bool Hides(double y, int now)
+    {
+        if (y < 12) isDown = true;
+        if (y < 150) below = null;
+        else if (below == null) below = now;
+        else if (now - below.Value > 600) isDown = false;
+        return isDown && y < 125;
     }
 }
 
