@@ -393,6 +393,14 @@ class MenuState
     public bool IsOnPcs;
     public Action UpdateNow = delegate { }, PartsChanged = delegate { };
     public Sync.Outcome Synced;
+    /// <summary>The parts of another project to choose from, before anything is taken from it. For that folder and link only.</summary>
+    public List<Sync.Part> Parts;
+    public string PartsFolder, PartsUrl;
+    public double PartsAt;
+    public bool HasChoice(string folder, string url) { return Parts != null && folder != null && folder == PartsFolder && url == PartsUrl; }
+    /// <summary>With the folder and link the person chose for.</summary>
+    public Action<string, string> Chosen = delegate { };
+    public Action<string> PickParts = delegate { };
     public Action Changed = delegate { }, Walk = delegate { }, New = delegate { }, MakeSave = delegate { }, KeysChanged = delegate { };
     public Action<SavePoint> PutBack = delegate { };
     /// <summary>With the folder the menu was drawn for.</summary>

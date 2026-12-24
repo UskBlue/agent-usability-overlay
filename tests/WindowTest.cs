@@ -106,6 +106,16 @@ static class WT
         say(isKept && (string)get("syncSays") == "Close and open me", "an update waits for an open menu and a half made button, then goes on"); put("syncSays", "");
         say((string)get("ownSays") == "Sending...", "a second press keeps its words"); sayOwn("", false);
         put("newSays", "Writing..."); bool isHeld = bar.HoldsUp; put("newSays", ""); say(isHeld && !bar.HoldsUp, "holds up a log off only while files are written");
+        // Sync with another project's link: the choice shows in the open menu, nothing is written before it, and only what is on after it.
+        string shop = Path.Combine(Path.GetDirectoryName(o), "Shop"); Directory.CreateDirectory(shop); int fetched = 0;
+        Bar.Fetch = q => { fetched++; var m = new MemoryStream(); using (var z = new System.IO.Compression.ZipArchive(m, System.IO.Compression.ZipArchiveMode.Create, true)) foreach (string f in new[] { "x/index.html", "x/.claude/skills/deploy/SKILL.md" }) using (var s = z.CreateEntry(f).Open()) s.WriteByte(65); return m.ToArray(); };
+        Action here = () => put("shot", new Snapshot { Chats = { new Chat { Title = "Shop", Color = "#4C8DF6", Folder = shop, IsOpen = true } } }); Func<string[]> came = () => Directory.GetFiles(shop, "*", SearchOption.AllDirectories);
+        var sync = (Sync)get("sync"); var sheet = (Fold)get("syncMenu"); hands.IsOnPcs = false; put("syncSays", ""); here(); sync.SetUrl(shop, "https://github.com/someone/shop");
+        sheet.Toggle(false); hands.RunSync(false, shop); Wait(700); here();
+        say(sheet.IsOpen && hands.HasChoice(shop, "https://github.com/someone/shop") && came().Length == 0 && (string)get("syncSays") == "", "another project's link: Sync asks what to take and writes nothing");
+        hands.Parts.First(x => x.IsForClaude).IsTaken = false; hands.Chosen(shop, "https://github.com/someone/shop"); Wait(1200);
+        say(came().Length == 1 && hands.Parts == null && hands.Synced != null && hands.Synced.New == 1, "then takes what is on, without the skills"); sheet.Close(); put("syncSays", "");
+        here(); hands.PickParts(shop); Wait(700); here(); say(hands.Parts != null && !hands.Parts[0].IsTaken && !sheet.IsOpen && fetched == 3, "\"Choose parts\" asks again, with the choice as it was, and does not open over other programs"); hands.Parts = null; put("syncSays", "");
         // Too narrow for all words: they come back once own buttons are gone, also when something was said meanwhile.
         Func<bool> bare = () => { hands.Changed(); place.Invoke(bar, null); Wait(60); place.Invoke(bar, null); return (bool)get("isCompact"); }; bool[] was = new bool[4];
         for (int i = 0; i < 4; i += 2)
