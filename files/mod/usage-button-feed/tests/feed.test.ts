@@ -67,7 +67,7 @@ test('a press is sent once, and only when fresh and for this chat', async ($, on
 })
 
 /** A chat with the calls it makes counted, and a store that can refuse to write. */
-const counted = (on: any, saved: Record<string, any>) => {
+const counted = (on: any, saved: Record<string, any>, over: Record<string, any> = {}) => {
   const seen = { calls: {} as Record<string, number>, sent: [] as string[], fails: 0, request: {} as object }
   const clock = mock.clock(on, { now: NOW })
   const count = (name: string) => { seen.calls[name] = (seen.calls[name] ?? 0) + 1 }
@@ -90,9 +90,9 @@ const counted = (on: any, saved: Record<string, any>) => {
     if ((e.text ?? e).length > 100_000) throw new Error('too long')
     return { value: e.text ?? e }
   })
-  on('agent.list', () => ({ value: [] }))
-  on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 1, tokens: 0, percent: 0 }, rateLimits: [] } }))
-  on('prompt.submit', (_: unknown, e: any) => { seen.sent.push(e.text); return { text: e.text } })
+  on('agent.list', over['agent.list'] ?? (() => ({ value: [] })))
+  on('session.usage', over['session.usage'] ?? (() => ({ value: { startedAt: NOW, context: { window: 1, tokens: 0, percent: 0 }, rateLimits: [] } })))
+  on('prompt.submit', over['prompt.submit'] ?? ((_: unknown, e: any) => { seen.sent.push(e.text); return { text: e.text } }))
   return { clock, seen }
 }
 
@@ -128,4 +128,55 @@ test('a very long command still shows as a step', async ($, on) => {
   await $.session.start({ cwd: 'C:\\work', surface: 'desktop', isInteractive: true })
   await $.tool.call({ tool: 'Bash', command: 'x'.repeat(150_000), tool_use_id: 't1' } as any)
   expect(shown.length).toBe(160)
+})
+
+const own = { cwd: 'C:\\work', surface: 'desktop', isInteractive: true } as const
+
+test('one call that never answers does not stop the mod for good', async ($, on) => {
+  let hangs = 0
+  const { clock, seen } = counted(on, {}, { 'agent.list': () => (hangs-- > 0 ? new Promise<any>(() => undefined) : { value: [] }) })
+  await $.session.start(own)
+  await clock.advance(4_000)
+  hangs = 1
+  await clock.advance(24_000)
+  seen.request = { number: 'n1', chat: 'own', kind: 'own', at: clock.now(), text: 'Explain that' }
+  await clock.advance(9_000)
+  expect(seen.sent).toEqual(['Explain that'])
+})
+
+test('an error at the start of a chat does not stop the mod', async ($, on) => {
+  const saved: Record<string, any> = {}
+  const fail = () => { throw new Error('not yet') }
+  const { clock } = counted(on, saved, { 'session.usage': fail, 'agent.list': fail })
+  await $.session.start(own)
+  await clock.advance(7_000)
+  expect(saved['session:own']?.id).toBe('own')
+})
+
+test('a refused prompt is told', async ($, on) => {
+  const saved: Record<string, any> = {}
+  const { clock, seen } = counted(on, saved, { 'prompt.submit': () => { throw new Error('dropped') } })
+  await $.session.start(own)
+  seen.request = { number: 'n1', chat: 'own', kind: 'own', at: clock.now(), text: 'Explain that' }
+  await clock.advance(9_000)
+  expect([saved['session:own'].taken, saved['session:own'].failed]).toEqual(['n1', 'n1'])
+})
+
+test('a prompt that this chat took in another program is not sent again', async ($, on) => {
+  const saved: Record<string, any> = {}
+  const { clock, seen } = counted(on, saved)
+  await $.session.start(own)
+  await clock.advance(4_000)
+  saved['session:own'] = { ...saved['session:own'], taken: 'n1' }
+  seen.request = { number: 'n1', chat: 'own', kind: 'own', at: clock.now(), text: 'Explain that' }
+  await clock.advance(6_000)
+  expect(seen.sent).toEqual([])
+})
+
+test('a chat that starts again and again looks no more often', async ($, on) => {
+  const { clock, seen } = counted(on, {})
+  for (let n = 0; n < 5; n++) await $.session.start(own)
+  seen.calls = {}
+  await clock.advance(30_000)
+  expect(seen.calls['fs.read']! <= 11).toBe(true)
 })

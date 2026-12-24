@@ -1384,7 +1384,10 @@ class Bar : Window
     uint heardPid;
     readonly List<IntPtr> hooks = new List<IntPtr>();
     readonly Watch watch;
-    Look look = new Look();
+    Look look = new Look(), lastRead;
+    DateTime readAt;
+    /// <summary>What tells the chat on screen. For a moment that the title bar can't be read, that is what it said last; after it, no chat, as words are sent to it.</summary>
+    Look Seen { get { return look.IsRead || lastRead == null ? look : DateTime.UtcNow - readAt < TimeSpan.FromSeconds(10) ? lastRead : new Look { IsRead = true }; } }
     string lastOpen;
 
     public static Window Bare()
@@ -1521,8 +1524,9 @@ class Bar : Window
         watch = new Watch(seen => Dispatcher.BeginInvoke((Action)delegate
         {
             look = seen;
+            if (seen.IsRead) { lastRead = seen; readAt = DateTime.UtcNow; }
             Place();
-            lastOpen = shot.Show(look, lastOpen);
+            lastOpen = shot.Show(Seen, lastOpen);
             Redraw();
             usage.Redraw();
         }));
@@ -1610,7 +1614,7 @@ class Bar : Window
                 isReading = false;
                 if (next == null) return;
                 shot = next;
-                lastOpen = shot.Show(look, lastOpen);
+                lastOpen = shot.Show(Seen, lastOpen);
                 Redraw();
                 // The other panels stay as they are: a list would jump back up, a text lose its cursor.
                 usage.Redraw();
@@ -1901,12 +1905,15 @@ class Bar : Window
     {
         isSending = true;
         int turns = 0;
+        bool wasTaken = false;
         var wait = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         wait.Tick += delegate
         {
             bool isTaken = courier.IsTaken();
             // The mod takes nothing older than 8 seconds, so past 12 it can no longer arrive.
             if (!isTaken && ++turns < 12) return;
+            if (isTaken && !wasTaken) { wasTaken = true; return; } // One more look, whether it was refused after all.
+            isTaken = isTaken && !courier.HasFailed();
             wait.Stop();
             isSending = false;
             try { courier.Cancel(); } catch (IOException) { } catch (UnauthorizedAccessException) { }
@@ -1962,6 +1969,7 @@ class Bar : Window
                 words = Ask.Continue(here.Title, setup != "", menu.Choices);
             }
             catch (Exception) { }
+            GC.Collect(); // A long chat went through memory, and the overlay is idle most of the time.
             Dispatcher.BeginInvoke((Action)delegate { SayNew(words != null && Ask.OpenNew(here.Folder, words) ? "Press Enter there" : "Didn't work", true); });
         });
     }

@@ -160,7 +160,7 @@ static class Ask
     /// <summary>What the new chat is told about AGENTS.md and CLAUDE.md; empty when the project has both.</summary>
     public static string Setup(string folder, string size)
     {
-        bool hasAgents = Has(folder, "AGENTS.md"), hasClaude = Has(folder, "CLAUDE.md");
+        bool hasAgents = Has(folder, "AGENTS.md"), isInside = !Has(folder, "CLAUDE.md") && Has(folder, ".claude\\CLAUDE.md"), hasClaude = isInside || Has(folder, "CLAUDE.md");
         if (hasAgents && hasClaude) return "";
         var s = new StringBuilder("\n## Do this first: AGENTS.md and CLAUDE.md\n\nOther agents read AGENTS.md in the top folder of a project, and Claude reads CLAUDE.md. The description is kept in AGENTS.md alone, so that all of them read the same one. The top folder here is " + folder + ".\n\n");
         s.Append(hasAgents ? "- AGENTS.md is already there. Leave it as it is.\n"
@@ -168,7 +168,7 @@ static class Ask
                 : size == "Medium" ? "in under 100 lines. Describe the project: what it is, what it is for, and how to run and check it. Explain its file and folder structure: each main folder in a line, and the few files to know first."
                 : "in under 40 lines. Describe the project in a few lines, say how to run and check it, and name only the main folders.")
                 + " Add what is confusing or easy to break, and the rules I gave in the old chat that still hold. Look at the real files first, and write only what you find.\n");
-        s.Append(hasClaude ? "- CLAUDE.md is already there. Add the line `@AGENTS.md` at its top if it is missing, and leave the rest as it is.\n"
+        s.Append(hasClaude ? "- " + (isInside ? ".claude/CLAUDE.md is already there. Add the line `@../AGENTS.md`" : "CLAUDE.md is already there. Add the line `@AGENTS.md`") + " at its top if it is missing, and leave the rest as it is.\n"
             : "- Make CLAUDE.md with this one line in it: `@AGENTS.md`\n");
         s.Append("- Keep passwords, keys and other private details out of both.\n");
         return s.ToString();
@@ -227,6 +227,12 @@ static class Ask
         return all;
     }
 
+    /// <summary>Without halves of emoji, which can't be put in a link.</summary>
+    internal static string Whole(string s) { return Regex.Replace(s, "[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]", ""); }
+
+    /// <summary>A line without the pictures pasted in it, which are most of a long chat and slow to read.</summary>
+    static string Light(string line) { return line.Length < 50000 ? line : Regex.Replace(line, "\"data\":\"[A-Za-z0-9+/=]{1000,}\"", "\"data\":\"\""); }
+
     class Turn { public string Asked, Answer = ""; public bool IsPosted; }
 
     static string Clip(string s, int most)
@@ -247,14 +253,14 @@ static class Ask
     /// <summary>The person's own words in a saved prompt, without what the app wraps around them.</summary>
     public static string Words(string text)
     {
-        if (text.Contains("<wake ") || text.Contains("<cited "))
+        if (Regex.IsMatch(text, "<(wake|cited) [a-z-]+=\""))
         {
             var own = Regex.Matches(text, "<message [^>]*from=\"human\"[^>]*>(.*?)</message>|<cited [^>]*author=\"user\"[^>]*>(.*?)</cited>", RegexOptions.Singleline)
                 .Cast<Match>().Select(m => WebUtility.HtmlDecode(m.Groups[1].Value + m.Groups[2].Value).Trim());
             return string.Join("\n", own);
         }
         text = Regex.Replace(text, "<(system-reminder)[^>]*>.*?</\\1>", "", RegexOptions.Singleline).Trim();
-        return Regex.IsMatch(text, "^(<(relay|channel|tick|[a-z]+[_-][a-z_-]*)[ >]|\\[SYSTEM NOTIFICATION|\\[Request interrupted|This session is being continued|Another Claude session|Caveat: )") ? "" : text;
+        return Regex.IsMatch(text, "^(<(relay|channel|tick|command-(name|message|args|contents)|local-command-(stdout|stderr|caveat)|bash-(input|stdout|stderr)|task-notification|agent-message|cross-session-message|teammate-message|project_claude_message|coordinator-relay|user-prompt-submit-hook|ide_[a-z_]+|persisted-output|tool_use_error|tools-used-before-summary|side-sessions-event|ci-monitor-event)[ >]|\\[SYSTEM NOTIFICATION|\\[Request interrupted|This session is being continued|Another Claude session|Caveat: The messages below )") ? "" : text;
     }
 
     /// <summary>A note about a saved chat, made of its own lines: no model writes it, so it costs nothing.</summary>
@@ -273,7 +279,7 @@ static class Ask
                 bool isAnswer = !isAsk && line.Contains("\"type\":\"assistant\"") && (line.Contains("\"type\":\"text\"") || line.Contains("post_message"));
                 if (!isAsk && !isAnswer) continue;
                 object row;
-                try { row = json.DeserializeObject(line); } catch (ArgumentException) { continue; }
+                try { row = json.DeserializeObject(Light(line)); } catch (ArgumentException) { continue; }
                 if (Reader.Get(row, "isSidechain") is bool && (bool)Reader.Get(row, "isSidechain")) continue;
                 object content = Reader.Get(Reader.Get(row, "message"), "content");
                 if (Reader.Str(row, "type") == "user")
@@ -325,7 +331,7 @@ static class Ask
     {
         try
         {
-            string link = "claude://code/new?q=" + Uri.EscapeDataString(words) + (string.IsNullOrEmpty(folder) ? "" : "&folder=" + Uri.EscapeDataString(folder));
+            string link = "claude://code/new?q=" + Uri.EscapeDataString(Whole(words)) + (string.IsNullOrEmpty(folder) ? "" : "&folder=" + Uri.EscapeDataString(folder));
             Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
             return true;
         }
@@ -356,10 +362,14 @@ class Courier
 
     public void Cancel() { File.Delete(file); }
 
-    public bool IsTaken()
+    public bool IsTaken() { return Holds(number); }
+    /// <summary>Taken by the mod, but then refused by Claude Code.</summary>
+    public bool HasFailed() { return Holds("\"failed\":\"" + number) || Holds("\"failed\": \"" + number); }
+
+    bool Holds(string text)
     {
         foreach (FileInfo store in Reader.Stores(home))
-            try { if (Reader.ReadText(store.FullName).Contains(number)) return true; }
+            try { if (Reader.ReadText(store.FullName).Contains(text)) return true; }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         return false;
