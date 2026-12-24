@@ -84,7 +84,7 @@ static class FT
             var spot = (Border)get(name); var fold = (Fold)get(folds[name]);
             int took = 0, had = 0; Fold.Front = w => took++; t.Start();
             // Windows brings Claude to the front each time a menu with the keyboard closes. Nothing is in front on a desktop that is not shown, so that is done here.
-            bool isAlone = false; Action press = () => { bool was = fold.IsOpen; if (!was) had = took; spot.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent }); if (was == fold.IsOpen && isAlone) wrong++; if (was && took > had) PostMessage(claude, 0x8001, IntPtr.Zero, IntPtr.Zero); };
+            bool isAlone = false; Action press = () => { bool was = fold.IsOpen; if (!was) had = took; spot.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent }); if (was == fold.IsOpen) wrong++; if (was && took > had) PostMessage(claude, 0x8001, IntPtr.Zero, IntPtr.Zero); };
             int late = 0; for (int i = 0; i < 20; i++) { press(); int n = took; double at = clock.Elapsed.TotalMilliseconds; Wait(90); if (took > n && clock.Elapsed.TotalMilliseconds - at > 280) late++; } // On a busy PC a press can take too long to be a quick one.
             int quick = took - late, all = took, low = 0; Wait(400); if (fold.IsOpen) { fold.Close(); Wait(300); } isAlone = true; for (int i = 0; i < 6; i++) { press(); if (fold.IsOpen) low += parts.Count(h => (Win.GetWindowLong(h, -20) & 8) == 0); Wait(450); if (fold.IsOpen) low += 100 * parts.Count(h => (Win.GetWindowLong(h, -20) & 8) == 0); }
             Wait(500); isOn = false; t.Join();
@@ -95,12 +95,20 @@ static class FT
         // Clicks that come whether or not the overlay keeps up, as from a real mouse: they may not pile up and go on after the last one.
         foreach (bool isSlow in new[] { false, true }) foreach (string name in folds.Keys)
         {
-            var spot = (Border)get(name); var fold = (Fold)get(folds[name]); var lags = new List<double>(); var clock = Stopwatch.StartNew(); double last = 0, longest = 0; int turns = 0, count = isSlow ? 40 : 41; bool isOn = true, was = fold.IsOpen;
+            var spot = (Border)get(name); var fold = (Fold)get(folds[name]); var lags = new List<double>(); var clock = Stopwatch.StartNew(); double last = 0, longest = 0; int turns = 0, count = isSlow ? 40 : 41; bool isOn = true;
+            var win = (Window)typeof(Fold).GetField("win", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(fold); double turned = 0; DependencyPropertyChangedEventHandler onTurn = delegate { turns++; turned = clock.Elapsed.TotalMilliseconds; }; win.IsVisibleChanged += onTurn;
             var draws = typeof(Fold).GetField("draw", BindingFlags.NonPublic | BindingFlags.Instance); var draw = (Func<UIElement>)draws.GetValue(fold); if (isSlow) draws.SetValue(fold, (Func<UIElement>)(() => { Thread.Sleep(150); return draw(); })); Wait(300);
             var clicks = new Thread(() => { for (int i = 0; i < count; i++) { int when = Environment.TickCount; double at = last = clock.Elapsed.TotalMilliseconds; bar.Dispatcher.BeginInvoke((Action)delegate { lags.Add(clock.Elapsed.TotalMilliseconds - at); double from = clock.Elapsed.TotalMilliseconds; spot.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, when, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent }); longest = Math.Max(longest, clock.Elapsed.TotalMilliseconds - from); }, System.Windows.Threading.DispatcherPriority.Input); Thread.Sleep(50); } isOn = false; });
-            double cpu = Process.GetCurrentProcess().TotalProcessorTime.TotalMilliseconds; clicks.Start(); double turned = 0; while (isOn || lags.Count < count || clock.Elapsed.TotalMilliseconds - Math.Max(last, turned) < 600) { Wait(5); if (was != fold.IsOpen) { was = !was; turns++; turned = clock.Elapsed.TotalMilliseconds; } }
-            double after = turned - last; cpu = Process.GetCurrentProcess().TotalProcessorTime.TotalMilliseconds - cpu; bool isOpen = fold.IsOpen; fold.Close(); draws.SetValue(fold, draw); Wait(100);
-            Say(turns <= 3 && after < (isSlow ? 700 : 350) && isOpen == !isSlow, name + (isSlow ? ", slow to open," : "") + " clicked " + count + " times, 20 a second: a click waits " + lags.Average().ToString("0") + " ms, " + lags.Max().ToString("0") + " at most, takes " + longest.ToString("0") + " at most; opened and closed " + turns + " times; done " + after.ToString("0") + " ms after the last; " + (isOpen ? "open" : "closed") + " at the end; " + cpu.ToString("0") + " ms of processor time");
+            double cpu = Process.GetCurrentProcess().TotalProcessorTime.TotalMilliseconds; clicks.Start(); while (isOn || lags.Count < count || clock.Elapsed.TotalMilliseconds - Math.Max(last, turned) < 600) Wait(5);
+            double after = turned - last; cpu = Process.GetCurrentProcess().TotalProcessorTime.TotalMilliseconds - cpu; win.IsVisibleChanged -= onTurn; bool isOpen = fold.IsOpen; fold.Close(); draws.SetValue(fold, draw); Wait(100);
+            Say((isSlow || turns >= 25) && after < (isSlow ? 700 : 150) && isOpen == !isSlow, name + (isSlow ? ", slow to open," : "") + " clicked " + count + " times, 20 a second: a click waits " + lags.Average().ToString("0") + " ms, " + lags.Max().ToString("0") + " at most, takes " + longest.ToString("0") + " at most; opened and closed " + turns + " times; done " + after.ToString("0") + " ms after the last; " + (isOpen ? "open" : "closed") + " at the end; " + cpu.ToString("0") + " ms of processor time");
+        }
+        // At the pace of a person in a hurry every click does something, at once.
+        foreach (string name in folds.Keys)
+        {
+            var spot = (Border)get(name); var fold = (Fold)get(folds[name]); int dead = 0;
+            for (int i = 0; i < 12; i++) { bool was = fold.IsOpen; spot.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent }); Wait(20); if (fold.IsOpen == was) dead++; Wait(130); }
+            fold.Close(); Wait(100); Say(dead == 0, name + " clicked every 150 ms: " + dead + " of 12 clicks did nothing");
         }
         // Another menu while one is open: only the last one stays.
         foreach (int ms in new[] { 90, 450 }) { ((Fold)get("usage")).Toggle(); Wait(ms); ((Fold)get("settings")).Toggle(); Wait(450); Say(!((Fold)get("usage")).IsOpen && ((Fold)get("settings")).IsOpen, "another menu opened after " + ms + " ms: the first one closes"); ((Fold)get("settings")).Close(); Wait(100); }
