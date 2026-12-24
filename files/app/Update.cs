@@ -23,6 +23,13 @@ static class Update
         return other != null && string.Equals(string.Join("/", mine), string.Join("/", other), StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>True for any branch of the overlay's own project.</summary>
+    public static bool IsOurs(string url)
+    {
+        string[] mine = Sync.Parse(Home), other = Sync.Parse(url);
+        return other != null && string.Equals(mine[0] + "/" + mine[1], other[0] + "/" + other[1], StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>The version in the text of an Update.cs; 0 when there is none.</summary>
     static int Number(string source)
     {
