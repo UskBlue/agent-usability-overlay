@@ -13,6 +13,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows;
@@ -43,17 +44,47 @@ class Chat
     public string Pc;
     /// <summary>The chat's project folder and saved file; null on another PC.</summary>
     public string Folder, SavedAt;
+    /// <summary>The name of the project it is in: "" for none, null when an older version on another PC does not tell.</summary>
+    public string Project;
+    /// <summary>What tells two projects with one name apart.</summary>
+    public string ProjectId;
     /// <summary>True while a usage mod that takes prompts runs in it.</summary>
     public bool CanTakePrompts;
     /// <summary>True when that mod is new enough for the person's own buttons.</summary>
     public bool CanTakeOwn;
     public List<string> Doing = new List<string>();
-    public bool IsQuiet { get { return !IsOpen && !IsWaiting && !IsBusy && DateTime.UtcNow - LastAt > TimeSpan.FromMinutes(30); } }
+}
+
+/// <summary>The chats of one project on one PC, as a row of the usage list.</summary>
+class Project
+{
+    public string Key, Name, Pc;
+    /// <summary>Estimated percent of the 5-hour limit; null while that is not known.</summary>
+    public int? Percent;
+    public List<Chat> Chats;
+    public long Tokens { get { return Chats.Sum(c => c.Tokens); } }
+    public long WindowTokens { get { return Chats.Sum(c => c.WindowTokens); } }
+    public long TotalTokens { get { return Chats.Sum(c => c.TotalTokens); } }
+    public int Waiting { get { return Chats.Count(c => c.IsWaiting); } }
+    public int Busy { get { return Chats.Count(c => c.IsBusy && !c.IsWaiting); } }
+    public bool IsOpen { get { return Chats.Any(c => c.IsOpen); } }
+
+    /// <summary>The folder a chat belongs to: for a worktree, the project it was made from. "" for one the app made up for a chat without a folder.</summary>
+    public static string Home(string folder)
+    {
+        folder = (folder ?? "").Replace('/', '\\').TrimEnd('\\');
+        if (folder.IndexOf("\\scratch-workspaces\\", StringComparison.OrdinalIgnoreCase) >= 0) return "";
+        int tree = folder.IndexOf("\\.claude\\worktrees\\", StringComparison.OrdinalIgnoreCase);
+        return tree > 0 ? folder.Substring(0, tree) : folder;
+    }
+    public static string NameOf(string home) { return home.Substring(home.LastIndexOf('\\') + 1); }
 }
 
 class Snapshot
 {
     public List<Limit> Limits = new List<Limit>();
+    /// <summary>Nothing is known yet: the first read goes through every chat, which can take a while.</summary>
+    public bool IsReading;
     public DateTime LimitsAt;
     public List<Chat> Chats = new List<Chat>();
     public List<FileUse> Files = new List<FileUse>();
@@ -92,6 +123,19 @@ class Snapshot
     {
         Chats = Chats.OrderBy(c => c.Pc ?? "", StringComparer.Ordinal).ThenByDescending(c => c.IsWaiting).ThenByDescending(c => c.IsOpen).ThenByDescending(c => c.WindowTokens).ThenByDescending(c => c.Tokens).ToList();
     }
+    /// <summary>The chats by project, this PC's first. In each PC, one with a chat that waits or is on screen goes first, then the most used.</summary>
+    public List<Project> Projects()
+    {
+        long total = Chats.Sum(c => c.WindowTokens);
+        // From the tokens, not the chats' own percents: those are rounded, and many small ones would add up to nothing.
+        bool isKnown = Five != null && Chats.Any(c => c.Percent != null);
+        var all = Chats.GroupBy(c => (c.Pc ?? "") + "|" + (c.Project == null ? "?" : c.ProjectId ?? c.Project), StringComparer.OrdinalIgnoreCase).Select(g => new Project
+        {
+            Key = g.Key, Pc = g.First().Pc, Chats = g.ToList(), Name = g.First().Project == null ? "Chats" : g.First().Project == "" ? "No project" : g.First().Project,
+            Percent = !isKnown ? (int?)null : total == 0 ? 0 : (int)Math.Round(Five.Percent * g.Sum(c => c.WindowTokens) / total)
+        }).ToList();
+        return all.OrderBy(p => p.Pc ?? "", StringComparer.Ordinal).ThenByDescending(p => p.Waiting > 0).ThenByDescending(p => p.IsOpen).ThenByDescending(p => p.WindowTokens).ThenByDescending(p => p.Tokens).ToList();
+    }
     public int Waiting { get { return Chats.Count(c => c.IsWaiting && c.Pc == null); } }
     public bool IsBusy { get { return Chats.Any(c => c.IsBusy && c.Pc == null); } }
     /// <summary>True for the first minute after the 5-hour limit starts over.</summary>
@@ -117,13 +161,17 @@ class Reader
         public DateTime Stamp;
         public Dictionary<string, KeyValuePair<DateTime, long>> Replies = new Dictionary<string, KeyValuePair<DateTime, long>>();
         public string Title = "";
+        /// <summary>The name Claude gave it, for a chat the app keeps no record of.</summary>
+        public string OwnTitle = "";
         /// <summary>When the person, or an app for them, last asked something.</summary>
         public DateTime AskedAt;
         public string Folder;
+        /// <summary>The Claude project it is a thread of; null for a chat of its own.</summary>
+        public string Project, ProjectId;
         /// <summary>Files made or changed: when last, and whether it was new.</summary>
         public Dictionary<string, KeyValuePair<DateTime, bool>> Files = new Dictionary<string, KeyValuePair<DateTime, bool>>(StringComparer.OrdinalIgnoreCase);
     }
-    class AppChat { public DateTime Stamp; public string Id, Title, AppId; public double FocusedAt; }
+    class AppChat { public DateTime Stamp; public string Id, Title, AppId, Folder; public double FocusedAt; }
 
     static readonly string[] Palette = { "#4C8DF6", "#E8833A", "#3FAF6C", "#A074E8", "#E0609B", "#2BA8A8", "#D1A12A", "#E05A4F" };
     static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -180,17 +228,32 @@ class Reader
         try { return new DirectoryInfo(path).GetFiles(pattern); } catch { return new FileInfo[0]; }
     }
 
+    // What Claude was told at a thread's start names its project. In words quoted in a chat, the key's own quotes would have a backslash.
+    static readonly Regex InProject = new Regex("Where you are\\\\n\\\\nProject: \\\\\"(.{1,400}?)\\\\\" \\(id: `(chan_[A-Za-z0-9]+)`\\)");
+    void FindProject(Tally tally, string line)
+    {
+        Match m = InProject.Match(line);
+        if (!m.Success) return;
+        try { tally.Project = OneLine(json.Deserialize<string>("\"" + m.Groups[1].Value + "\"")); } catch { return; }
+        tally.ProjectId = m.Groups[2].Value;
+    }
+
     // All tokens, also what Claude reads again on each reply. Claude's own usage page counts like this, and the
-    // 5-hour limit was seen to move with it.
+    // 5-hour limit was seen to move with it. A new kind of line to look at must be added to IsNeeded too, or it never gets here.
     void CountLine(Tally tally, string line)
     {
         bool isReply = line.Contains("\"type\":\"assistant\"") && line.Contains("\"usage\"");
         bool isAsk = !isReply && line.Contains("\"type\":\"user\"") && !line.Contains("\"type\":\"tool_result\"");
         bool isFile = !isReply && !isAsk && line.Contains("\"toolUseResult\":{") && line.Contains("\"structuredPatch\"");
-        if (!isReply && !isAsk && !isFile && !line.StartsWith("{\"type\":\"custom-title\"")) return;
+        if (!isReply && !isAsk && !isFile && !line.StartsWith("{\"type\":\"custom-title\"") && !line.StartsWith("{\"type\":\"ai-title\""))
+        {
+            if (line.Contains("\"systemPrompt\":[")) FindProject(tally, line);
+            return;
+        }
         object row;
         try { row = json.DeserializeObject(line); } catch { return; }
         if (Str(row, "type") == "custom-title") { tally.Title = OneLine(Str(row, "customTitle")); return; }
+        if (Str(row, "type") == "ai-title") { tally.OwnTitle = OneLine(Str(row, "aiTitle")); return; }
         object message = Get(row, "message"), usage = Get(message, "usage");
         DateTime? at = Date(Str(row, "timestamp"));
         if (tally.Folder == null && Str(row, "cwd") != "") tally.Folder = Str(row, "cwd");
@@ -254,12 +317,12 @@ class Reader
     }
 
     static readonly Word Assistant = new Word("\"type\":\"assistant\""), Usage = new Word("\"usage\""), User = new Word("\"type\":\"user\""), ToolResult = new Word("\"type\":\"tool_result\""),
-        UseResult = new Word("\"toolUseResult\":{"), Patch = new Word("\"structuredPatch\""), Named = new Word("{\"type\":\"custom-title\"");
+        UseResult = new Word("\"toolUseResult\":{"), Patch = new Word("\"structuredPatch\""), Named = new Word("{\"type\":\"custom-title\""), OwnNamed = new Word("{\"type\":\"ai-title\""), Told = new Word("\"systemPrompt\":[");
 
     /// <summary>Whether CountLine has a use for a line, told from its bytes. Most lines are long and hold nothing to count: made into text first, they would take hundreds of MB.</summary>
     static bool IsNeeded(byte[] bytes, int from, int to)
     {
-        if (Named.IsIn(bytes, from, Math.Min(to, from + Named.Length)) || Assistant.IsIn(bytes, from, to) && Usage.IsIn(bytes, from, to)) return true;
+        if (Named.IsIn(bytes, from, Math.Min(to, from + Named.Length)) || OwnNamed.IsIn(bytes, from, Math.Min(to, from + OwnNamed.Length)) || Told.IsIn(bytes, from, to) || Assistant.IsIn(bytes, from, to) && Usage.IsIn(bytes, from, to)) return true;
         if (User.IsIn(bytes, from, to) && !ToolResult.IsIn(bytes, from, to)) return true;
         return UseResult.IsIn(bytes, from, to) && Patch.IsIn(bytes, from, to);
     }
@@ -314,6 +377,26 @@ class Reader
         return tally;
     }
 
+    /// <summary>Puts a chat under its Claude project, or else under the folder it was started in.</summary>
+    static void Place(Chat chat, AppChat app, Tally tally)
+    {
+        if (tally != null && !string.IsNullOrEmpty(tally.Project)) { chat.Project = tally.Project; chat.ProjectId = tally.ProjectId; return; }
+        string home = Project.Home(app != null && app.Folder != "" ? app.Folder : tally == null ? "" : tally.Folder);
+        chat.Project = Project.NameOf(home);
+        chat.ProjectId = home;
+    }
+
+    /// <summary>Two folders with one name get the folder they are in behind it.</summary>
+    static void TellApart(List<Chat> chats)
+    {
+        foreach (var same in chats.Where(c => c.Pc == null && !string.IsNullOrEmpty(c.Project)).GroupBy(c => c.Project, StringComparer.OrdinalIgnoreCase).Where(g => g.Select(c => c.ProjectId).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1).ToList())
+            foreach (Chat chat in same)
+            {
+                int end = chat.ProjectId.LastIndexOf('\\');
+                if (end > 0) chat.Project += " (" + Project.NameOf(chat.ProjectId.Substring(0, end)) + ")";
+            }
+    }
+
     List<string> chatFolders;
     DateTime foldersAt, zoneAt;
     int turn;
@@ -349,6 +432,7 @@ class Reader
                         Id = Str(row, "cliSessionId"),
                         AppId = Str(row, "sessionId"),
                         Title = OneLine(Str(row, "title")),
+                        Folder = Str(row, "originCwd") != "" ? Str(row, "originCwd") : Str(row, "cwd"),
                         FocusedAt = Num(row, "lastFocusedAt")
                     };
                 }
@@ -427,7 +511,7 @@ class Reader
     {
         return json.Serialize(new Dictionary<string, object> {
             { "chats", shot.Chats.Where(c => c.Pc == null).Select(c => (object)new Dictionary<string, object> {
-                { "id", c.Id }, { "title", c.Title }, { "tokens", c.Tokens }, { "windowTokens", c.WindowTokens }, { "totalTokens", c.TotalTokens },
+                { "id", c.Id }, { "title", c.Title }, { "project", c.Project }, { "tokens", c.Tokens }, { "windowTokens", c.WindowTokens }, { "totalTokens", c.TotalTokens },
                 { "lastAt", Ms(c.LastAt) }, { "status", c.IsWaiting ? "waiting" : c.IsBusy ? "busy" : "idle" } }).ToList() },
             { "counts", "all" }, { "limitsAt", Ms(shot.LimitsAt) },
             { "limits", shot.Limits.Select(l => (object)new Dictionary<string, object> { { "kind", l.Kind }, { "percentUsed", l.Percent },
@@ -508,6 +592,7 @@ class Reader
         if (isKnown) windowStart = five.ResetsAt.Value.AddHours(-5);
         else if (five != null && five.ResetsAt != null && five.ResetsAt > windowStart) windowStart = five.ResetsAt.Value;
 
+        var begun = new Dictionary<string, Tally>();
         var lastAsk = new Dictionary<string, KeyValuePair<DateTime, long>>();
         var files = new Dictionary<string, FileUse>(StringComparer.OrdinalIgnoreCase);
         // A copy of a chat holds the same replies again. They count for the oldest file.
@@ -519,13 +604,15 @@ class Reader
                 var parts = new List<Tally> { Count(file) };
                 foreach (FileInfo agent in Files(helpers, "*.jsonl")) parts.Add(Count(agent));
                 var all = parts.SelectMany(p => p.Replies).Where(r => r.Value.Key >= since).ToList();
+                begun[id] = parts[0];
                 if (all.Count == 0) continue;
                 var recent = all.Where(r => counted.Add(r.Key)).Select(r => r.Value).ToList();
                 AppChat app = appChats.Values.FirstOrDefault(c => c.Id == id);
-                string title = app != null && app.Title != "" ? app.Title : parts[0].Title;
+                string title = app != null && app.Title != "" ? app.Title : parts[0].Title != "" ? parts[0].Title : parts[0].OwnTitle;
                 DateTime asked = parts[0].AskedAt;
                 if (asked != default(DateTime)) lastAsk[id] = new KeyValuePair<DateTime, long>(asked, recent.Where(r => r.Key >= asked).Sum(r => r.Value));
-                var chat = new Chat { Folder = parts[0].Folder, SavedAt = file.FullName, Id = id, AppId = app == null || app.AppId == "" ? null : app.AppId, LastAt = all.Max(r => r.Value.Key), Title = title == "" ? "Untitled chat" : title, Tokens = recent.Sum(r => r.Value), TotalTokens = parts.SelectMany(p => p.Replies.Values).Sum(r => r.Value), WindowTokens = recent.Where(r => r.Key >= windowStart).Sum(r => r.Value) };
+                var chat = new Chat { Folder = parts[0].Folder, SavedAt = file.FullName, Id = id, AppId = app == null || app.AppId == "" ? null : app.AppId, LastAt = all.Max(r => r.Value.Key), Title = title == "" ? "Untitled chat" : title, Tokens = recent.Sum(r => r.Value), TotalTokens = parts.SelectMany(p => p.Replies).GroupBy(r => r.Key).Sum(g => g.First().Value.Value), WindowTokens = recent.Where(r => r.Key >= windowStart).Sum(r => r.Value) };
+                Place(chat, app, parts[0]);
                 shot.Chats.Add(chat);
                 foreach (var pair in parts.SelectMany(p => p.Files).Where(p => p.Value.Key >= since))
                     AddFile(shot, files, chat, pair.Key, pair.Value);
@@ -537,8 +624,13 @@ class Reader
             string id = Str(s, "id"), status = Str(s, "status");
             if (status == "idle" || Math.Abs(nowMs - Num(s, "at")) >= 70000 || shot.Chats.Any(c => c.Id == id)) continue;
             AppChat app = appChats.Values.FirstOrDefault(c => c.Id == id);
-            shot.Chats.Add(new Chat { Id = id, AppId = app == null || app.AppId == "" ? null : app.AppId, LastAt = now, Title = app == null || app.Title == "" ? "New chat" : app.Title });
+            Tally first;
+            begun.TryGetValue(id, out first);
+            var chat = new Chat { Id = id, AppId = app == null || app.AppId == "" ? null : app.AppId, LastAt = now, Title = app == null || app.Title == "" ? "New chat" : app.Title };
+            Place(chat, app, first);
+            shot.Chats.Add(chat);
         }
+        TellApart(shot.Chats);
         foreach (object pc in others)
         {
             DateTime at = Epoch.AddMilliseconds(Num(pc, "at"));
@@ -548,10 +640,10 @@ class Reader
             {
                 DateTime last = Epoch.AddMilliseconds(Num(c, "lastAt"));
                 if (last < since || shot.Chats.Any(known => known.Id == Str(c, "id"))) continue;
-                bool isNew = now - at < TimeSpan.FromMinutes(1);
+                bool isNew = (now - at).Duration() < TimeSpan.FromMinutes(1);
                 shot.Chats.Add(new Chat
                 {
-                    Id = Str(c, "id"), Pc = Str(pc, "pc"), Title = OneLine(Str(c, "title")), LastAt = last, Tokens = (long)Num(c, "tokens"),
+                    Id = Str(c, "id"), Pc = Str(pc, "pc"), Title = OneLine(Str(c, "title")), Project = Get(c, "project") is string ? OneLine(Str(c, "project")) : null, LastAt = last, Tokens = (long)Num(c, "tokens"),
                     TotalTokens = (long)Num(c, "totalTokens"), WindowTokens = at >= windowStart ? (long)Num(c, "windowTokens") : 0,
                     IsWaiting = isNew && Str(c, "status") == "waiting", IsBusy = isNew && Str(c, "status") == "busy"
                 });
@@ -901,10 +993,11 @@ static class Win
 /// </summary>
 static class Snap
 {
-    struct Point { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] internal struct Point { public int X, Y; }
     struct Info { public int Size, Flags; public IntPtr Active, Focus, Capture, Menu, Moved, Caret; public Win.Rect Place; }
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref Info info);
     [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Point p, uint f);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title);
 
     /// <summary>For the tests: they can't drag with a real mouse.</summary>
@@ -912,6 +1005,7 @@ static class Snap
 
     static bool isDragged, isResized, isAway;
     static Point start;
+    static IntPtr monitor;
     static readonly SnapBar bar = new SnapBar();
 
     public static bool IsNow(IntPtr claude, Win.Rect frame, double scale)
@@ -919,21 +1013,33 @@ static class Snap
         if (Pretend != null) return Pretend();
         uint pid;
         var info = new Info { Size = Marshal.SizeOf(typeof(Info)) };
-        if (!GetGUIThreadInfo(Win.GetWindowThreadProcessId(claude, out pid), ref info) || (info.Flags & 2) == 0) return isDragged = false;
+        if (!GetGUIThreadInfo(Win.GetWindowThreadProcessId(claude, out pid), ref info) || (info.Flags & 2) == 0) { LetGo(); return false; }
         var screen = new Win.Screen { Size = Marshal.SizeOf(typeof(Win.Screen)) };
         Point p;
         IntPtr was = Win.RealPixels();
-        bool isRead = GetCursorPos(out p) & Win.GetMonitorInfo(Win.MonitorFromWindow(claude, 2), ref screen);
+        bool isRead = GetCursorPos(out p);
+        // The bar is on the screen the pointer is on, which can be another one than most of the window is on.
+        IntPtr on = MonitorFromPoint(p, 2);
+        isRead &= Win.GetMonitorInfo(on, ref screen);
         Win.SetThreadDpiAwarenessContext(was);
-        if (!isRead) return false;
+        return isRead && Step(p, on, screen.All.T, frame, scale, Environment.TickCount) && IsBarShown();
+    }
+
+    internal static void LetGo() { isDragged = false; }
+
+    /// <summary>One look at a drag. Every look must come here, or a short visit to the top of the screen is missed.</summary>
+    internal static bool Step(Point p, IntPtr on, int screenTop, Win.Rect frame, double scale, int now)
+    {
         if (!isDragged)
         {
-            isDragged = true; isAway = false; start = p; bar.Close();
+            isDragged = true; isAway = false; start = p; monitor = on; bar.Close();
             // Only asked at the start: in a fast move the pointer is ahead of the window.
-            isResized = IsAtEdge(p.X, p.Y, frame, screen.All.T, scale);
+            isResized = IsAtEdge(p.X, p.Y, frame, screenTop, scale);
         }
+        if (on != monitor) { monitor = on; bar.Close(); }
         if (Math.Abs(p.X - start.X) + Math.Abs(p.Y - start.Y) > 30 * scale) isAway = true;
-        return !isResized && isAway && IsBarShown() && bar.Hides((p.Y - screen.All.T) / scale, Environment.TickCount);
+        bool hides = bar.Hides((p.Y - screenTop) / scale, now);
+        return !isResized && isAway && hides;
     }
 
     internal static bool IsAtEdge(int x, int y, Win.Rect frame, int screenTop, double scale)
@@ -993,8 +1099,9 @@ class Theme
 /// <summary>What the person has folded out, and what a click does.</summary>
 class PanelState
 {
+    /// <summary>The projects whose chats show.</summary>
     public HashSet<string> Unfolded = new HashSet<string>();
-    public bool ShowAll, IsOpening;
+    public bool IsOpening;
     /// <summary>How far the list of chats is scrolled, as it is drawn again every few seconds.</summary>
     public double Scrolled;
     public Action<Chat> Open = delegate { };
@@ -1124,7 +1231,7 @@ static class Draw
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100 - percent, GridUnitType.Star) });
         return grid;
     }
-    static string PercentText(Chat chat) { return chat.Percent == null ? "-" : "~" + chat.Percent + "%"; }
+    static string PercentText(int? percent) { return percent == null ? "-" : "~" + percent + "%"; }
 
     /// <summary>The figures of a row, lined up from the right edge.</summary>
     static void AddColumns(DockPanel row, params TextBlock[] fromRight)
@@ -1145,7 +1252,7 @@ static class Draw
         var ring = Ring(chat.Percent ?? 0, chat.Color, 14);
         DockPanel.SetDock(ring, Dock.Left);
         row.Children.Add(ring);
-        AddColumns(row, Text(Tokens(chat.TotalTokens), theme.Dim, 12), Text(Tokens(chat.Tokens), theme.Dim, 12), Text(Tokens(chat.WindowTokens), theme.Text, 12), Text(PercentText(chat), theme.Text, 12, true));
+        AddColumns(row, Text(Tokens(chat.TotalTokens), theme.Dim, 12), Text(Tokens(chat.Tokens), theme.Dim, 12), Text(Tokens(chat.WindowTokens), theme.Text, 12), Text(PercentText(chat.Percent), theme.Text, 12, true));
         var title = Text(chat.Title, Of(chat.Color), 12, chat.IsOpen);
         title.Margin = new Thickness(8, 0, 0, 0);
         row.Children.Add(title);
@@ -1156,7 +1263,7 @@ static class Draw
             doing.Margin = new Thickness(22, 1, 0, 0);
             all.Children.Add(doing);
         }
-        var frame = new Border { Child = all, Padding = new Thickness(7, 4, 7, 4), Margin = new Thickness(-7, 0, -7, 0), CornerRadius = new CornerRadius(6), Background = Brushes.Transparent };
+        var frame = new Border { Child = all, Padding = new Thickness(7, 4, 7, 4), Margin = new Thickness(9, 0, -7, 0), CornerRadius = new CornerRadius(6), Background = Brushes.Transparent };
         if (chat.AppId == null) return frame;
         frame.Cursor = Cursors.Hand;
         frame.ToolTip = "Open this chat";
@@ -1177,25 +1284,46 @@ static class Draw
         return link;
     }
 
-    /// <summary>Chats left alone for a while, as a line of small rings. A click brings one back.</summary>
-    static UIElement QuietRow(List<Chat> quiet, Theme theme, PanelState state)
+    /// <summary>A project's own figures, and under it, once clicked, its chats.</summary>
+    static UIElement ProjectRow(Project project, Theme theme, PanelState state)
     {
-        var row = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
-        var all = Link(quiet.Count + " quiet, show all", theme, delegate { state.ShowAll = true; state.Changed(); });
-        all.VerticalAlignment = VerticalAlignment.Top;
-        DockPanel.SetDock(all, Dock.Right);
-        row.Children.Add(all);
-        var rings = new WrapPanel();
-        foreach (Chat each in quiet)
+        bool isUnfolded = state.Unfolded.Contains(project.Key);
+        var all = new StackPanel();
+        var row = new DockPanel();
+        var arrow = new System.Windows.Shapes.Path
         {
-            Chat chat = each;
-            var spot = new Border { Child = Ring(chat.Percent ?? 0, chat.Color, 14), Padding = new Thickness(0, 1, 9, 5), Background = Brushes.Transparent, Cursor = Cursors.Hand };
-            spot.ToolTip = chat.Title + (chat.Pc == null ? "" : " on " + chat.Pc) + ", " + Tokens(chat.Tokens) + " in 24h";
-            spot.MouseLeftButtonUp += delegate { state.Unfolded.Add(chat.Id); state.Changed(); };
-            rings.Children.Add(spot);
+            Data = Geometry.Parse(isUnfolded ? "M0,0 L4,4 L8,0" : "M0,0 L4,4 L0,8"), Stroke = theme.Dim, StrokeThickness = 1.4, Width = 9, Height = 9,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(1, isUnfolded ? 4 : 2, 4, 0)
+        };
+        DockPanel.SetDock(arrow, Dock.Left);
+        row.Children.Add(arrow);
+        AddColumns(row, Text(Tokens(project.TotalTokens), theme.Dim, 12), Text(Tokens(project.Tokens), theme.Dim, 12), Text(Tokens(project.WindowTokens), theme.Text, 12), Text(PercentText(project.Percent), theme.Text, 12, true));
+        var count = Text(project.Chats.Count == 1 ? "1 chat" : project.Chats.Count + " chats", theme.Dim, 11);
+        count.Margin = new Thickness(7, 1, 0, 0);
+        DockPanel.SetDock(count, Dock.Right);
+        // The name gives way when both do not fit.
+        var words = new DockPanel { LastChildFill = true, HorizontalAlignment = HorizontalAlignment.Left };
+        words.Children.Add(count);
+        words.Children.Add(Text(project.Name, theme.Text, 12, true));
+        row.Children.Add(words);
+        all.Children.Add(row);
+        if (!isUnfolded && project.Waiting + project.Busy > 0)
+        {
+            string says = string.Join(", ", new[] { project.Waiting == 0 ? "" : project.Waiting + " waiting for you", project.Busy == 0 ? "" : project.Busy + " working" }.Where(w => w != ""));
+            var doing = Text(says, project.Waiting > 0 ? Of(Amber) : theme.Dim, 11);
+            doing.Margin = new Thickness(14, 1, 0, 0);
+            all.Children.Add(doing);
         }
-        row.Children.Add(rings);
-        return row;
+        var frame = new Border { Child = all, Padding = new Thickness(7, 4, 7, 4), Margin = new Thickness(-7, 0, -7, 0), CornerRadius = new CornerRadius(6), Background = Brushes.Transparent, Cursor = Cursors.Hand };
+        frame.ToolTip = isUnfolded ? "Hide its chats" : "Show its chats";
+        frame.MouseEnter += delegate { frame.Background = theme.Raised; };
+        frame.MouseLeave += delegate { frame.Background = Brushes.Transparent; };
+        frame.MouseLeftButtonUp += delegate { if (!state.Unfolded.Remove(project.Key)) state.Unfolded.Add(project.Key); state.Changed(); };
+        if (!isUnfolded) return frame;
+        var both = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
+        both.Children.Add(frame);
+        foreach (Chat chat in project.Chats) both.Children.Add(ChatRow(chat, theme, state));
+        return both;
     }
 
     public static UIElement Panel(Snapshot shot, Theme theme, PanelState state)
@@ -1220,37 +1348,28 @@ static class Draw
         all.Children.Add(new Border { Height = 1, Background = theme.Line, Margin = new Thickness(0, 10, 0, 8) });
         var head = new DockPanel();
         if (shot.Chats.Count > 0) AddColumns(head, Text("Total", theme.Dim, 11), Text("24h", theme.Dim, 11), Text("5h", theme.Dim, 11), Text("5h limit", theme.Dim, 11));
-        head.Children.Add(Text(shot.Chats.Count == 0 ? "No Code chats in the last 24h" : "Code chats, tokens", theme.Dim, 11));
+        head.Children.Add(Text(shot.IsReading ? "Reading your chats..." : shot.Chats.Count == 0 ? "No Code chats in the last 24h" : "Projects, tokens", theme.Dim, 11));
         all.Children.Add(head);
         head.Margin = new Thickness(0, 0, 0, 3);
-        var folded = shot.Chats.Where(c => c.IsQuiet && !state.ShowAll && !state.Unfolded.Contains(c.Id)).ToList();
         string pc = null;
         var list = new StackPanel();
-        foreach (Chat chat in shot.Chats.Except(folded))
+        foreach (Project project in shot.Projects())
         {
-            if (chat.Pc != pc)
+            if (project.Pc != pc)
             {
-                pc = chat.Pc;
+                pc = project.Pc;
                 TimeSpan ago = DateTime.UtcNow - shot.Pcs[pc];
                 var name = Text(pc + (ago.TotalMinutes < 2 ? "" : ", seen " + Span(ago) + " ago") + (shot.OldPcs.Contains(pc) ? ", old version, counts too low" : ""), theme.Dim, 11);
                 name.Margin = new Thickness(0, 7, 0, 2);
                 list.Children.Add(name);
             }
-            list.Children.Add(ChatRow(chat, theme, state));
+            list.Children.Add(ProjectRow(project, theme, state));
         }
         // With very many chats the panel would go off the screen.
         ScrollViewer view = Menus.Scroll(list, 460);
         view.ScrollToVerticalOffset(state.Scrolled);
         view.ScrollChanged += delegate { state.Scrolled = view.VerticalOffset; };
         all.Children.Add(new Border { Child = view });
-        if (folded.Count > 0) all.Children.Add(QuietRow(folded, theme, state));
-        else if (shot.Chats.Any(c => c.IsQuiet))
-        {
-            var fold = Link("Fold quiet chats", theme, delegate { state.ShowAll = false; state.Unfolded.Clear(); state.Changed(); });
-            fold.Margin = new Thickness(0, 6, 0, 0);
-            fold.HorizontalAlignment = HorizontalAlignment.Right;
-            all.Children.Add(fold);
-        }
         return new Border
         {
             Width = 420, Background = theme.Back, BorderBrush = theme.Line, BorderThickness = new Thickness(1),
@@ -1301,7 +1420,7 @@ static class Draw
     public static Border Pill(Snapshot shot, Theme theme, bool isLit, bool isOpen)
     {
         Chat open = shot.Open;
-        string color = open == null ? "#4C8DF6" : open.Color, words = open == null || open.Percent == null ? "Usage" : PercentText(open);
+        string color = open == null ? "#4C8DF6" : open.Color, words = open == null || open.Percent == null ? "Usage" : PercentText(open.Percent);
         Brush ink = theme.Text, back = isLit ? theme.Raised : Of("#808080", 0.01); // Nearly clear, not clear: a fully clear window lets clicks through.
         var dial = new Grid { VerticalAlignment = VerticalAlignment.Center };
         if (shot.Waiting > 0)
@@ -1368,7 +1487,7 @@ class Fold
 
     /// <summary>Where it hangs while its own button is hidden.</summary>
     public FrameworkElement Other;
-    FrameworkElement At { get { return Other == null || anchor.Visibility == Visibility.Visible ? anchor : Other; } }
+    public FrameworkElement At { get { return Other == null || anchor.Visibility == Visibility.Visible ? anchor : Other; } }
 
     public bool IsOpen { get { return win.IsVisible; } }
     /// <summary>Goes along when its button moves.</summary>
@@ -1449,7 +1568,7 @@ class Bar : Window
 {
     readonly Reader reader = new Reader();
     readonly Win.EventProc onEvent; // Held, or it is collected while Windows still calls it.
-    Snapshot shot = new Snapshot();
+    Snapshot shot = new Snapshot { IsReading = true };
     IntPtr handle, middleHandle, leftHandle, claude;
     readonly Window middle = Bare(), left = Bare();
     readonly PanelState state = new PanelState();
@@ -1462,15 +1581,20 @@ class Bar : Window
     string pillKey, walkSays = "", newSays = "", saveSays = "", ownSays = "", syncSays = "";
     /// <summary>The program it closes with. Another name is only for checking.</summary>
     public static string With = "claude";
-    bool isSending;
+    bool isSending, isAlone, isQuitting, isLeftBare, isReplaced;
+    int ownTurn;
+    string middleParts = "", measuredParts = "";
     bool isShown, isReading, isCompact, isRightCompact;
-    double fullWidth, fullRight;
+    double fullWidth, fullRight, fullUsage;
     int lastWide;
     DateTime readAt;
     uint heardPid;
     readonly List<IntPtr> hooks = new List<IntPtr>();
     readonly Watch watch;
-    Look look = new Look();
+    Look look = new Look(), lastRead;
+    DateTime lookedAt;
+    /// <summary>What tells the chat on screen. For a moment that the title bar can't be read, that is what it said last; after it, no chat, as words are sent to it.</summary>
+    Look Seen { get { return look.IsRead || lastRead == null ? look : DateTime.UtcNow - lookedAt < TimeSpan.FromSeconds(10) ? lastRead : new Look { IsRead = true }; } }
     string lastOpen;
 
     public static Window Bare()
@@ -1526,8 +1650,7 @@ class Bar : Window
         moreSpot = Spot(centre, 8, () =>
         {
             // A button half made is still there after a look at something else.
-            OwnButton was = menu.Editing, draft = menu.Draft;
-            if (was != null && was.Name == draft.Name && was.Text == draft.Text) menu.Editing = null;
+            if (!HasDraft) menu.Editing = null;
             my.Toggle();
         });
         middle.Content = centre;
@@ -1565,7 +1688,12 @@ class Bar : Window
         menu.Changed = delegate { Redraw(); foreach (Fold f in new[] { walk, fresh, saves, my, syncMenu }) f.Redraw(); };
         menu.MakeSave = StartSave;
         menu.PutBack = PutBack;
-        menu.RunSync = StartSync;
+        menu.RunSync = (all, folder) =>
+        {
+            // The menu may still show the chat before this one.
+            if (folder != (Here == null || Here.Folder == "" ? null : Here.Folder)) { syncMenu.Close(); return; }
+            StartSync(all);
+        };
         menu.Press = own => { my.Close(); PressOwn(own); };
         menu.KeysChanged = ListenKeys;
         menu.Walk = delegate { walk.Close(); StartWalk(); };
@@ -1585,7 +1713,7 @@ class Bar : Window
         quit.Click += delegate { Quit(); };
         var share = new MenuItem { Header = "My PCs" };
         share.Click += delegate { ShowPcs(); };
-        ContextMenu = new ContextMenu { Items = { share, quit } };
+        left.ContextMenu = ContextMenu = new ContextMenu { Items = { share, quit } }; // Also at the dots, as all the others can be hidden.
         reader.Link = new Link(Link.FromTailscale, Link.Port, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "linking-off"));
         reader.Link.Start();
         reader.Pcs = new Pcs(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "pcs.json"));
@@ -1603,8 +1731,9 @@ class Bar : Window
         watch = new Watch(seen => Dispatcher.BeginInvoke((Action)delegate
         {
             look = seen;
+            if (seen.IsRead) { lastRead = seen; lookedAt = DateTime.UtcNow; }
             Place();
-            lastOpen = shot.Show(look, lastOpen);
+            lastOpen = shot.Show(Seen, lastOpen);
             Redraw();
             usage.Redraw();
         }));
@@ -1623,8 +1752,8 @@ class Bar : Window
             }
             catch (Exception) { } // The timer below does the same within half a second, inside the net.
         };
-        // 0x000B: a window was let go after a drag.
-        foreach (uint ev in new uint[] { 0x0003, 0x000B, 0x0016, 0x0017 })
+        // 0x000A and 0x000B: a drag of a window starts, and ends. Heard at the start, a drag is told from a resize before the pointer gets ahead of the window.
+        foreach (uint ev in new uint[] { 0x0003, 0x000A, 0x000B, 0x0016, 0x0017 })
             Win.SetWinEventHook(ev, ev, IntPtr.Zero, onEvent, 0, 0, 0);
         var follow = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         follow.Tick += delegate { claude = Win.FindClaude(); HearClaude(); Place(); ListenKeys(); };
@@ -1634,8 +1763,9 @@ class Bar : Window
         var leave = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         leave.Tick += delegate
         {
-            if (With == "claude" && claude != IntPtr.Zero || Win.IsOn(With)) { misses = 0; return; }
-            if (++misses >= 2 && !IsWriting && !isSending) Application.Current.Shutdown();
+            if (With == "claude" && claude != IntPtr.Zero || Win.IsOn(With)) { misses = 0; isAlone = false; return; }
+            isAlone = ++misses >= 2;
+            if (isAlone && !IsWriting && !isSending) Application.Current.Shutdown();
         };
         After(20, leave.Start);
         After(8, () => LookForNew(true));
@@ -1694,7 +1824,7 @@ class Bar : Window
                 isReading = false;
                 if (next == null) return;
                 shot = next;
-                lastOpen = shot.Show(look, lastOpen);
+                lastOpen = shot.Show(Seen, lastOpen);
                 Redraw();
                 // The other panels stay as they are: a list would jump back up, a text lose its cursor.
                 usage.Redraw();
@@ -1715,7 +1845,9 @@ class Bar : Window
         Theme theme = Theme.Current();
         bool isLit = usageSpot.IsMouseOver || usage.IsOpen;
         int shared = shot.Files.Count(f => f.Chats.Count > 1);
-        string key = string.Join("|", Draw.PillKey(shot, isLit, usage.IsOpen), theme.Text, shared, logisticsSpot.IsMouseOver, logistics.IsOpen, walkSpot.IsMouseOver, walkArrow.IsMouseOver,
+        if (says == "" && syncSays == "") isLeftBare = false;
+        middleParts = string.Join("/", bar.Hidden) + "|" + string.Join("/", bar.Own.Take(ownSpots.Length).Select(o => o.Name));
+        string key = string.Join("|", isLeftBare, Draw.PillKey(shot, isLit, usage.IsOpen), theme.Text, shared, logisticsSpot.IsMouseOver, logistics.IsOpen, walkSpot.IsMouseOver, walkArrow.IsMouseOver,
             walk.IsOpen, newSpot.IsMouseOver, newArrow.IsMouseOver, fresh.IsOpen, walkSays, newSays, isCompact, isRightCompact, menu.Choices.Count, Here == null ? "" : Here.Title + Here.CanTakePrompts,
             saveSays, ownSays, syncSays, saveSpot.IsMouseOver, saveArrow.IsMouseOver, saves.IsOpen, moreSpot.IsMouseOver, my.IsOpen, syncSpot.IsMouseOver, syncArrow.IsMouseOver, syncMenu.IsOpen, menu.HasNew, dotSpot.IsMouseOver, settings.IsOpen, string.Join("/", bar.Hidden), says,
             string.Join("/", ownSpots.Select(o => o.IsMouseOver)), string.Join("/", menu.Choices.Own.Take(ownSpots.Length).Select(o => o.Icon + o.Name + o.Text)));
@@ -1748,10 +1880,10 @@ class Bar : Window
         }
         moreSpot.Child = Menus.Whole(Menus.Glyph("\uE710", theme.Text, 12), isCompact ? "" : ownSays, theme, moreSpot.IsMouseOver || my.IsOpen);
         moreSpot.ToolTip = my.IsOpen ? null : "My overlay buttons and keys";
-        syncSpot.Child = Menus.MainPart(Menus.SyncIcon(menu.HasNew, theme), syncSays, theme, syncSpot.IsMouseOver);
+        syncSpot.Child = Menus.MainPart(Menus.SyncIcon(menu.HasNew, theme), isLeftBare ? "" : syncSays, theme, syncSpot.IsMouseOver);
         syncArrow.Child = Menus.ArrowPart(theme, syncArrow.IsMouseOver, syncMenu.IsOpen);
-        dotSpot.Child = Menus.Whole(Menus.SettingsIcon(menu.HasNew && !bar.Shows("Sync"), theme), says, theme, dotSpot.IsMouseOver || settings.IsOpen);
-        dotSpot.ToolTip = settings.IsOpen ? null : "Overlay settings";
+        dotSpot.Child = Menus.Whole(Menus.SettingsIcon(menu.HasNew && !bar.Shows("Sync"), theme), isLeftBare ? "" : says, theme, dotSpot.IsMouseOver || settings.IsOpen);
+        dotSpot.ToolTip = settings.IsOpen ? null : isLeftBare && says != "" ? says : "Overlay settings";
         syncSpot.ToolTip = Here == null || Sync.Parse(sync.UrlFor(Here.Folder)) == null ? menu.HasNew ? "The latest version of the overlay is ready. Click to update" : "Get the latest version of the overlay" : "Get the newest version of this project from GitHub";
     }
 
@@ -1769,7 +1901,7 @@ class Bar : Window
     void SayNew(string words, bool isLast) { newSays = words; Resay(); if (isLast) After(4, delegate { newSays = ""; Resay(); }); }
 
     void SaySave(string words, bool isLast) { saveSays = words; Resay(); if (isLast) After(5, delegate { saveSays = ""; Resay(); }); }
-    void SayOwn(string words, bool isLast) { ownSays = words; Resay(); if (isLast) After(4, delegate { ownSays = ""; Resay(); }); }
+    void SayOwn(string words, bool isLast) { int turn = ++ownTurn; ownSays = words; Resay(); if (isLast) After(4, delegate { if (turn != ownTurn) return; ownSays = ""; Resay(); }); } // Another button can be pressed while the last words still show.
     public void SaySync(string words, bool isLast) { syncSays = words; Redraw(); if (isLast) After(5, delegate { syncSays = ""; Redraw(); }); }
 
     IntPtr OnMessage(IntPtr h, int message, IntPtr w, IntPtr l, ref bool isDone)
@@ -1838,11 +1970,11 @@ class Bar : Window
 
     void StartSave()
     {
-        if (saveSays != "") return;
+        if (saveSays != "" || IsBusy) return; // Not in the middle of a Sync, or the copy would be half old and half new.
         Chat here = Here;
         if (here == null || string.IsNullOrEmpty(here.Folder)) { SaySave("Open a Code chat first", true); return; }
         SaySave("Saving...", false);
-        Work(delegate { SavePoint.Save(here.Folder, ""); return "Saved"; }, words => { SaySave(words, true); saves.Redraw(); });
+        Work(delegate { int n = SavePoint.Save(here.Folder, "").LeftOut; return n == 0 ? "Saved" : "Saved, " + n + (n == 1 ? " file" : " files") + " left out"; }, words => { SaySave(words, true); saves.Redraw(); });
     }
 
     void PutBack(SavePoint save)
@@ -1852,7 +1984,7 @@ class Bar : Window
         if (saveSays != "" || IsBusy || here == null || !SavePoint.List(here.Folder).Any(s => s.File == save.File)) { saves.Close(); return; }
         saves.Close();
         SaySave("Putting back...", false);
-        Work(delegate { int failed = SavePoint.Restore(here.Folder, save.File); return failed == 0 ? "Put back" : failed + " files were in use"; }, words => SaySave(words, true));
+        Work(delegate { int failed = SavePoint.Restore(here.Folder, save.File); return failed == 0 ? "Put back" : failed + (failed == 1 ? " file" : " files") + " not put back"; }, words => SaySave(words, true));
     }
 
     void StartSync(bool takeAll)
@@ -1875,12 +2007,12 @@ class Bar : Window
         Work(delegate
         {
             done = sync.Run(folder, takeAll, Sync.Download);
-            if (done.Failed > 0) return done.Failed + " files were in use";
+            if (done.Failed > 0) return done.Failed + (done.Failed == 1 ? " file" : " files") + " not updated";
             return done.IsUpToDate ? done.Kept.Count > 0 ? done.Kept.Count + " not updated" : "Up to date" : (done.New + done.Changed + done.Removed) + " updated";
         }, words =>
         {
             menu.Synced = done;
-            menu.SyncWords = done == null ? words : done.IsUpToDate ? "Nothing new to get." : done.New + " new, " + done.Changed + " changed, " + done.Removed + " removed" + (done.Failed > 0 ? ", " + done.Failed + " in use and not updated" : "") + ".";
+            menu.SyncWords = done == null ? words : done.IsUpToDate ? "Nothing new to get." : done.New + " new, " + done.Changed + " changed, " + done.Removed + " removed" + (done.Failed > 0 ? ", " + done.Failed + " could not be written" : "") + ".";
             SaySync(done == null ? "Didn't work" : words, true);
             // What went wrong, or was left alone, is told in the menu.
             if (syncMenu.IsOpen) syncMenu.Redraw(); else if ((done == null || done.Kept.Count > 0) && IsInFront()) syncMenu.Toggle(false);
@@ -1892,7 +2024,7 @@ class Bar : Window
     /// <summary>Looks for a newer version beside the buttons, for the red dot. It is installed when Sync is pressed, or at the start if Auto sync is on.</summary>
     void LookForNew(bool isStart, int turn = 0)
     {
-        bool isNew = false;
+        bool isNew = false, isFirst = isStart || !Update.HasAnswer; // Without a network at the start, the first answer counts as the start.
         Work(delegate { isNew = Update.IsNewer(Update.ReadPublished); return ""; }, words =>
         {
             // The PC may just have woken up, without a network yet.
@@ -1900,7 +2032,7 @@ class Bar : Window
             if (isNew == menu.HasNew || !isNew) return; // A failed look takes no dot away.
             menu.HasNew = true;
             Redraw();
-            if (isStart) AutoSync();
+            if (isFirst) AutoSync();
         });
     }
 
@@ -1908,9 +2040,17 @@ class Bar : Window
     void AutoSync()
     {
         if (!menu.Choices.IsAutoSync || !menu.HasNew) return;
-        if (syncSays != "" || new[] { usage, logistics, walk, fresh, saves, my, syncMenu, settings }.Any(f => f.IsOpen)) { After(5, AutoSync); return; }
+        if (syncSays != "" || IsInHand(true)) { After(5, AutoSync); return; }
         StartUpdate(Here == null ? null : Here.Folder, true);
     }
+
+    /// <summary>A menu is open, or an overlay button is half made. The Sync menu itself does not count while it only tells how the update goes.</summary>
+    bool IsInHand(bool withSync)
+    {
+        return new[] { usage, logistics, walk, fresh, saves, my, settings }.Any(f => f.IsOpen) || syncMenu.IsOpen && (withSync || menu.IsOnPcs) || HasDraft;
+    }
+
+    bool HasDraft { get { OwnButton was = menu.Editing, draft = menu.Draft; return was != null && draft != null && (was.Name != draft.Name || was.Text != draft.Text); } }
 
     void AddPc(string address)
     {
@@ -1943,15 +2083,21 @@ class Bar : Window
     /// <summary>Files are being written: a save point, a note, a project from GitHub or a new version.</summary>
     bool IsWriting { get { return saveSays != "" || newSays != "" || syncSays != ""; } }
 
-    /// <summary>Closes, once no file can be left half written.</summary>
-    void Quit() { if (IsWriting) After(1, Quit); else Application.Current.Shutdown(); }
+    /// <summary>Windows wants to log off or shut down: it waits only while files are really being written.</summary>
+    public bool HoldsUp { get { return saveSays != "" || newSays != "" || syncSays != "" && !isReplaced; } }
 
-    /// <summary>Starts the new version once nothing is being saved or sent.</summary>
-    void Restart()
+    /// <summary>Closes, once no file can be left half written.</summary>
+    void Quit() { isQuitting = true; if (IsWriting || isSending) After(1, Quit); else Application.Current.Shutdown(); }
+
+    /// <summary>Starts the new version once nothing is being saved or sent, and no menu is open. A half made button is waited for at most ten minutes.</summary>
+    void Restart() { isReplaced = true; Restart(0); }
+    void Restart(int waited)
     {
-        if (saveSays != "" || newSays != "" || isSending) { After(1, Restart); return; }
+        bool isEnding = isQuitting || isAlone;
+        if (saveSays != "" || newSays != "" || isSending || !isEnding && IsInHand(false) && !(waited > 600 && !my.IsOpen)) { After(1, () => Restart(waited + 1)); return; }
+        if (isEnding) { Application.Current.Shutdown(); return; } // The new version is in place, and starts the next time.
         try { Update.StartNew(AppFolder); }
-        catch (System.ComponentModel.Win32Exception) { SaySync(Update.PutBack(AppFolder) ? "Didn't work" : "Close and open me", true); return; }
+        catch (System.ComponentModel.Win32Exception) { isReplaced = false; SaySync(Update.PutBack(AppFolder) ? "Didn't work" : "Close and open me", true); return; }
         Application.Current.Shutdown();
     }
 
@@ -1972,12 +2118,15 @@ class Bar : Window
     {
         isSending = true;
         int turns = 0;
+        bool wasTaken = false;
         var wait = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         wait.Tick += delegate
         {
             bool isTaken = courier.IsTaken();
             // The mod takes nothing older than 8 seconds, so past 12 it can no longer arrive.
             if (!isTaken && ++turns < 12) return;
+            if (isTaken && !wasTaken) { wasTaken = true; return; } // One more look, whether it was refused after all.
+            isTaken = isTaken && !courier.HasFailed();
             wait.Stop();
             isSending = false;
             try { courier.Cancel(); } catch (IOException) { } catch (UnauthorizedAccessException) { }
@@ -2033,6 +2182,7 @@ class Bar : Window
                 words = Ask.Continue(here.Title, setup != "", menu.Choices);
             }
             catch (Exception) { }
+            GC.Collect(); // A long chat went through memory, and the overlay is idle most of the time.
             Dispatcher.BeginInvoke((Action)delegate { SayNew(words != null && Ask.OpenNew(here.Folder, words) ? "Press Enter there" : "Didn't work", true); });
         });
     }
@@ -2119,7 +2269,7 @@ class Bar : Window
 
     void Place()
     {
-        Win.Rect frame, mine;
+        Win.Rect frame;
         int cloaked = 0;
         if (claude == IntPtr.Zero || !Win.IsWindow(claude) || !Win.IsWindowVisible(claude) || Win.IsIconic(claude)
             || Win.DwmGetWindowAttribute(claude, 9, out frame, 16) != 0
@@ -2137,41 +2287,54 @@ class Bar : Window
         List<Span> taken = look.TakenAt(wide);
 
         var row = (FrameworkElement)Content;
-        if (!isRightCompact && row.ActualWidth > 0) fullRight = row.ActualWidth;
-        bool isTight = Span.Fit(taken, from, to, px(fullRight), to, gap) == null;
+        if (!isRightCompact && row.ActualWidth > 0) { fullRight = row.ActualWidth; fullUsage = usageSpot.ActualWidth; }
+        // The usage button's own words change too, also while Logistics is without its word.
+        bool isTight = Span.Fit(taken, from, to, px(fullRight + usageSpot.ActualWidth - fullUsage), to, gap) == null;
         if (isTight != isRightCompact) { isRightCompact = isTight; Redraw(); UpdateLayout(); }
-        mine = Win.RealRect(handle);
-        int width = mine.R - mine.L;
+        // From the content and Claude's own scaling: out of sight, the window has the size of another screen.
+        Func<double, int> up = v => (int)Math.Ceiling(Math.Round(v * scale, 2));
+        int width = up(row.ActualWidth), high = up(row.ActualHeight);
         bool isEmpty = !menu.Choices.Shows("Logistics") && !menu.Choices.Shows("Usage");
         int? at = isEmpty ? null : Span.Fit(taken, from, to, width, to - width, gap);
         // No room at all: out of sight, as it must not cover the app's own buttons.
-        if (at == null && !isEmpty) { logistics.Close(); usage.Close(); }
-        if (Put(handle, claude, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - (mine.B - mine.T) / 2)) { logistics.Follow(); usage.Follow(); }
+        if (at == null && !isEmpty) foreach (Fold f in new[] { logistics, usage }) if (f.At != dotSpot) f.Close(); // One whose button is hidden hangs at the dots.
+        if (Put(handle, claude, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - high / 2)) { logistics.Follow(); usage.Follow(); }
 
         if (at != null) taken.Add(new Span(at.Value - gap, at.Value + width + gap));
         // Sync: as far left as it can be, beside the app's own Chat and Code buttons, with as much room there as above it.
         if (!left.IsVisible) left.Show();
         left.UpdateLayout();
-        mine = Win.RealRect(leftHandle);
-        width = mine.R - mine.L;
-        at = Span.FitSync(taken, px(286), to, width, y - (mine.B - mine.T) / 2 - frame.T);
-        if (at == null) { syncMenu.Close(); settings.Close(); }
+        var far = (FrameworkElement)left.Content;
+        width = up(far.ActualWidth); high = up(far.ActualHeight);
+        at = Span.FitSync(taken, px(286), to, width, y - high / 2 - frame.T);
+        if (at == null && !isLeftBare && dotSpot.IsVisible)
+        {
+            // Without its words it may still fit. With no words shown this changes nothing.
+            isLeftBare = true; Redraw(); left.UpdateLayout();
+            width = up(far.ActualWidth);
+            at = Span.FitSync(taken, px(286), to, width, y - high / 2 - frame.T);
+        }
+        if (at == null) { foreach (Fold f in new[] { logistics, usage, walk, fresh, saves, my, syncMenu, settings }) if (f == syncMenu || f == settings || f.At == dotSpot) f.Close(); }
         else taken.Add(new Span(at.Value - gap, at.Value + width + gap));
-        if (Put(leftHandle, middle.IsVisible ? middleHandle : handle, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - (mine.B - mine.T) / 2)) foreach (Fold f in new[] { logistics, usage, walk, fresh, saves, my, syncMenu, settings }) f.Follow();
+        if (Put(leftHandle, middle.IsVisible ? middleHandle : handle, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - high / 2)) foreach (Fold f in new[] { logistics, usage, walk, fresh, saves, my, syncMenu, settings }) f.Follow();
 
         row = (FrameworkElement)middle.Content;
         bool isSaying = walkSays != "" || newSays != "" || saveSays != "" || ownSays != "";
+        if (measuredParts != middleParts && !isSaying)
+        {
+            measuredParts = middleParts; // Other buttons than before: measured with their words again.
+            if (isCompact) { isCompact = false; Redraw(); middle.UpdateLayout(); }
+        }
         if (!isCompact && !isSaying && row.ActualWidth > 0) fullWidth = row.ActualWidth;
         isTight = Span.Fit(taken, from, to, px(fullWidth), (wide - px(fullWidth)) / 2, gap) == null
             || isSaying && (isCompact || Span.Fit(taken, from, to, px(row.ActualWidth), (wide - px(row.ActualWidth)) / 2, gap) == null); // Longer words may not push all the buttons away.
         if (isTight != isCompact) { isCompact = isTight; Redraw(); middle.UpdateLayout(); }
         if (!middle.IsVisible) middle.Show();
-        mine = Win.RealRect(middleHandle);
-        width = mine.R - mine.L;
+        width = up(row.ActualWidth); high = up(row.ActualHeight);
         isEmpty = new[] { "GalleryWalk", "Continue with New", "Save point", "My overlay buttons" }.All(p => !menu.Choices.Shows(p));
         at = isEmpty ? null : Span.Fit(taken, from, to, width, (wide - width) / 2, gap);
         if (at == null && !isEmpty) { walk.Close(); fresh.Close(); saves.Close(); my.Close(); }
-        if (Put(middleHandle, handle, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - (mine.B - mine.T) / 2)) { walk.Follow(); fresh.Follow(); saves.Follow(); my.Follow(); }
+        if (Put(middleHandle, handle, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - high / 2)) { walk.Follow(); fresh.Follow(); saves.Follow(); my.Follow(); }
     }
 }
 
@@ -2198,12 +2361,13 @@ static class Program
         shot.Limits.Add(new Limit { Kind = "five_hour", Percent = 62, ResetsAt = now.AddMinutes(150) });
         shot.Limits.Add(new Limit { Kind = "seven_day", Percent = 58, ResetsAt = now.AddDays(3.9) });
         shot.Pcs["OtherPC"] = now.AddMinutes(-4);
-        shot.Chats.Add(new Chat { Id = "a", AppId = "x", Title = "Essay help", Color = "#D1A12A", Percent = 9, WindowTokens = 7000000, Tokens = 7000000, TotalTokens = 21000000, IsWaiting = true, LastAt = now, Doing = { "Waiting for you: input" } });
-        shot.Chats.Add(new Chat { Id = "b", AppId = "x", Title = "Holiday plan", Color = "#4C8DF6", Percent = 22, WindowTokens = 18000000, Tokens = 24000000, TotalTokens = 64000000, IsOpen = true, IsBusy = true, LastAt = now, Doing = { "Editing plan.md" } });
-        shot.Chats.Add(new Chat { Id = "c", AppId = "x", Title = "Game save bug", Color = "#3FAF6C", Percent = 19, WindowTokens = 15000000, Tokens = 25000000, TotalTokens = 110000000, LastAt = now, Doing = { "Last request: 4.8M, about 6%" } });
-        shot.Chats.Add(new Chat { Id = "d", Pc = "OtherPC", Title = "Photo sorter", Color = "#E0609B", Percent = 12, WindowTokens = 9500000, Tokens = 9500000, TotalTokens = 9500000, IsBusy = true, LastAt = now, Doing = { "Working" } });
+        shot.Chats.Add(new Chat { Id = "a", AppId = "x", Project = "School", Title = "Essay help", Color = "#D1A12A", Percent = 9, WindowTokens = 7000000, Tokens = 7000000, TotalTokens = 21000000, IsWaiting = true, LastAt = now, Doing = { "Waiting for you: input" } });
+        shot.Chats.Add(new Chat { Id = "b", AppId = "x", Project = "Holiday", Title = "Holiday plan", Color = "#4C8DF6", Percent = 22, WindowTokens = 18000000, Tokens = 24000000, TotalTokens = 64000000, IsOpen = true, IsBusy = true, LastAt = now, Doing = { "Editing plan.md" } });
+        shot.Chats.Add(new Chat { Id = "c", AppId = "x", Project = "My game", Title = "Game save bug", Color = "#3FAF6C", Percent = 19, WindowTokens = 15000000, Tokens = 25000000, TotalTokens = 110000000, LastAt = now, Doing = { "Last request: 4.8M, about 6%" } });
+        shot.Chats.Add(new Chat { Id = "d", Pc = "OtherPC", Project = "Photos", Title = "Photo sorter", Color = "#E0609B", Percent = 12, WindowTokens = 9500000, Tokens = 9500000, TotalTokens = 9500000, IsBusy = true, LastAt = now, Doing = { "Working" } });
+        int older = 0;
         foreach (string color in new[] { "#A074E8", "#E8833A", "#2BA8A8" })
-            shot.Chats.Add(new Chat { Id = color, Title = "Older chat", Color = color, Tokens = 30000, TotalTokens = 30000, LastAt = now.AddHours(-6) });
+            shot.Chats.Add(new Chat { Id = color, Project = "Holiday", Title = new[] { "Packing list", "Find a hotel", "Train times" }[older], Color = color, Percent = 0, Tokens = 2400000 / ++older, TotalTokens = 5200000 / older, LastAt = now.AddHours(-6) });
         shot.Files.Add(new FileUse { Path = "C:\\Shop\\index.html", At = now.AddMinutes(-4), Chats = { shot.Chats[1], shot.Chats[2] } });
         int n = 0;
         foreach (string name in new[] { "plan.docx", "map.png", "save.js", "a file with quite a long name that has to be cut somewhere.txt" })
@@ -2232,7 +2396,7 @@ static class Program
             }
             pills.Children.Add(Draw.Pill(shot, theme, true, true));
             both.Children.Add(pills);
-            both.Children.Add(Draw.Panel(shot, theme, new PanelState()));
+            both.Children.Add(Draw.Panel(shot, theme, new PanelState { Unfolded = { "|Holiday" } }));
             // The new buttons and panels, beside the usage ones.
             var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) };
             row.Children.Add(Menus.MainPart(Menus.Frames(theme.Text), "GalleryWalk", theme, false));
@@ -2285,6 +2449,7 @@ static class Program
             };
             var bar = new Bar();
             new WindowInteropHelper(bar).EnsureHandle();
+            app.SessionEnding += (from, e) => { e.Cancel = bar.HoldsUp; };
             if (isUpdated) bar.SaySync("Updated", true);
             // For checking: opens each panel by itself, one after the other.
             if (args.Length == 1 && args[0] == "--try")

@@ -107,11 +107,10 @@ static class F3
             put(-4000, -4000); f.Toggle(); Pump(50); Is(!f.IsOpen, "  no room for the button: does not open out of sight"); f.Close();
             put(900, 10); f.Toggle(); Pump(50); Is(f.IsOpen, "  opens again after that; active " + win.IsActive); f.Close(); Pump(50);
             var t = typeof(Fold).GetMethod("Toggle");
-            if (t.GetParameters().Length == 1)
             {
                 var other = new Window { Width = 200, Height = 100, Left = 100, Top = 500, ShowInTaskbar = false }; other.Show(); other.Activate(); Pump(100);
                 bool had = other.IsActive;
-                t.Invoke(f, new object[] { false }); Pump(100);
+                t.Invoke(f, new object[] { false, false }); Pump(500);
                 Is(f.IsOpen && !win.IsActive && other.IsActive == had, "  opened by itself: does not take the keyboard (other window active before: " + had + ")");
                 f.Redraw(); f.Follow(); f.Close(); other.Close(); Pump(50);
             }

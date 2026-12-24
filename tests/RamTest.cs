@@ -54,7 +54,7 @@ static class RT
 
     static string Told(object tally)
     {
-        Type t = tally.GetType(); var s = new List<string> { (string)t.GetField("Title").GetValue(tally), (string)t.GetField("Folder").GetValue(tally), ((DateTime)t.GetField("AskedAt").GetValue(tally)).ToString("o") };
+        Type t = tally.GetType(); var s = new List<string> { (string)t.GetField("Title").GetValue(tally), (string)t.GetField("Folder").GetValue(tally), (string)t.GetField("OwnTitle").GetValue(tally), (string)t.GetField("Project").GetValue(tally), (string)t.GetField("ProjectId").GetValue(tally), ((DateTime)t.GetField("AskedAt").GetValue(tally)).ToString("o") };
         foreach (DictionaryEntry e in (IDictionary)t.GetField("Replies").GetValue(tally)) s.Add(e.Key + "=" + e.Value);
         foreach (DictionaryEntry e in (IDictionary)t.GetField("Files").GetValue(tally)) s.Add(e.Key + "=" + e.Value);
         return string.Join("\n", s);
@@ -72,13 +72,13 @@ static class RT
             lines.Add("{\"type\":\"user\"," + at + ",\"message\":{\"content\":[{\"type\":\"tool_result\"}]},\"toolUseResult\":{\"type\":\"" + (i % 2 == 0 ? "create" : "update") + "\",\"filePath\":\"C:\\\\Shop\\\\" + i % 7 + ".txt\",\"structuredPatch\":[]}}");
             lines.Add("{\"type\":\"progress\",\"text\":\"\\\"type\\\":\\\"user\\\"\"}");
         }
-        lines.Insert(40, "{\"type\":\"custom-title\",\"customTitle\":\"My  " + jp + "chat\"}"); lines.Insert(41, ""); lines.Insert(42, "{\"type\":\"user\" broken");
+        lines.Insert(40, "{\"type\":\"custom-title\",\"customTitle\":\"My  " + jp + "chat\"}"); lines.Insert(41, "{\"type\":\"ai-title\",\"aiTitle\":\"Own " + jp + "title\"}"); lines.Insert(41, "{\"type\":\"system\",\"systemPrompt\":[\"Where you are\\n\\nProject: \\\"Shop\\\" (id: `chan_abc1`)\"]}"); lines.Insert(41, ""); lines.Insert(42, "{\"type\":\"user\" broken");
         string file = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "long.jsonl"); File.WriteAllText(file, string.Join("\n", lines) + "\n{\"type\":\"assistant\", half", new UTF8Encoding(false));
         Type tally = typeof(Reader).GetNestedType("Tally", BindingFlags.NonPublic); object each = Activator.CreateInstance(tally, true); var reader = new Reader();
         MethodInfo count = typeof(Reader).GetMethod("CountLine", Hidden), follow = typeof(Reader).GetMethod("Follow", Hidden);
         foreach (string line in lines) if (line != "") count.Invoke(reader, new[] { each, line });
         object read = follow.Invoke(reader, new object[] { new FileInfo(file) });
-        Is(Told(read) == Told(each) && Told(read).Contains("m149="), "a chat with very long lines is counted as if every line was looked at in full");
+        Is(Told(read) == Told(each) && Told(read).Contains("m149=") && Told(read).Contains("Own ") && Told(read).Contains("\nShop\nchan_abc1\n"), "a chat with very long lines is counted as if every line was looked at in full");
         File.AppendAllText(file, "\n" + lines[1].Replace("\"m0\"", "\"later\"") + "\n"); Is(Told(follow.Invoke(reader, new object[] { new FileInfo(file) })).Contains("later="), "and what is added later counts too");
         AppDomain.MonitoringIsEnabled = true; reader = new Reader(); follow.Invoke(reader, new object[] { new FileInfo(file) }); long was = AppDomain.CurrentDomain.MonitoringTotalAllocatedMemorySize;
         reader = new Reader(); follow.Invoke(reader, new object[] { new FileInfo(file) }); long mb = (AppDomain.CurrentDomain.MonitoringTotalAllocatedMemorySize - was) / 1048576;
