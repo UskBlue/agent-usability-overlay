@@ -1,0 +1,25 @@
+[package]
+name = "overlay-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Newer versions of the last three and of windows-sys need dlltool with an assembler, which a PC with only the windows-gnu toolchain does not have.
+[dependencies]
+serde_json.workspace = true
+serde.workspace = true
+overlay-model.workspace = true
+# What My PCs encrypts and signs with.
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc"] }
+hmac = "0.13"
+sha2 = "0.11"
+getrandom = "0.2"
+# A listener that can be stopped at once, and whose port no other program can share.
+socket2 = "~0.6.0, <0.6.1"
+mio = { version = "~1.0.4", features = ["net", "os-poll"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Networking_WinSock", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis",
+    "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
