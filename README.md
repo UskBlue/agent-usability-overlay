@@ -31,15 +31,16 @@ The overlay is written in Rust. Support for Google Antigravity is only partly tr
 
 You need 64-bit Windows 10 or 11 and the Claude desktop app, with at least one chat started in its **Code** tab.
 
-1. Install [Rust](https://rustup.rs). The overlay is built with it on your PC.
-2. On this page, press **Code**, then **Download ZIP**.
-3. Right-click the zip and choose **Extract All**.
-4. Open the new folder, and the folder inside it, and double-click **Install**. The first time takes a few minutes.
-5. Start a **new** Code chat. Your limits show after its first reply.
+1. Download [claude-usability-overlay.zip](https://github.com/UskBlue/claude-usability-overlay/releases/latest/download/claude-usability-overlay.zip).
+2. Right-click the zip and choose **Extract All**.
+3. Open the new folder, and the folder inside it, and double-click **Install**.
+4. Start a **new** Code chat. Your limits show after its first reply.
 
 Windows may warn about an unknown publisher, because the project is not signed. The code is all here to read first. If you trust it, choose **Run**, or **More info** and then **Run anyway**.
 
-Install does not need administrator rights.
+Install does not need administrator rights. GitHub builds the download from the code here.
+
+**To build it yourself,** install [Rust](https://rustup.rs), press **Code** and **Download ZIP** on this page, extract it, and double-click **Install** there. That takes a few minutes.
 
 The overlay starts when the Claude app starts and closes when it closes. Nothing runs while Claude is closed. Install adds a small Windows task for that, called "Claude Usability Overlay". Closing only the window can leave Claude itself running beside the clock. The overlay is then hidden, and closes once you quit Claude there.
 
@@ -49,7 +50,7 @@ To remove everything, double-click **Uninstall**. Your save points are kept.
 
 ## Update
 
-Download the project again and run **Install** once more, as above. Your settings are kept.
+Download the zip again and run **Install** once more, as above. Your settings are kept.
 
 **Sync** shows a red dot when there is a newer version, but it can't install one by itself yet.
 

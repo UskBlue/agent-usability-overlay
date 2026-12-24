@@ -24,6 +24,15 @@ Copy-Item "$PSScriptRoot\*.cmd", "$project\README.md", "$project\LICENSE" $top
 Copy-Item -LiteralPath $Setup "$files\overlay-setup.exe"
 Copy-Item -LiteralPath $Program "$files\app\ClaudeUsage.exe"
 Copy-Item -LiteralPath $mod $files -Recurse
+
+# The licences of the libraries inside the program want their text to come along.
+$all = (& cargo metadata --format-version 1 --locked --filter-platform x86_64-pc-windows-gnu --manifest-path "$rust\Cargo.toml") -join '' | ConvertFrom-Json
+if ($LASTEXITCODE) { throw 'The list of libraries could not be read.' }
+$text = foreach ($p in $all.packages | Where-Object source | Sort-Object name, version) {
+    "==== $($p.name) $($p.version), $($p.license), $($p.repository)"
+    Get-ChildItem -LiteralPath (Split-Path $p.manifest_path) -File | Where-Object Name -match '^(LICEN[CS]E|COPYING|NOTICE|UNLICENSE)' | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }
+}
+[IO.File]::WriteAllText("$top\LIBRARIES.txt", ($text -join "`r`n"), (New-Object Text.UTF8Encoding $false))
 Compress-Archive -LiteralPath $top -DestinationPath "$Out\claude-usability-overlay.zip"
 
 # What Sync takes: see crates\net\NET.md. Each file under a name of its own, with its size and SHA-256.
