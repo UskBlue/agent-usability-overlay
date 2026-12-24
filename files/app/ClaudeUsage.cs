@@ -239,7 +239,7 @@ class Reader
     }
 
     // All tokens, also what Claude reads again on each reply. Claude's own usage page counts like this, and the
-    // 5-hour limit was seen to move with it.
+    // 5-hour limit was seen to move with it. A new kind of line to look at must be added to IsNeeded too, or it never gets here.
     void CountLine(Tally tally, string line)
     {
         bool isReply = line.Contains("\"type\":\"assistant\"") && line.Contains("\"usage\"");
@@ -277,6 +277,56 @@ class Reader
         tally.Replies[id] = new KeyValuePair<DateTime, long>(at.Value, tokens);
     }
 
+    /// <summary>A word to look for in bytes, and how far to move on when a byte is not its last one.</summary>
+    internal class Word
+    {
+        readonly byte[] word;
+        readonly int[] skips = new int[256];
+        public Word(string s)
+        {
+            word = Encoding.ASCII.GetBytes(s);
+            for (int i = 0; i < 256; i++) skips[i] = word.Length;
+            for (int i = 0; i < word.Length - 1; i++) skips[word[i]] = word.Length - 1 - i;
+        }
+        public int Length { get { return word.Length; } }
+        public bool IsIn(byte[] bytes, int from, int to)
+        {
+            int last = word.Length - 1;
+            for (int at = from + last; at < to; at += skips[bytes[at]])
+            {
+                int i = last;
+                while (i >= 0 && bytes[at - last + i] == word[i]) i--;
+                if (i < 0) return true;
+            }
+            return false;
+        }
+    }
+    const int Big = 85000; // From this many bytes on, .NET keeps a block among the big ones.
+    /// <summary>About how many bytes of big blocks were used and let go of since the last tidying.</summary>
+    long loose = long.MaxValue / 2;
+    /// <summary>
+    /// Clears up after a read, or .NET would let it pile up to many MB: the small things each time, which takes under a millisecond.
+    /// The big blocks go when there are enough: after the first read, which goes through every chat, and later after long lines and files.
+    /// </summary>
+    public void Tidy()
+    {
+        if (loose < 1024 * 1024) { GC.Collect(1); return; }
+        loose = 0;
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(2, GCCollectionMode.Forced, true, true);
+    }
+
+    static readonly Word Assistant = new Word("\"type\":\"assistant\""), Usage = new Word("\"usage\""), User = new Word("\"type\":\"user\""), ToolResult = new Word("\"type\":\"tool_result\""),
+        UseResult = new Word("\"toolUseResult\":{"), Patch = new Word("\"structuredPatch\""), Named = new Word("{\"type\":\"custom-title\""), OwnNamed = new Word("{\"type\":\"ai-title\""), Told = new Word("\"systemPrompt\":[");
+
+    /// <summary>Whether CountLine has a use for a line, told from its bytes. Most lines are long and hold nothing to count: made into text first, they would take hundreds of MB.</summary>
+    static bool IsNeeded(byte[] bytes, int from, int to)
+    {
+        if (Named.IsIn(bytes, from, Math.Min(to, from + Named.Length)) || OwnNamed.IsIn(bytes, from, Math.Min(to, from + OwnNamed.Length)) || Told.IsIn(bytes, from, to) || Assistant.IsIn(bytes, from, to) && Usage.IsIn(bytes, from, to)) return true;
+        if (User.IsIn(bytes, from, to) && !ToolResult.IsIn(bytes, from, to)) return true;
+        return UseResult.IsIn(bytes, from, to) && Patch.IsIn(bytes, from, to);
+    }
+
     /// <summary>A file that can't be read now keeps its last count, and does not stop the others.</summary>
     Tally Count(FileInfo file)
     {
@@ -310,17 +360,16 @@ class Reader
                 if (end < 0)
                 {
                     if (got < bytes.Length) break; // A line still being written.
-                    if (got < Chunk) bytes = new byte[got * 2]; // A line longer than the piece.
+                    if (got < Chunk) { bytes = new byte[got * 2]; loose += got * 2; } // A line longer than the piece.
                     else tally.Offset += got;
                     continue;
                 }
                 for (int from = 0, to; from <= end; from = to + 1)
                 {
                     to = Array.IndexOf(bytes, (byte)'\n', from);
-                    if (to > from) CountLine(tally, Encoding.UTF8.GetString(bytes, from, to - from));
+                    if (to > from && IsNeeded(bytes, from, to)) { if ((to - from) * 2 >= Big) loose += (to - from) * 2; CountLine(tally, Encoding.UTF8.GetString(bytes, from, to - from)); }
                 }
                 tally.Offset += end + 1;
-                bytes = piece;
             }
             tally.Size = file.Length;
             tally.Stamp = file.LastWriteTimeUtc;
@@ -375,6 +424,7 @@ class Reader
                 if (appChats.TryGetValue(file.FullName, out known) && known.Stamp == file.LastWriteTimeUtc) continue;
                 try
                 {
+                    if (file.Length * 2 >= Big) loose += file.Length * 4; // As it is read, and as one text.
                     object row = json.DeserializeObject(ReadText(file.FullName));
                     appChats[file.FullName] = new AppChat
                     {
@@ -1534,7 +1584,7 @@ class Bar : Window
     bool isSending, isAlone, isQuitting, isLeftBare, isReplaced;
     int ownTurn;
     string middleParts = "", measuredParts = "";
-    bool isTidied, isShown, isReading, isCompact, isRightCompact;
+    bool isShown, isReading, isCompact, isRightCompact;
     double fullWidth, fullRight, fullUsage;
     int lastWide;
     DateTime readAt;
@@ -1768,8 +1818,7 @@ class Bar : Window
         {
             Snapshot next = null;
             try { next = reader.Read(); } catch (Exception) { } // Tried again in a few seconds.
-            // The first read goes through every chat. What that took is given back once.
-            if (!isTidied) { isTidied = true; GC.Collect(2, GCCollectionMode.Forced, true, true); }
+            reader.Tidy();
             Dispatcher.BeginInvoke((Action)delegate
             {
                 isReading = false;
