@@ -38,8 +38,19 @@ pub fn only_one(s: &dyn System) -> Option<Turn> { s.take_turn(ONE, Duration::fro
 
 /// The new version waits here for the old one to end. The old program goes once this one stands: see `stands`.
 pub fn after(s: &dyn System, id: &str) { if let Ok(id) = id.parse::<u32>() { if id != 0 { s.wait_for(id, Duration::from_secs(15)); } } }
-/// Starts the program that is in the app folder now, which waits for this one to end.
-pub fn start_new(s: &dyn System, app: &Path) -> Result<(), Trouble> { s.start(&app.join(EXE), &format!("--after {}", std::process::id()), app).map(drop) }
+/// Starts the program that is in the app folder now, which waits for this one to end. It sits with the same app as this one.
+pub fn start_new(s: &dyn System, app: &Path) -> Result<(), Trouble> { s.start(&app.join(EXE), &args_for_new(&std::env::args().skip(1).collect::<Vec<_>>()), app).map(drop) }
+fn args_for_new(mine: &[String]) -> String {
+    let with = mine.iter().position(|a| a == "--with").and_then(|at| mine.get(at + 1)).filter(|n| !n.contains('"') && !n.ends_with('\\')).map_or(String::new(), |n| format!("--with \"{n}\" "));
+    format!("{with}--after {}", std::process::id())
+}
+#[cfg(test)]
+#[test]
+fn the_new_one_sits_with_the_same_app() {
+    let id = std::process::id();
+    assert_eq!(args_for_new(&["--with".into(), "Antigravity".into(), "--after".into(), "5".into()]), format!("--with \"Antigravity\" --after {id}"));
+    assert_eq!((args_for_new(&[]), args_for_new(&["--with".into()])), (format!("--after {id}"), format!("--after {id}")));
+}
 /// After an update. When the new program can't start, the old one is put back, and these are the words to show. None: end now.
 pub fn hand_over(s: &dyn System, app: &Path) -> Option<&'static str> {
     if start_new(s, app).is_ok() { None } else if files::put_back(s, app) { Some("Didn't work") } else { Some("Close and open me") }

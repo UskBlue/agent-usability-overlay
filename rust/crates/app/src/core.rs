@@ -1,0 +1,819 @@
+//! What the overlay does. Everything here runs on one thread; slow work goes to others, which send back what to do next.
+use crate::{outside::*, sheet::*};
+use overlay_actions::{self as actions, ask, courier::{Kind, Wait}, keys::Action, menu::Page, Courier, SavePoint, DIDNT_WORK};
+use overlay_menus::{self as menus, Effect, Facts, MenuState};
+use overlay_model::{time::{self, Ms}, App, Chat, Snapshot, Trouble};
+use overlay_net as net;
+use overlay_platform::{self as platform, Anchor, By, Desk, Edge, Event, MenuId, Mouse, Part, Pixels, Place, Shape, Size, Taken, TimerId, Waker};
+use overlay_setup::life::{Doing, Restart};
+use overlay_sync::{self as sync, GitSync};
+use overlay_titlebar::{Look, Recent, TargetApp};
+use overlay_ui::{self as ui, BarAction, Clock, Input, ListAction, Lists, Menu, Row, Shown, Text, Theme};
+use std::{collections::HashMap, panic::{catch_unwind, AssertUnwindSafe}, path::{Path, PathBuf}, sync::{mpsc, Arc}, thread, time::Duration};
+
+type News = Box<dyn FnOnce(&mut Core, &mut dyn Desk) + Send>;
+type Later = Box<dyn FnOnce(&mut Core, &mut dyn Desk)>;
+
+/// Sends something to do from another thread.
+#[derive(Clone)]
+pub struct Post { to: mpsc::Sender<News>, waker: Waker }
+impl Post {
+    fn send(&self, act: impl FnOnce(&mut Core, &mut dyn Desk) + Send + 'static) { if self.to.send(Box::new(act)).is_ok() { self.waker.wake(); } }
+}
+
+/// The buttons that say how it goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Says { Walk, New, Save, Own, Sync }
+
+const MENUS: [Menu; 8] = [Menu::Logistics, Menu::Usage, Menu::Walk, Menu::New, Menu::Saves, Menu::Mine, Menu::Sync, Menu::Settings];
+/// The menu of the right mouse button.
+const CONTEXT: MenuId = 8;
+const REFRESH: TimerId = 0;
+const DRAW: TimerId = 1;
+/// Those from here on are used once.
+const FIRST_LATER: TimerId = 100;
+const TWO_CLICKS: u32 = 500;
+const NO_FOLDER: &str = "Open a Code chat first";
+
+pub struct Core {
+    app: App, paths: Arc<actions::Paths>, post: Post, inbox: mpsc::Receiver<News>,
+    open: Box<dyn Fn(&Page) -> bool>, title: Box<dyn Fn(u64) -> String>, is_in_front: Box<dyn Fn(Option<u64>) -> bool>, is_shift: Box<dyn Fn() -> bool>, watch: Box<dyn Fn(Watching)>,
+    download: Download, published: Read<String>, update: Read<bool>, can_update: bool, bad_version: u32, hand_over: Box<dyn Fn() -> Option<&'static str>>, stands: Box<dyn Fn()>,
+    pcs: Option<(Arc<net::Pcs>, Arc<net::Link>)>, is_updated: bool, tries: bool,
+
+    ask_reader: mpsc::Sender<()>, is_reading: bool, read_at: Ms,
+    shot: Snapshot, recent: Recent, last_open: String, names: Option<Vec<String>>, window: Option<u64>,
+    choices: actions::Choices, state: MenuState, lists: Lists, sync: Arc<GitSync>, courier: Courier,
+    says: ui::Says, turns: [u32; 5], is_sending: bool, is_quitting: bool, is_alone: bool, is_replaced: bool, has_new: bool, wants_pcs: bool,
+
+    text: Text, theme: Theme, scale: f32, strips: [Strip; 3], is_bar_old: bool,
+    sheet: Option<Sheet>, context: Option<Anchor>, usage_view: Option<Drawn<ListAction>>, hover: Option<Place>, tip: Option<(String, i32)>, cursor: ui::Cursor,
+    clicked_at: u32, last_down: Option<(u32, i32, i32)>,
+    later: HashMap<TimerId, Later>, next_later: TimerId,
+}
+
+fn row_part(row: Row) -> Part { match row { Row::Right => Part::Right, Row::Middle => Part::Middle, Row::Left => Part::Left } }
+fn index(part: Part) -> usize { match part { Part::Right => 0, Part::Middle => 1, Part::Left => 2 } }
+fn id_of(menu: Menu) -> MenuId { menu as MenuId }
+
+struct DeskHost<'a>(&'a mut dyn Desk);
+impl ui::Host for DeskHost<'_> {
+    fn copy(&mut self, words: &str) -> bool { self.0.copy(words).is_ok() }
+    fn paste(&mut self) -> Option<String> { self.0.paste() }
+}
+
+impl Core {
+    pub fn new(o: Outside, waker: Waker) -> Core {
+        let (to, inbox) = mpsc::channel();
+        let post = Post { to, waker };
+        let looked = post.clone();
+        let watch = (o.watch)(Box::new(move |look| looked.send(|c, d| c.looked(look, d))));
+        let (ask_reader, asked) = mpsc::channel::<()>();
+        let (mut reader, back, pcs) = (o.reader, post.clone(), o.pcs.clone());
+        // The reader keeps what it has read, so it stays on one thread.
+        thread::spawn(move || while asked.recv().is_ok() {
+            let read = catch_unwind(AssertUnwindSafe(|| {
+                let others = pcs.as_ref().map_or(vec![], |(pcs, link)| { let now = time::now(); net::merge(&[link.others(now), pcs.others(now)].concat()) });
+                let shot = reader.read(&others);
+                if let Some((pcs, link)) = &pcs { let list: Arc<str> = net::answer(&shot).into(); link.set_answer(list.clone()); pcs.set_answer(list); }
+                shot
+            }));
+            back.send(|c, d| c.has_read(read.ok(), d)); // One that failed is tried again in a few seconds.
+        });
+        let paths = Arc::new(o.paths);
+        let choices = actions::Choices::new(&paths.choices());
+        let mut big = paths.system.clone();
+        big.push(paths.home.clone());
+        let sync = Arc::new(GitSync::new(paths.sync(), sync::Places { big, saves: paths.saves.clone() }));
+        Core {
+            app: o.app, courier: Courier::new(&paths), post, inbox, open: o.open, title: o.title, is_in_front: o.is_in_front, is_shift: o.is_shift, watch, download: o.download, published: o.published, update: o.update,
+            can_update: o.can_update, bad_version: o.bad_version, hand_over: o.hand_over, stands: o.stands, pcs: o.pcs, is_updated: o.is_updated, tries: o.tries,
+            ask_reader, is_reading: false, read_at: 0, shot: { let mut s = Snapshot::default(); (s.app, s.is_reading) = (o.app, true); s }, recent: Recent::default(), last_open: String::new(), names: None, window: None,
+            state: MenuState { choices: to_menus(&choices), ..Default::default() }, choices, lists: Lists::default(), sync, paths,
+            says: ui::Says::default(), turns: [0; 5], is_sending: false, is_quitting: false, is_alone: false, is_replaced: false, has_new: false, wants_pcs: false,
+            text: Text::new(), theme: Theme::DARK, scale: 1.0, strips: std::array::from_fn(|_| Strip::new(1.0)), is_bar_old: true,
+            sheet: None, context: None, usage_view: None, hover: None, tip: None, cursor: ui::Cursor::Arrow, clicked_at: 0, last_down: None, later: HashMap::new(), next_later: FIRST_LATER,
+        }
+    }
+
+    pub fn on(&mut self, event: Event, desk: &mut dyn Desk) {
+        match event {
+            Event::Start => self.start(desk),
+            Event::Scale(_) => self.rescale(desk),
+            Event::Shown(is_shown) => if is_shown { // The timer may still be the slow one of a hidden overlay.
+                let left = 4000 - (time::now() - self.read_at);
+                if left <= 0 { self.refresh(desk); } else { desk.set_timer(REFRESH, Duration::from_millis(left.min(4000) as u64)); }
+            } else { self.text.rest(); },
+            Event::Window(id) => { self.window = id; if id.is_some() { self.is_alone = false; } (self.watch)(Watching::At(id)); self.check_open(); }
+            Event::LookSoon => { (self.watch)(Watching::Soon); self.check_open(); }
+            Event::Shape { .. } => {}
+            Event::Mouse { on, what } => self.mouse(on, what, desk),
+            Event::Key { menu, key, held } => if let Some(input) = key_input(key, held) { self.type_in(menu, input, desk); },
+            Event::Text { menu, text } => self.type_in(menu, Input::Text(text), desk),
+            Event::MenuOpening { menu, most, is_quick } => self.opening(menu, most, is_quick, desk),
+            Event::MenuClosed { menu } => if self.sheet_id() == Some(menu) { self.closed(desk); },
+            Event::Shortcut(n) => self.press(n, desk),
+            Event::ShortcutsRefused { taken, typing } => {
+                let keys = &mut self.state.choices.keys;
+                (keys.taken, keys.typing) = (std::array::from_fn(|i| taken.contains(&i)), std::array::from_fn(|i| typing.contains(&i)));
+                if self.is_open(Menu::Mine) { self.redraw_sheet(); }
+            }
+            Event::Timer(REFRESH) => self.refresh(desk),
+            Event::Timer(DRAW) => {}
+            Event::Timer(id) => if let Some(act) = self.later.remove(&id) { act(self, desk); },
+            Event::Woken => while let Ok(act) = self.inbox.try_recv() { act(self, desk); },
+            // Closes with the app, once no file can be left half written.
+            Event::AppEnded => { self.is_alone = true; if !self.doing().is_busy() { self.end(desk); } }
+        }
+        self.show(desk);
+    }
+
+    fn start(&mut self, desk: &mut dyn Desk) {
+        self.theme = Theme::of(!desk.is_dark());
+        self.rescale(desk);
+        self.set_shortcuts(desk);
+        if let Some((pcs, link)) = &self.pcs { link.start(); pcs.start(); }
+        if self.is_updated { self.say(Says::Sync, "Updated", true, desk); }
+        self.refresh(desk);
+        self.after(8_000, desk, |c, d| c.look_for_new(true, 0, d));
+        self.after(20_000, desk, |c, _| (c.stands)());
+        self.each_hour(desk);
+        if self.tries { self.after(3_000, desk, |c, d| c.try_menu(0, d)); }
+    }
+    fn each_hour(&mut self, desk: &mut dyn Desk) { self.after(3_600_000, desk, |c, d| { c.look_for_new(false, 0, d); c.each_hour(d); }); }
+
+    fn after(&mut self, ms: u64, desk: &mut dyn Desk, act: impl FnOnce(&mut Core, &mut dyn Desk) + 'static) {
+        let id = self.next_later;
+        self.next_later = id.checked_add(1).unwrap_or(FIRST_LATER);
+        self.later.insert(id, Box::new(act));
+        desk.set_timer(id, Duration::from_millis(ms));
+    }
+
+    /// Does something slow beside the buttons, then goes on with how it went.
+    fn work<T: Send + 'static>(&self, act: impl FnOnce() -> Result<T, Trouble> + Send + 'static, then: impl FnOnce(&mut Core, &mut dyn Desk, Result<T, Trouble>) + Send + 'static) {
+        let post = self.post.clone();
+        thread::spawn(move || {
+            let done = catch_unwind(AssertUnwindSafe(act)).unwrap_or_else(|_| Err(Trouble::new(DIDNT_WORK)));
+            post.send(move |c, d| then(c, d, done));
+        });
+    }
+
+    // ---- What is read ----
+
+    fn is_shared(&self) -> bool { self.pcs.as_ref().is_some_and(|(pcs, link)| net::menu::is_shared(Some(link), Some(pcs))) }
+
+    /// Nobody sees it while the app is hidden: half a minute is enough then, unless another PC may be showing it.
+    fn refresh(&mut self, desk: &mut dyn Desk) {
+        desk.set_timer(REFRESH, Duration::from_secs(if desk.is_shown() || self.is_shared() { 4 } else { 30 }));
+        if self.is_reading { return; }
+        self.read_at = time::now();
+        self.is_reading = self.ask_reader.send(()).is_ok();
+    }
+    fn has_read(&mut self, shot: Option<Snapshot>, desk: &mut dyn Desk) {
+        self.is_reading = false;
+        let Some(shot) = shot else { return };
+        self.shot = shot;
+        if self.app != App::Claude { for c in &mut self.shot.chats { c.app_id = None; } } // Only Claude has links to its chats.
+        let theme = Theme::of(!desk.is_dark());
+        if theme != self.theme { self.theme = theme; }
+        self.find_open();
+    }
+    fn looked(&mut self, look: Look, desk: &mut dyn Desk) {
+        // One of a window that is no longer there.
+        if self.window.is_none_or(|w| w as i64 != look.window as i64) { return; }
+        desk.set_taken(Taken { spans: look.taken.iter().map(|s| platform::Span::new(s.l, s.r)).collect(), wide: look.wide, middle: None });
+        self.recent.take(look, time::now() as u64);
+        self.find_open();
+    }
+    /// Which chat is on screen. The other menus stay as they are: a list would jump back up, a text lose its cursor.
+    fn find_open(&mut self) {
+        // While the app is hidden, the chat stays the one that was open last.
+        if let Some(w) = self.window { self.names = self.recent.names(TargetApp::of(self.app), &(self.title)(w), time::now() as u64).map(<[String]>::to_vec); }
+        self.last_open = self.shot.show(self.names.as_deref(), &self.last_open);
+        self.is_bar_old = true;
+        if self.is_open(Menu::Usage) { self.redraw_sheet(); }
+    }
+    /// Before anything is done with the open chat: another one may have been opened since the last look at the title bar. Then it is none, until the next look.
+    fn check_open(&mut self) {
+        let Some(w) = self.window else { return };
+        let names = self.recent.names(TargetApp::of(self.app), &(self.title)(w), time::now() as u64);
+        if names != self.names.as_deref() { self.find_open(); }
+    }
+    /// The chat on screen in the app. None is better than a guess, as words are sent to it.
+    fn here(&self) -> Option<&Chat> { self.shot.chats.iter().find(|c| c.is_open && c.pc.is_none()) }
+    fn folder(&self) -> Option<String> { self.here().and_then(|c| c.folder.clone()).filter(|f| !f.is_empty()) }
+
+    // ---- Drawing ----
+
+    fn caps(&self) -> menus::Caps {
+        // Walks and new chats go through links and a mod of Claude's own.
+        if self.app == App::Claude { menus::Caps::ALL } else { menus::Caps { walk: false, handoff: false, pcs: false, ..menus::Caps::ALL } }
+    }
+    fn shown(&self) -> Shown {
+        let (caps, c) = (self.caps(), &self.state.choices);
+        let is = |part: &str| caps.has(part) && c.shows(part);
+        Shown { sync: is("Sync"), walk: is("GalleryWalk"), new: is("Continue with New"), save: is("Save point"), own: is("My overlay buttons"), logistics: is("Logistics"), usage: is("Usage") }
+    }
+    fn facts(&self) -> Facts {
+        let folder = self.folder().unwrap_or_default();
+        let is_near = |at: Ms| time::now() - at < 2 * time::MINUTE;
+        Facts {
+            app: self.app, caps: self.caps(), has_new: self.has_new, local_now: actions::local::Local::now().0,
+            here: self.here().map(|c| menus::Here { title: c.title.clone(), can_take_prompts: c.can_take_prompts, has_agents: !folder.is_empty() && ask::has(&folder, "AGENTS.md"), has_claude: !folder.is_empty() && (ask::has(&folder, "CLAUDE.md") || ask::has(&folder, ".claude/CLAUDE.md")), folder: folder.clone() }),
+            past: if folder.is_empty() || !self.is_drawing(Menu::Walk) { vec![] } else { ask::past(&folder).into_iter().map(|i| menus::Idea { walk: i.walk, name: i.name, what: i.what, page: i.page, number: i.number.into() }).collect() },
+            saves: if folder.is_empty() || !self.is_drawing(Menu::Saves) { vec![] } else { SavePoint::list(&self.paths, &folder).into_iter().map(|s| menus::SavePoint { file: s.file.to_string_lossy().into_owned(), label: s.label, local: s.at.0 }).collect() },
+            link: self.sync.url_for(&folder), left_out: if folder.is_empty() { None } else { self.sync.left_out(&folder) },
+            pcs: match &self.pcs {
+                Some((pcs, link)) if self.is_drawing(Menu::Sync) => menus::Pcs {
+                    name: pcs.name().into(), here: net::here(), code: pcs.code(), is_tailscale_on: link.is_on(), found: link.found(),
+                    all: pcs.all().into_iter().map(|p| menus::Pc { id: p.id(), is_near: is_near(p.at), address: p.address, name: p.name }).collect(),
+                },
+                _ => menus::Pcs::default(),
+            },
+        }
+    }
+    /// Files and network cards are only looked at for the menu that shows them.
+    fn is_drawing(&self, menu: Menu) -> bool { self.is_open(menu) }
+
+    fn rescale(&mut self, desk: &mut dyn Desk) {
+        self.scale = desk.scale() as f32;
+        self.strips = std::array::from_fn(|_| Strip::new(self.scale));
+        self.usage_view = None;
+        self.is_bar_old = true;
+        if let Some(id) = self.sheet_id() { desk.close_menu(id); }
+    }
+
+    fn bar(&self) -> ui::Bar {
+        let c = &self.state.choices;
+        ui::Bar {
+            shot: self.shot.clone(), here: self.here().cloned(), shown: self.shown(), says: self.says.clone(), ideas: c.count.clone(), own: c.own.iter().take(2).map(|o| (o.name.clone(), o.icon.clone())).collect(),
+            has_new: self.has_new, has_link: self.folder().is_some_and(|f| sync::Repo::parse(&self.sync.url_for(&f)).is_some()), open: self.sheet.as_ref().and_then(|s| s.menu),
+        }
+    }
+
+    fn build_bar(&mut self, now: Ms) {
+        self.is_bar_old = false;
+        let bar = self.bar();
+        let is_saying = [&bar.says.walk, &bar.says.new, &bar.says.save, &bar.says.own].iter().any(|s| !s.is_empty());
+        let usual = is_saying.then(|| {
+            let mut v = ui::View::new(self.scale);
+            v.set(&self.text, ui::Bar { says: ui::Says::default(), ..bar.clone() }.row(Row::Middle, false, &self.theme), now);
+            v.size().0
+        });
+        for row in [Row::Right, Row::Middle, Row::Left] {
+            let (full, tight) = (bar.row(row, false, &self.theme), bar.row(row, true, &self.theme));
+            self.strips[index(row_part(row))].set(&self.text, full, tight, usual.filter(|_| row == Row::Middle), now);
+        }
+    }
+
+    /// Draws what changed, and sets the clock for what moves.
+    fn show(&mut self, desk: &mut dyn Desk) {
+        let now = time::now();
+        if self.is_bar_old { self.build_bar(now); }
+        for part in Part::ALL {
+            if let Some(face) = self.strips[index(part)].draw(&self.text, now) { desk.set_part(part, face); }
+        }
+        if let (Some(id), Some(sheet)) = (self.sheet_id(), &mut self.sheet) {
+            if let Some(p) = sheet.draw(&self.text, now) { desk.show_menu(id, p); }
+            if let Some(c) = sheet.caret() { desk.set_caret(id, platform::Rect::new(c.l, c.t, c.r, c.b)); }
+            if let Some(at) = self.sheet.as_ref().and_then(|s| s.menu).and_then(|m| self.anchor(m, desk)) { desk.move_menu(id, at); }
+        }
+        let (tip, cursor) = match self.hover {
+            Some(Place::Menu(m)) if self.sheet_id() == Some(m) => self.sheet.as_ref().map_or((None, ui::Cursor::Arrow), |s| (s.tip(now), s.cursor())),
+            Some(Place::Part(part, shape)) => { let v = self.view(part, shape); (v.tip(now), v.cursor()) }
+            _ => (None, ui::Cursor::Arrow),
+        };
+        let tip = tip.map(|t| (t.text, t.most as i32));
+        if tip != self.tip {
+            desk.set_tip(tip.as_ref().map(|(words, most)| { let (w, h, px) = ui::picture(&self.text, &ui::tip_box::<()>(words, *most as f32, &self.theme), self.scale); Pixels::new(w, h, px).unwrap_or_default() }));
+            self.tip = tip;
+        }
+        if cursor != self.cursor {
+            self.cursor = cursor;
+            desk.set_cursor(match cursor { ui::Cursor::Arrow => platform::Cursor::Arrow, ui::Cursor::Hand => platform::Cursor::Hand, ui::Cursor::Beam => platform::Cursor::Text });
+        }
+        desk.hold_log_off(self.doing().holds_up());
+        let next = if desk.is_shown() { self.strips.iter().filter_map(|s| s.next(now)).chain(self.sheet.as_ref().and_then(|s| s.next(now))).min() } else { None };
+        match next { Some(ms) => desk.set_timer(DRAW, Duration::from_millis(ms.max(1) as u64)), None => desk.stop_timer(DRAW) }
+    }
+
+    fn view(&self, part: Part, shape: Shape) -> &ui::View<BarAction> { let s = &self.strips[index(part)]; if shape == Shape::Tight { &s.tight.view } else { &s.full.view } }
+
+    // ---- Menus ----
+
+    fn sheet_id(&self) -> Option<MenuId> { self.sheet.as_ref().map(|s| s.menu.map_or(CONTEXT, id_of)) }
+    fn is_open(&self, menu: Menu) -> bool { self.sheet.as_ref().is_some_and(|s| s.menu == Some(menu)) }
+
+    /// The button a menu hangs under. None while there is no room for it.
+    fn anchor(&self, menu: Menu, desk: &dyn Desk) -> Option<Anchor> {
+        let (row, id) = ui::row_of(menu, self.shown());
+        let part = row_part(row);
+        let r = self.view(part, desk.shape(part)?).rect_of(id)?;
+        Some(Anchor { part, button: platform::Rect::new(r.l, r.t, r.r, r.b), edge: if row == Row::Right { Edge::Right } else { Edge::Left } })
+    }
+    /// For tests on a real window: where a click opens this menu, in its part's own pixels. Buttons that also start something have an arrow right after them.
+    #[doc(hidden)]
+    pub fn button_of(&self, menu: Menu, desk: &dyn Desk) -> Option<(Part, i32, i32)> { self.anchor(menu, desk).map(|a| (a.part, if matches!(menu, Menu::Walk | Menu::New | Menu::Saves | Menu::Sync) { a.button.r + 12 } else { (a.button.l + a.button.r) / 2 }, (a.button.t + a.button.b) / 2)) }
+    fn toggle(&mut self, menu: Menu, by: By, desk: &mut dyn Desk) {
+        if let Some(at) = self.anchor(menu, desk) { desk.toggle_menu(id_of(menu), at, by); }
+    }
+    fn close(&mut self, menu: Menu, desk: &mut dyn Desk) { if self.is_open(menu) { desk.close_menu(id_of(menu)); } }
+
+    fn menu_tree(&self, menu: Menu, facts: &Facts) -> ui::El<menus::MenuAction> { menus::draw(menu, &self.state, facts, &self.theme) }
+
+    fn opening(&mut self, id: MenuId, most: Size, is_quick: bool, desk: &mut dyn Desk) {
+        self.closed(desk); // The one before hears of its end only later.
+        let (now, theme) = (time::now(), Theme::of(!desk.is_dark()));
+        if theme != self.theme { self.theme = theme; self.is_bar_old = true; }
+        let (motion, slides, scale) = (desk.can_move(), !is_quick, self.scale);
+        macro_rules! open { ($d:ident, $tree:expr, $keep:expr) => {{ $d.view.motion = motion; $d.view.open_keeping(&self.text, $tree, now, slides, $keep); $d.view.max_height(&self.text, most.h); }} }
+        let menu = MENUS.get(id as usize).copied();
+        // In place first, so that it is known which files to look at.
+        self.sheet = Some(Sheet { menu, body: Body::Bar(Drawn::new(scale)), facts: Facts::default() });
+        let (body, facts) = match menu {
+            None => { let mut d = Drawn::new(scale); open!(d, ui::context_menu(&self.theme, self.caps().pcs), &[]); (Body::Bar(d), Facts::default()) }
+            Some(Menu::Usage) => { let mut d = self.usage_view.take().unwrap_or_else(|| Drawn::new(scale)); open!(d, ui::usage(&self.shot, &self.lists, &self.theme, &Clock::system()), &[ui::USAGE_LIST]); (Body::List(d), Facts::default()) }
+            Some(Menu::Logistics) => { self.lists.opened(); let mut d = Drawn::new(scale); open!(d, ui::logistics(&self.shot, &self.lists, &self.theme, &Clock::system()), &[]); (Body::List(d), Facts::default()) }
+            Some(menu) => {
+                self.state.opened(menu);
+                if std::mem::take(&mut self.wants_pcs) && menu == Menu::Sync { self.state.is_on_pcs = true; self.state.pc_words.clear(); }
+                let facts = self.facts();
+                let mut d = Drawn::new(scale);
+                open!(d, self.menu_tree(menu, &facts), &[]);
+                (Body::Menu(d), facts)
+            }
+        };
+        let mut sheet = Sheet { menu, body, facts };
+        let picture = sheet.draw(&self.text, now).unwrap_or_default();
+        self.sheet = Some(sheet);
+        self.is_bar_old = true;
+        desk.show_menu(id, picture);
+        if !desk.is_open(id) { self.sheet = None; }
+    }
+
+    /// Keeps what was typed in the menu that closes.
+    fn closed(&mut self, desk: &mut dyn Desk) {
+        let Some(sheet) = self.sheet.take() else { return };
+        self.is_bar_old = true;
+        if matches!(self.hover, Some(Place::Menu(_))) { self.hover = None; }
+        let mut effects = vec![];
+        match sheet.body {
+            Body::Menu(mut d) => {
+                for action in d.view.close() { effects.extend(self.state.act(action, &sheet.facts)); }
+                if let Some(menu) = sheet.menu { effects.extend(self.state.closed(menu, &sheet.facts)); }
+            }
+            Body::List(mut d) => { d.view.close(); if sheet.menu == Some(Menu::Usage) && d.view.scale() == self.scale { self.usage_view = Some(d); } }
+            Body::Bar(_) => {}
+        }
+        self.carry_out(effects, desk);
+    }
+
+    fn redraw_sheet(&mut self) {
+        let now = time::now();
+        let Some(menu) = self.sheet.as_ref().and_then(|s| s.menu) else { return };
+        let is_list = matches!(menu, Menu::Usage | Menu::Logistics);
+        let facts = if is_list { Facts::default() } else { self.facts() };
+        let clock = Clock::system();
+        let list = is_list.then(|| if menu == Menu::Usage { ui::usage(&self.shot, &self.lists, &self.theme, &clock) } else { ui::logistics(&self.shot, &self.lists, &self.theme, &clock) });
+        let tree = (!is_list).then(|| self.menu_tree(menu, &facts));
+        let Some(sheet) = &mut self.sheet else { return };
+        match &mut sheet.body {
+            Body::List(d) => if let Some(t) = list { d.view.set(&self.text, t, now); },
+            Body::Menu(d) => if let Some(t) = tree { d.view.set(&self.text, t, now); sheet.facts = facts; },
+            Body::Bar(_) => {}
+        }
+    }
+
+    // ---- The mouse and the keyboard ----
+
+    fn mouse(&mut self, on: Place, what: Mouse, desk: &mut dyn Desk) {
+        self.hover = if what == Mouse::Leave { None } else { Some(on) };
+        let input = match what {
+            Mouse::Move { x, y } => Input::Move { x, y },
+            Mouse::Leave => Input::Leave,
+            Mouse::Wheel { x, y, notches } => Input::Wheel { x, y, by: notches as f32 },
+            Mouse::Down { x, y, button: platform::Button::Left, at } => {
+                let is_second = self.last_down.is_some_and(|(t, lx, ly)| at.wrapping_sub(t) < TWO_CLICKS && (x - lx).abs() < 5 && (y - ly).abs() < 5);
+                self.last_down = (!is_second).then_some((at, x, y));
+                Input::Down { x, y, clicks: if is_second { 2 } else { 1 }, shift: (self.is_shift)() }
+            }
+            Mouse::Up { x, y, button: platform::Button::Left, at } => { self.clicked_at = at; Input::Up { x, y } }
+            Mouse::Up { x, y, button: platform::Button::Right, at } => {
+                // Also at the dots, as all the others can be hidden.
+                if let Place::Part(part @ (Part::Right | Part::Left), _) = on {
+                    let at_pointer = Anchor { part, button: platform::Rect::new(x, y, x + 1, y + 1), edge: Edge::Left };
+                    self.context = Some(at_pointer);
+                    desk.toggle_menu(CONTEXT, at_pointer, By::Click { at });
+                }
+                return;
+            }
+            _ => return,
+        };
+        match on {
+            Place::Menu(id) => self.type_in(id, input, desk),
+            Place::Part(part, shape) => {
+                let strip = &mut self.strips[index(part)];
+                let view = if shape == Shape::Tight { &mut strip.tight.view } else { &mut strip.full.view };
+                let did = view.input(&self.text, &mut ui::NoHost, input, time::now());
+                for action in did.actions { self.bar_action(action, desk); }
+            }
+        }
+    }
+
+    fn type_in(&mut self, id: MenuId, input: Input, desk: &mut dyn Desk) {
+        if self.sheet_id() != Some(id) { return; }
+        let Some(sheet) = &mut self.sheet else { return };
+        let (did, close) = sheet.input(&self.text, &mut DeskHost(desk), input, time::now());
+        for action in did {
+            match action {
+                Did::Bar(a) => { desk.close_menu(CONTEXT); self.bar_action(a, desk); }
+                Did::List(a) => if let Some(a) = self.lists.act(a, &self.shot) { self.list_action(a, desk); } else { self.redraw_sheet(); },
+                Did::Menu(a) => {
+                    let Some(facts) = self.sheet.as_ref().map(|s| s.facts.clone()) else { return };
+                    let effects = self.state.act(a, &facts);
+                    self.carry_out(effects, desk);
+                }
+            }
+        }
+        if close { desk.close_menu(id); }
+    }
+
+    fn bar_action(&mut self, action: BarAction, desk: &mut dyn Desk) {
+        match action {
+            BarAction::Turn(menu) => self.toggle(menu, By::Click { at: self.clicked_at }, desk),
+            BarAction::StartWalk => self.start_walk(desk),
+            BarAction::StartNew => self.start_new(desk),
+            BarAction::StartSave => self.start_save(desk),
+            BarAction::StartSync => self.start_sync(false, false, desk),
+            BarAction::PressOwn(n) => self.press_own(n, desk),
+            BarAction::ShowPcs => {
+                if self.is_open(Menu::Sync) { self.state.is_on_pcs = true; self.redraw_sheet(); return; }
+                self.wants_pcs = self.anchor(Menu::Sync, desk).is_some();
+                self.toggle(Menu::Sync, By::Click { at: self.clicked_at }, desk);
+            }
+            BarAction::Quit => self.quit(desk),
+        }
+    }
+
+    fn list_action(&mut self, action: ListAction, desk: &mut dyn Desk) {
+        match action {
+            ListAction::OpenChat(id) => {
+                self.close(Menu::Usage, desk);
+                // The app's own link to a chat. The id is checked, as it comes from a file.
+                let is_id = id.strip_prefix("local_").is_some_and(|i| i.len() == 36 && i.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'));
+                if self.app == App::Claude && is_id { (self.open)(&Page::Web(format!("claude://claude.ai/epitaxy/{id}"))); }
+            }
+            ListAction::Reveal(path) => { (self.open)(&Page::Reveal(PathBuf::from(path))); }
+            _ => {}
+        }
+    }
+
+    fn press(&mut self, n: usize, desk: &mut dyn Desk) {
+        match actions::keys::action(n) {
+            Some(Action::Walk) if self.caps().walk => self.start_walk(desk),
+            Some(Action::New) if self.caps().handoff => self.start_new(desk),
+            Some(Action::Save) => self.start_save(desk),
+            Some(Action::Sync) => self.start_sync(false, false, desk),
+            Some(Action::Logistics) => self.toggle(Menu::Logistics, By::Key, desk),
+            Some(Action::Usage) => self.toggle(Menu::Usage, By::Key, desk),
+            Some(Action::Own(n)) => self.press_own(n, desk),
+            _ => {}
+        }
+    }
+
+    fn set_shortcuts(&mut self, desk: &mut dyn Desk) {
+        let combos = self.state.choices.keys.chosen.iter().map(|c| platform::Combo::parse(c)).collect();
+        desk.set_shortcuts(combos, self.state.picking.is_some());
+    }
+
+    fn carry_out(&mut self, effects: Vec<Effect>, desk: &mut dyn Desk) {
+        for effect in effects {
+            match effect {
+                Effect::Save => { from_menus(&self.state.choices, &mut self.choices); self.choices.save(); self.is_bar_old = true; }
+                Effect::Redraw | Effect::PartsChanged => { self.is_bar_old = true; self.redraw_sheet(); }
+                Effect::Walk => { self.close(Menu::Walk, desk); self.start_walk(desk); }
+                Effect::New => { self.close(Menu::New, desk); self.start_new(desk); }
+                Effect::Press(n) => { self.close(Menu::Mine, desk); self.press_own(n, desk); }
+                Effect::MakeSave => self.start_save(desk),
+                Effect::PutBack(file) => self.put_back(file, desk),
+                Effect::UpdateNow => self.start_update(self.folder(), false, desk),
+                Effect::SetLink { folder, url } => {
+                    self.sync.set_url(&folder, &url);
+                    self.is_bar_old = true;
+                    // The open menu compares the next words with the link as it is now.
+                    let link = self.sync.url_for(&folder);
+                    if let Some(s) = &mut self.sheet { if s.facts.folder() == Some(&folder) { s.facts.link = link; } }
+                }
+                Effect::RunSync { folder, takes_all } => if folder == self.folder() { self.start_sync(takes_all, false, desk); } else { self.close(Menu::Sync, desk); },
+                Effect::PickParts(folder) => if Some(folder) == self.folder() { self.start_sync(false, true, desk); } else { self.close(Menu::Sync, desk); },
+                Effect::Chosen(choice) => self.chosen(choice, desk),
+                Effect::OpenPage { page, folder } => if let Some(page) = actions::menu::page(&page, &folder) { (self.open)(&page); },
+                Effect::SetTailscale(is_on) => if let Some((_, link)) = &self.pcs { let _ = link.set_on(is_on); }, // It stays as it was then, and the switch shows that.
+                Effect::SetCode(code) => if let Some((pcs, _)) = &self.pcs { pcs.set_code(&code); },
+                Effect::NewCode => if let Some((pcs, _)) = &self.pcs { pcs.set_code(&net::Pcs::new_code()); },
+                Effect::CopyCode => { let code = self.pcs.as_ref().map_or(String::new(), |p| p.0.code()); self.state.copied(desk.copy(&code).is_ok()); self.redraw_sheet(); }
+                Effect::AddPc(address) => if let Some((pcs, _)) = &self.pcs {
+                    let pcs = pcs.clone();
+                    self.work(move || pcs.add(&address), |c, _, done| { c.state.pc_words = done.unwrap_or_else(|t| t.0); if c.is_open(Menu::Sync) && c.state.is_on_pcs { c.redraw_sheet(); } });
+                },
+                Effect::RemovePc(id) => if let Some((pcs, _)) = &self.pcs { pcs.remove(id); },
+                Effect::KeysChanged => self.set_shortcuts(desk),
+            }
+        }
+    }
+
+    // ---- What a button says ----
+
+    fn words(&mut self, on: Says) -> &mut String { let s = &mut self.says; match on { Says::Walk => &mut s.walk, Says::New => &mut s.new, Says::Save => &mut s.save, Says::Own => &mut s.own, Says::Sync => &mut s.sync } }
+    /// The last words go away after a while.
+    fn say(&mut self, on: Says, words: &str, is_last: bool, desk: &mut dyn Desk) {
+        *self.words(on) = words.into();
+        self.turns[on as usize] += 1;
+        self.is_bar_old = true;
+        if !is_last { return; }
+        let turn = self.turns[on as usize];
+        // Another button can be pressed while the last words still show.
+        self.after(if matches!(on, Says::Save | Says::Sync) { 5000 } else { 4000 }, desk, move |c, _| if c.turns[on as usize] == turn { c.words(on).clear(); c.is_bar_old = true; });
+    }
+    fn no_chat(&self) -> &'static str { if self.app == App::Claude { NO_FOLDER } else { "Open a chat first" } }
+
+    fn doing(&self) -> Doing {
+        Doing {
+            is_saving: !self.says.save.is_empty(), is_making_new: !self.says.new.is_empty(), is_syncing: !self.says.sync.is_empty(), is_sending: self.is_sending, is_replaced: self.is_replaced,
+            is_ending: self.is_quitting || self.is_alone, is_in_hand: self.is_in_hand(false), is_own_open: self.is_open(Menu::Mine),
+        }
+    }
+    /// A project's files are being saved or changed.
+    fn is_busy(&self) -> bool { matches!(self.says.save.as_str(), "Saving..." | "Putting back...") || self.says.sync == "Syncing..." }
+    /// A menu is open, or an overlay button is half made. The Sync menu itself does not count while it only tells how the update goes.
+    fn is_in_hand(&self, with_sync: bool) -> bool {
+        self.state.has_draft() || match self.sheet.as_ref().and_then(|s| s.menu) { None => false, Some(Menu::Sync) => with_sync || self.state.is_on_pcs || self.state.choice.is_some(), Some(_) => true }
+    }
+    fn is_front(&self) -> bool { (self.is_in_front)(self.window) }
+
+    // ---- Words to a chat ----
+
+    /// Looks once a second whether the chat took the words.
+    fn wait_taken(&mut self, mut wait: Wait, desk: &mut dyn Desk, then: Box<dyn FnOnce(&mut Core, &mut dyn Desk, bool)>) {
+        self.is_sending = true;
+        self.after(1000, desk, move |c, d| match wait.look(&c.courier) {
+            None => c.wait_taken(wait, d, then),
+            Some(is_sent) => { c.is_sending = false; then(c, d, is_sent); }
+        });
+    }
+
+    fn press_own(&mut self, n: usize, desk: &mut dyn Desk) { self.check_open(); if let Some(own) = self.state.choices.own.get(n) { let text = own.text.clone(); self.send_own(text, Says::Own, desk); } }
+
+    /// Sends words to the open chat. If it cannot take them, they are ready to paste.
+    fn send_own(&mut self, text: String, on: Says, desk: &mut dyn Desk) {
+        if self.is_sending { return; }
+        let Some((id, can)) = self.here().map(|c| (c.id.clone(), c.can_take_own)) else { let words = self.no_chat(); self.say(on, words, true, desk); return };
+        let copy = move |c: &mut Core, d: &mut dyn Desk, text: &str| { let words = if d.copy(text).is_ok() { "Copied, paste it in" } else { DIDNT_WORK }; c.say(on, words, true, d); };
+        if !can || self.courier.send(&id, &text, Kind::Own).is_err() { copy(self, desk, &text); return; }
+        self.say(on, "Sending...", false, desk);
+        self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| if is_sent { c.say(on, "Sent to Claude", true, d); } else { copy(c, d, &text); }));
+    }
+
+    fn start_walk(&mut self, desk: &mut dyn Desk) {
+        // While it says something, a click has just been taken: a second one would start a second walk.
+        if !self.says.walk.is_empty() || self.is_sending { return; }
+        self.check_open();
+        from_menus(&self.state.choices, &mut self.choices); // Also what is still being typed.
+        let here = self.here().cloned();
+        let text = ask::walk(&self.choices);
+        let is_sent = here.as_ref().is_some_and(|c| c.can_take_prompts && self.courier.send(&c.id, &text, Kind::Walk).is_ok());
+        if !is_sent { self.walk_in_new(here, &text, desk); return; }
+        self.say(Says::Walk, "Sending...", false, desk);
+        self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| if is_sent { c.say(Says::Walk, "Sent to Claude", true, d); } else { c.walk_in_new(here, &text, d); }));
+    }
+    fn walk_in_new(&mut self, here: Option<Chat>, text: &str, desk: &mut dyn Desk) {
+        let link = actions::menu::walk_in_new(here.as_ref(), text);
+        self.open_new(Says::Walk, link, desk);
+    }
+    fn open_new(&mut self, on: Says, link: Result<String, Trouble>, desk: &mut dyn Desk) {
+        let words = match link.map(Page::Web) { Ok(page) if (self.open)(&page) => "Press Enter there".to_string(), Err(t) if t.0 == actions::menu::OPEN_A_CHAT => t.0, _ => DIDNT_WORK.into() };
+        self.say(on, &words, true, desk);
+    }
+
+    fn start_new(&mut self, desk: &mut dyn Desk) {
+        if !self.says.new.is_empty() { return; }
+        self.check_open();
+        from_menus(&self.state.choices, &mut self.choices);
+        let Some(here) = self.here().filter(|c| c.saved_at.is_some() && c.folder.as_ref().is_some_and(|f| !f.is_empty())).cloned() else { let words = self.no_chat(); self.say(Says::New, words, true, desk); return };
+        self.say(Says::New, "Writing note...", false, desk);
+        let (choices, files) = (self.choices.clone(), self.shot.files.clone());
+        self.work(move || actions::menu::continue_with_new(Some(&here), &choices, &files), |c, d, link| c.open_new(Says::New, link, d));
+    }
+
+    // ---- Save points ----
+
+    fn start_save(&mut self, desk: &mut dyn Desk) {
+        if !self.says.save.is_empty() || self.is_busy() { return; } // Not in the middle of a Sync, or the copy would be half old and half new.
+        self.check_open();
+        let Some(folder) = self.folder() else { let words = self.no_chat(); self.say(Says::Save, words, true, desk); return };
+        self.say(Says::Save, "Saving...", false, desk);
+        let paths = self.paths.clone();
+        self.work(move || SavePoint::save(&paths, &folder, "", None).map(|p| p.left.len()), |c, d, done| {
+            c.say(Says::Save, &done.map_or_else(|t| t.0, actions::menu::saved), true, d);
+            if c.is_open(Menu::Saves) { c.redraw_sheet(); }
+        });
+    }
+    fn put_back(&mut self, file: String, desk: &mut dyn Desk) {
+        self.check_open();
+        let is_same = |s: &SavePoint| s.file == Path::new(&file);
+        // The list may have been drawn for another chat than the one open now.
+        let folder = self.folder().filter(|f| self.says.save.is_empty() && !self.is_busy() && SavePoint::list(&self.paths, f).iter().any(is_same));
+        self.close(Menu::Saves, desk);
+        let Some(folder) = folder else { return };
+        self.say(Says::Save, "Putting back...", false, desk);
+        let paths = self.paths.clone();
+        self.work(move || SavePoint::restore(&paths, &folder, Path::new(&file)), |c, d, done| c.say(Says::Save, &done.map_or_else(|t| t.0, actions::menu::put_back), true, d));
+    }
+
+    // ---- Sync ----
+
+    fn tell_sync(&mut self, folder: Option<String>, words: String) { self.state.synced = menus::Synced { folder, words, ..Default::default() }; }
+    /// What went wrong, or was left alone, is told in the menu.
+    fn show_sync(&mut self, opens: bool, desk: &mut dyn Desk) { if self.is_open(Menu::Sync) { self.redraw_sheet(); } else if opens && self.is_front() { self.toggle(Menu::Sync, By::Itself, desk); } }
+
+    fn chosen(&mut self, choice: menus::Choice, desk: &mut dyn Desk) {
+        if !self.says.sync.is_empty() || self.is_busy() { return; }
+        if self.folder().as_ref() != Some(&choice.folder) || !self.state.has_choice(Some(&choice.folder), &self.sync.url_for(&choice.folder)) { self.close(Menu::Sync, desk); return; }
+        let parts: Vec<sync::Part> = choice.parts.into_iter().map(|p| sync::Part { key: p.key, files: p.files, is_taken: p.is_taken, is_new: p.is_new, names: p.names }).collect();
+        self.sync.choose(&choice.folder, &parts);
+        self.state.choice = None;
+        self.start_sync(false, false, desk);
+    }
+
+    fn ask_parts(&mut self, folder: String, url: String, parts: Vec<sync::Part>, desk: &mut dyn Desk) {
+        self.state.choice = Some(menus::Choice { folder, url, parts: parts.into_iter().map(|p| menus::Part { key: p.key, files: p.files, is_taken: p.is_taken, is_new: p.is_new, names: p.names }).collect() });
+        self.say(Says::Sync, "", false, desk);
+        self.show_parts(0, desk);
+    }
+    /// Opens the choice of parts once the app and that chat are in front, and no other menu is open.
+    fn show_parts(&mut self, turn: u32, desk: &mut dyn Desk) {
+        if self.state.choice.is_none() || turn > 120 { return; }
+        let folder = self.folder();
+        let is_here = folder.as_ref().is_some_and(|f| self.state.has_choice(Some(f), &self.sync.url_for(f)));
+        if is_here && self.is_open(Menu::Sync) && !self.state.is_on_pcs { self.redraw_sheet(); return; }
+        // Not has_draft alone: any open menu is waited for, but the choice itself does not count.
+        if !is_here || !self.is_front() || self.sheet.is_some() || self.state.has_draft() { self.after(1000, desk, move |c, d| c.show_parts(turn + 1, d)); return; }
+        self.toggle(Menu::Sync, By::Itself, desk);
+    }
+
+    /// `picks`: the person wants to choose the parts anew.
+    fn start_sync(&mut self, takes_all: bool, picks: bool, desk: &mut dyn Desk) {
+        if !self.says.sync.is_empty() { return; }
+        self.check_open();
+        // Without a project's own link, it is the link of these buttons.
+        let Some((folder, url)) = self.folder().map(|f| { let u = self.sync.url_for(&f); (f, u) }).filter(|f| sync::Repo::parse(&f.1).is_some()) else { self.start_update(self.folder(), false, desk); return };
+        if self.is_busy() { return; }
+        if self.state.has_choice(Some(&folder), &url) { self.show_parts(0, desk); return; } // Still to be answered.
+        self.state.choice = None;
+        let step = sync::menu::step(&self.sync, Some(&folder), picks, None);
+        let (keep, download) = (self.sync.clone(), self.download.clone());
+        if step != sync::menu::Step::TellClaude { self.tell_sync(Some(folder.clone()), String::new()); }
+        match step {
+            sync::menu::Step::TellClaude => { self.close(Menu::Sync, desk); self.tell_claude(&folder, desk); }
+            sync::menu::Step::Look => {
+                self.say(Says::Sync, "Looking...", false, desk);
+                let to = folder.clone();
+                self.work(move || keep.look(&to, picks, &*download), move |c, d, done| match done {
+                    Err(t) => { c.tell_sync(Some(folder), t.0); c.say(Says::Sync, DIDNT_WORK, true, d); c.show_sync(true, d); }
+                    Ok(Some(parts)) => c.ask_parts(folder, url, parts, d),
+                    Ok(None) => {
+                        c.say(Says::Sync, "", false, d);
+                        // The words are for the chat that was open when Sync was pressed.
+                        if c.folder().as_ref() != Some(&folder) || c.sync.url_for(&folder) != url { return; }
+                        c.close(Menu::Sync, d);
+                        c.tell_claude(&folder, d);
+                    }
+                });
+            }
+            sync::menu::Step::Run { asks } => {
+                self.say(Says::Sync, "Syncing...", false, desk);
+                let (to, paths) = (folder.clone(), self.paths.clone());
+                self.work(move || keep.run(&to, takes_all, asks, &*download, &mut |folder: &str, label: &str| {
+                    SavePoint::save(&paths, folder, label, None).map(|p| Box::new(move |at: &str, path: &Path| p.holds(at, path)) as sync::Holds)
+                }), move |c, d, done| match done {
+                    Err(t) => { c.tell_sync(Some(folder), t.0); c.say(Says::Sync, DIDNT_WORK, true, d); c.show_sync(true, d); }
+                    Ok(done) => {
+                        if let Some(parts) = done.ask { c.ask_parts(folder, url, parts, d); return; }
+                        c.state.synced = menus::Synced { folder: Some(folder), words: sync::menu::menu_words(&done), kept: done.kept.clone(), unsafes: done.unsafes.clone() };
+                        c.say(Says::Sync, &sync::menu::button_words(&done), true, d);
+                        c.show_sync(!done.kept.is_empty(), d);
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
+    fn tell_claude(&mut self, folder: &str, desk: &mut dyn Desk) {
+        match self.sync.words(folder) {
+            Ok(words) => self.send_own(words, Says::Sync, desk),
+            Err(t) => { self.tell_sync(Some(folder.into()), t.0); self.say(Says::Sync, DIDNT_WORK, true, desk); self.show_sync(true, desk); }
+        }
+    }
+
+    // ---- The overlay's own updates ----
+
+    /// Looks for a newer version, for the red dot. It is installed when Sync is pressed, or at the start if Auto sync is on.
+    fn look_for_new(&mut self, is_start: bool, turn: u32, desk: &mut dyn Desk) {
+        let _ = desk;
+        let is_first = is_start || !net::update::has_answer(); // Without a network at the start, the first answer counts as the start.
+        let published = self.published.clone();
+        self.work(move || { let mut n = 0; let is_new = net::update::is_newer(|| published().inspect(|t| n = actions::newer::number(t))); Ok((is_new, n)) }, move |c, d, done| {
+            let (is_new, number) = done.unwrap_or_default();
+            // The PC may just have woken up, without a network yet.
+            if is_start && !net::update::has_answer() && turn < 5 { c.after(60_000, d, move |c, d| c.look_for_new(true, turn + 1, d)); return; }
+            if !is_new || c.has_new { return; } // A failed look takes no dot away.
+            c.has_new = true;
+            c.is_bar_old = true;
+            if is_first && c.can_update && number != c.bad_version { c.auto_sync(d); }
+        });
+    }
+    /// Waits while a menu is open, so nothing disappears under the person's hands.
+    fn auto_sync(&mut self, desk: &mut dyn Desk) {
+        if !self.state.choices.is_auto_sync || !self.has_new { return; }
+        if !self.says.sync.is_empty() || self.is_in_hand(true) { self.after(5000, desk, |c, d| c.auto_sync(d)); return; }
+        self.start_update(self.folder(), true, desk);
+    }
+    fn start_update(&mut self, folder: Option<String>, is_auto: bool, desk: &mut dyn Desk) {
+        if !self.says.sync.is_empty() { return; }
+        self.state.is_on_pcs = false;
+        self.tell_sync(folder.clone(), String::new());
+        self.say(Says::Sync, "Checking...", false, desk);
+        let (update, published, can) = (self.update.clone(), self.published.clone(), self.can_update);
+        self.work(move || {
+            if can { return update(); }
+            // Nothing can be fetched yet, but it can still tell whether there is something.
+            if actions::newer::number(&published()?) > net::update::VERSION { Err(Trouble::new("There is a newer version, but this one can't install it by itself yet.")) } else { Ok(false) }
+        }, move |c, d, done| {
+            if done == Ok(true) { c.say(Says::Sync, "Updating...", false, d); c.is_replaced = true; c.restart(0, d); return; }
+            let is_fine = done.is_ok();
+            if is_fine { c.has_new = false; }
+            c.tell_sync(folder, done.map_or_else(|t| t.0, |_| "You already have the latest version of the overlay.".into()));
+            c.say(Says::Sync, if is_fine { "Latest version" } else { DIDNT_WORK }, true, d);
+            c.show_sync(!is_fine && !is_auto, d);
+        });
+    }
+    /// Starts the new version once nothing is being saved or sent, and no menu is open.
+    fn restart(&mut self, waited: u32, desk: &mut dyn Desk) {
+        match self.doing().restart(waited) {
+            Restart::Wait => self.after(1000, desk, move |c, d| c.restart(waited + 1, d)),
+            Restart::End => self.end(desk),
+            Restart::StartNew => match { self.put_away(desk); (self.hand_over)() } { None => desk.quit(), Some(words) => { self.is_replaced = false; self.say(Says::Sync, words, true, desk); } },
+        }
+    }
+    /// Closes the open menu, which keeps what was typed in it.
+    fn put_away(&mut self, desk: &mut dyn Desk) { if let Some(id) = self.sheet_id() { self.closed(desk); desk.close_menu(id); } }
+    fn end(&mut self, desk: &mut dyn Desk) { self.put_away(desk); desk.quit(); }
+    /// After a mistake halfway: the rest of what other threads sent still has to be done, and a menu that was only half made goes.
+    pub fn recover(&mut self) {
+        if self.sheet.as_ref().is_some_and(|s| s.menu.is_some() && matches!(s.body, Body::Bar(_))) { self.sheet = None; }
+        self.post.waker.wake();
+    }
+    /// Closes, once no file can be left half written.
+    fn quit(&mut self, desk: &mut dyn Desk) {
+        self.is_quitting = true;
+        if self.doing().is_busy() { self.after(1000, desk, |c, d| c.quit(d)); } else { self.end(desk); }
+    }
+
+    /// For checking: opens each menu by itself, one after the other.
+    fn try_menu(&mut self, step: usize, desk: &mut dyn Desk) {
+        if step > 0 { self.close(MENUS[step - 1], desk); }
+        let Some(menu) = MENUS.get(step) else { return };
+        self.toggle(*menu, By::Itself, desk);
+        self.after(3000, desk, move |c, d| c.try_menu(step + 1, d));
+    }
+}
+
+fn key_input(key: platform::Key, held: platform::Held) -> Option<Input> {
+    use platform::Key as K;
+    use ui::Key as U;
+    let key = match key {
+        K::Escape => U::Esc, K::Enter => U::Enter, K::Tab => U::Tab, K::Backspace => U::Back, K::Delete => U::Delete, K::Left => U::Left, K::Right => U::Right, K::Up => U::Up, K::Down => U::Down,
+        K::Home => U::Home, K::End => U::End, K::PageUp => U::PageUp, K::PageDown => U::PageDown, K::Letter(c) => U::Char(c), K::Digit(d) => U::Char((b'0' + d.min(9)) as char), K::F(n) => U::F(n),
+    };
+    Some(Input::Key(key, ui::Mods { ctrl: held.ctrl, alt: held.alt, shift: held.shift }))
+}
+
+/// The menus have plain data of their own; the file is kept by the actions.
+fn to_menus(c: &actions::Choices) -> menus::Choices {
+    menus::Choices {
+        count: c.count.clone(), level: c.level.clone(), picked: c.picked.clone(), walk_extra: c.walk_extra.clone(), is_remembering: c.is_remembering, detail: c.detail.clone(), agents: c.agents.clone(), action: c.action.clone(), new_extra: c.new_extra.clone(),
+        own: c.own.iter().map(|o| menus::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect(), keys: menus::Keys { chosen: std::array::from_fn(|i| c.keys.chosen(i).into()), ..Default::default() },
+        hidden: c.hidden.clone(), is_auto_sync: c.is_auto_sync(), touched_auto_sync: false,
+    }
+}
+fn from_menus(m: &menus::Choices, c: &mut actions::Choices) {
+    (c.count, c.level, c.picked, c.walk_extra, c.is_remembering) = (m.count.clone(), m.level.clone(), m.picked.clone(), m.walk_extra.clone(), m.is_remembering);
+    (c.detail, c.agents, c.action, c.new_extra, c.hidden) = (m.detail.clone(), m.agents.clone(), m.action.clone(), m.new_extra.clone(), m.hidden.clone());
+    c.own = m.own.iter().map(|o| actions::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect();
+    for (i, k) in m.keys.chosen.iter().enumerate() { c.keys.set(i, k); }
+    if m.touched_auto_sync { c.set_auto_sync(m.is_auto_sync); }
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

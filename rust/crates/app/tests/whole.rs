@@ -1,0 +1,140 @@
+//! The whole overlay on a pretend app's window, on a desktop that is never shown: real windows, real clicks, made-up chats.
+#[cfg(windows)]
+#[path = "../../platform/tests/common/mod.rs"]
+mod common;
+#[cfg(not(windows))]
+fn main() {}
+#[cfg(windows)]
+fn main() { on_windows::main() }
+
+#[cfg(windows)]
+mod on_windows {
+use super::common::{self, app_name, is_visible, memory, rect, top_windows, until, wait, worked};
+use overlay_app::{Core, Outside, Watching};
+use overlay_model::{time, App, Chat, Limit, Provider, Snapshot, Trouble};
+use overlay_platform::{run, Desk, Event, Options, Part, Target};
+use overlay_titlebar::{Look, Span};
+use overlay_ui::Menu;
+use std::{cell::RefCell, fs, io::Write, path::PathBuf, process::exit, sync::{Arc, Mutex}, thread, time::Instant};
+use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+
+const ALL: [Menu; 8] = [Menu::Usage, Menu::Logistics, Menu::Walk, Menu::New, Menu::Saves, Menu::Mine, Menu::Settings, Menu::Sync];
+
+pub fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--as-overlay") { overlay(&args[1], PathBuf::from(&args[2])); } else { common::main("whole", 100, |_| ()); }
+}
+
+struct Told(Snapshot);
+impl Provider for Told { fn app(&self) -> App { App::Claude } fn read(&mut self, _: &[serde_json::Value]) -> Snapshot { self.0.clone() } }
+
+fn chats(folder: &str) -> Snapshot {
+    let all: Vec<Chat> = (0..30).map(|i| Chat {
+        app: App::Claude, id: format!("chat{i}"), title: format!("Chat {i}"), color: "#4C8DF6".into(), folder: Some(folder.into()), project: Some("Shop".into()), percent: Some(3), tokens: 50_000, last_at: time::now(), ..Default::default()
+    }).collect();
+    let mut shot = Snapshot::default();
+    shot.limits.push(Limit { kind: "five_hour".into(), percent: 40.0, resets_at: Some(time::now() + time::HOUR) });
+    (shot.chats, shot.known) = (all.clone(), all);
+    shot
+}
+
+type Places = Arc<Mutex<Vec<Option<(Part, i32, i32)>>>>;
+
+fn overlay(id: &str, said: PathBuf) {
+    let dir = said.parent().unwrap().join("work");
+    let folder = dir.join("projects").join("Shop");
+    for d in [&folder, &dir.join("data"), &dir.join("home")] { fs::create_dir_all(d).unwrap(); }
+    fs::write(folder.join("index.html"), "one").unwrap();
+    let no = || Trouble::new("no");
+    let outside = Outside {
+        app: App::Claude, paths: overlay_actions::Paths::below(&dir), reader: Box::new(Told(chats(&folder.to_string_lossy()))), open: Box::new(|_| true), title: Box::new(|_| "Chat 0 - Claude".into()), is_in_front: Box::new(|_| true), is_shift: Box::new(|| false),
+        watch: Box::new(|on_look| {
+            let on_look = RefCell::new(on_look);
+            Box::new(move |w| if let Watching::At(Some(id)) = w {
+                let taken = vec![Span::new(60, 120), Span::new(1274, 1306), Span::new(1318, 1350)];
+                on_look.borrow_mut()(Look { window: id as _, title: "Chat 0 - Claude".into(), is_read: true, wide: 1500, taken, names: vec!["Chat 0".into()], ..Default::default() });
+            })
+        }),
+        download: Arc::new(move |_| Err(no())), published: Arc::new(move || Err(no())), update: Arc::new(|| Ok(false)), can_update: false, bad_version: 0, hand_over: Box::new(|| None), stands: Box::new(|| ()), pcs: None, is_updated: false, tries: false,
+    };
+    let mut target = Target::claude();
+    target.program = app_name(id);
+    let places: Places = Default::default();
+    let told = places.clone();
+    let said = Arc::new(Mutex::new(fs::File::create(said).unwrap()));
+    let on_panic = said.clone();
+    std::panic::set_hook(Box::new(move |p| { if let Ok(mut f) = on_panic.lock() { _ = writeln!(f, "FAIL {p}"); } }));
+    run(Options::new(target), move |waker| {
+        thread::spawn(move || { checks(&places, &said, &folder); exit(0); });
+        let mut core = Core::new(outside, waker);
+        move |event: Event, desk: &mut dyn Desk| {
+            core.on(event, desk);
+            *told.lock().unwrap() = ALL.iter().map(|m| core.button_of(*m, desk)).collect();
+        }
+    }).unwrap();
+}
+
+fn checks(places: &Places, said: &Mutex<fs::File>, folder: &std::path::Path) {
+    let say = |ok: bool, words: String| { _ = writeln!(said.lock().unwrap(), "{} {words}", if ok { "ok  " } else { "FAIL" }); };
+    let mine = std::process::id();
+    let parts = || top_windows().into_iter().filter(|w| w.pid == mine && w.is_visible && ["Claude usage", "Claude buttons", "Claude sync"].contains(&w.title.as_str())).collect::<Vec<_>>();
+    let there = until(10_000, || parts().len() == 3 && places.lock().unwrap().iter().filter(|p| p.is_some()).count() == ALL.len());
+    say(there, format!("all three parts and all buttons show: {:?}", places.lock().unwrap()));
+    if !there { return; }
+    wait(1500);
+    let app = top_windows().into_iter().find(|w| w.title == "Test - Claude").unwrap().h;
+    let a = rect(app);
+    let find = |part: Part| { let name = match part { Part::Right => "Claude usage", Part::Middle => "Claude buttons", Part::Left => "Claude sync" }; parts().into_iter().find(|w| w.title == name).map(|w| w.h) };
+    let mut spots: Vec<_> = parts().iter().map(|w| rect(w.h)).collect();
+    spots.sort_by_key(|r| r.l);
+    say(spots.windows(2).all(|w| w[0].r <= w[1].l) && spots[0].l >= a.l + 120 && spots[2].r <= a.r - 226, format!("in the free room, none over another: {spots:?}"));
+    let post = |h: HWND, m: u32, x: i32, y: i32| unsafe { _ = PostMessageW(h, m, WPARAM(0), LPARAM(((y as isize) << 16) | (x as isize & 0xFFFF))); };
+    let click = |n: usize| {
+        let Some((part, x, y)) = places.lock().unwrap()[n] else { return };
+        let Some(h) = find(part) else { return };
+        for m in [WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP] { post(h, m, x, y); }
+    };
+    let menu = || top_windows().into_iter().find(|w| w.pid == mine && w.title == "Overlay menu" && w.is_visible).map(|w| w.h);
+    for round in ["first", "again"] {
+        for (n, name) in ALL.iter().enumerate() {
+            let from = Instant::now();
+            click(n);
+            let is_open = until(3000, || menu().is_some());
+            let ms = from.elapsed().as_secs_f64() * 1000.0;
+            wait(250);
+            let r = menu().map(rect);
+            say(is_open && ms < 200.0 && r.is_some_and(|r| r.r - r.l > 200 && r.b - r.t > 40 && r.t >= a.t), format!("{name:?} opens, {round}: {ms:.0} ms, {r:?}"));
+            wait(500); // Two quick clicks are something else.
+            click(n);
+            say(until(3000, || menu().is_none()), format!("{name:?} closes"));
+            wait(550);
+        }
+    }
+    // From one menu straight to the next.
+    click(0);
+    until(2000, || menu().is_some());
+    wait(600);
+    click(2);
+    wait(600);
+    say(top_windows().iter().filter(|w| w.pid == mine && w.title == "Overlay menu" && w.is_visible).count() == 1, "one menu at a time".into());
+    click(2);
+    until(2000, || menu().is_none());
+    // Follows, hides and comes back.
+    let before = rect(find(Part::Right).unwrap());
+    unsafe { _ = PostMessageW(app, common::PLACE, WPARAM(300), LPARAM(200)); }
+    say(until(2000, || find(Part::Right).is_some_and(|h| { let r = rect(h); r.l - before.l == 200 && r.t - before.t == 100 })), "follows a moved window".into());
+    unsafe { _ = PostMessageW(app, common::SHOW, WPARAM(SW_MINIMIZE.0 as usize), LPARAM(0)); }
+    say(until(3000, || parts().is_empty()), "gone while minimized".into());
+    unsafe { _ = PostMessageW(app, common::SHOW, WPARAM(SW_RESTORE.0 as usize), LPARAM(0)); }
+    say(until(6000, || parts().len() == 3), "back again".into());
+    say(is_visible(app), "the app itself is still there".into());
+    wait(4500);
+    let (from, cpu) = (Instant::now(), worked());
+    wait(20_000);
+    let of_core = (worked() - cpu) / from.elapsed().as_secs_f64() / 10.0;
+    say(of_core < 1.0, format!("idle for 20 s, with made-up chats: {of_core:.2}% of a core"));
+    say(memory() < 40_000, format!("uses {} KB of memory after every menu", memory()));
+    say(fs::read_to_string(folder.join("index.html")).is_ok_and(|t| t == "one"), "the project's files are as they were".into());
+    say(true, "end".into());
+}
+}

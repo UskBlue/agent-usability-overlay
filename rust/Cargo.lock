@@ -341,6 +341,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "overlay-app"
+version = "0.1.0"
+dependencies = [
+ "overlay-actions",
+ "overlay-antigravity",
+ "overlay-claude",
+ "overlay-menus",
+ "overlay-model",
+ "overlay-net",
+ "overlay-platform",
+ "overlay-setup",
+ "overlay-sync",
+ "overlay-titlebar",
+ "overlay-ui",
+ "png",
+ "serde_json",
+ "windows",
+ "windows-sys",
+ "zip",
+]
+
+[[package]]
 name = "overlay-claude"
 version = "0.1.0"
 dependencies = [

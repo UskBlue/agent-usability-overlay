@@ -1,0 +1,433 @@
+//! Every button of the joined overlay, on a pretend desk with made-up chats and folders. Nothing real is read, opened or sent.
+use super::*;
+use overlay_model::{Limit, Provider};
+use overlay_platform::{Button, Combo, Cursor, Face, Rect};
+use std::{cell::RefCell, collections::VecDeque, fs, io::Write, rc::Rc, sync::{atomic::{AtomicU32, Ordering::SeqCst}, Mutex}, time::Instant};
+
+#[derive(Default)]
+struct Pretend { faces: [Face; 3], out: VecDeque<Event>, open: Option<MenuId>, picture: Size, timers: HashMap<TimerId, u64>, copied: String, combos: Vec<Option<Combo>>, is_paused: bool, is_over: bool, is_held: bool, tip: bool, is_tight: bool, is_hidden: bool }
+impl Desk for Pretend {
+    fn scale(&self) -> f64 { 1.0 }
+    fn is_shown(&self) -> bool { !self.is_hidden }
+    fn shape(&self, p: Part) -> Option<Shape> { let f = &self.faces[index(p)]; if f.full.is_empty() { None } else if self.is_tight && f.tight.is_some() { Some(Shape::Tight) } else { Some(Shape::Full) } }
+    fn set_part(&mut self, p: Part, f: Face) { self.faces[index(p)] = f; }
+    fn set_taken(&mut self, _: Taken) {}
+    fn set_cursor(&mut self, _: Cursor) {}
+    fn toggle_menu(&mut self, m: MenuId, _: Anchor, _: By) { if self.open == Some(m) { self.close_menu(m); } else { self.out.push_front(Event::MenuOpening { menu: m, most: Size { w: 1900, h: 900 }, is_quick: false }); } }
+    // As in the real one: the menu before is told to be closed only after the new one is there.
+    fn show_menu(&mut self, m: MenuId, p: Pixels) { assert!(!p.is_empty(), "menu {m} has no picture"); if self.open != Some(m) { if let Some(b) = self.open.replace(m) { self.out.push_back(Event::MenuClosed { menu: b }); } } self.picture = p.size; }
+    fn move_menu(&mut self, _: MenuId, _: Anchor) {}
+    fn close_menu(&mut self, m: MenuId) { if self.open == Some(m) { self.open = None; self.out.push_back(Event::MenuClosed { menu: m }); } }
+    fn is_open(&self, m: MenuId) -> bool { self.open == Some(m) }
+    fn set_caret(&mut self, _: MenuId, _: Rect) {}
+    fn set_tip(&mut self, p: Option<Pixels>) { self.tip = p.is_some(); }
+    fn set_timer(&mut self, t: TimerId, a: Duration) { self.timers.insert(t, a.as_millis() as u64); }
+    fn stop_timer(&mut self, t: TimerId) { self.timers.remove(&t); }
+    fn set_shortcuts(&mut self, c: Vec<Option<Combo>>, p: bool) { self.combos = c; self.is_paused = p; }
+    fn hold_log_off(&mut self, h: bool) { self.is_held = h; }
+    fn copy(&mut self, t: &str) -> Result<(), Trouble> { self.copied = t.into(); Ok(()) }
+    fn paste(&mut self) -> Option<String> { None }
+    fn is_dark(&self) -> bool { true }
+    fn can_move(&self) -> bool { false }
+    fn quit(&mut self) { self.is_over = true; }
+}
+
+struct Told(Arc<Mutex<Snapshot>>);
+impl Provider for Told { fn app(&self) -> App { App::Claude } fn read(&mut self, _: &[serde_json::Value]) -> Snapshot { self.0.lock().unwrap().clone() } }
+
+struct Rig { core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>> }
+impl Drop for Rig { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.dir); } }
+
+static N: AtomicU32 = AtomicU32::new(0);
+fn rig() -> Rig { rig_for(App::Claude, None) }
+fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
+    let dir = dir.unwrap_or_else(|| std::env::temp_dir().join(format!("overlay-app-{}-{}", std::process::id(), N.fetch_add(1, SeqCst))));
+    let folder = dir.join("projects").join("Shop");
+    for d in [&folder, &dir.join("data"), &dir.join("home")] { fs::create_dir_all(d).unwrap(); }
+    fs::write(folder.join("index.html"), "one").unwrap();
+    let talk = dir.join("talk.jsonl");
+    fs::write(&talk, "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Make a shop\"}}\n").unwrap();
+    let chat = Chat { app, id: "abc".into(), title: "Holiday plan".into(), color: "#4C8DF6".into(), folder: Some(folder.to_string_lossy().into_owned()), saved_at: Some(talk), project: Some("Shop".into()), percent: Some(20), tokens: 5, last_at: time::now(), ..Default::default() };
+    let mut shot = Snapshot::default();
+    shot.app = app;
+    shot.limits.push(Limit { kind: "five_hour".into(), percent: 20.0, resets_at: Some(time::now() + time::HOUR) });
+    (shot.chats, shot.known) = (vec![chat.clone()], vec![chat]);
+    let shot = Arc::new(Mutex::new(shot));
+    let (opened, begun) = (Rc::new(RefCell::new(vec![])), Rc::new(RefCell::new(0)));
+    let (zip, update) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(Ok(false))));
+    let title = Rc::new(RefCell::new("Holiday plan - Claude".to_string()));
+    let (o, b, z, u) = (opened.clone(), begun.clone(), zip.clone(), update.clone());
+    let outside = Outside {
+        app, paths: actions::Paths::below(&dir), reader: Box::new(Told(shot.clone())),
+        open: Box::new(move |p| { o.borrow_mut().push(match p { Page::Web(l) => l.clone(), Page::Reveal(p) => format!("reveal {}", p.display()) }); true }),
+        title: { let t = title.clone(); Box::new(move |_| t.borrow().clone()) }, is_in_front: Box::new(|_| true), is_shift: Box::new(|| false), watch: Box::new(|_| Box::new(|_| ())),
+        download: Arc::new(move |_| { let z = z.lock().unwrap().clone(); if z.is_empty() { Err(Trouble::new("Couldn't reach GitHub")) } else { Ok(z) } }),
+        published: Arc::new(|| Ok("const int Version = 1;".into())), update: Arc::new(move || u.lock().unwrap().clone()), can_update: true, bad_version: 0,
+        hand_over: Box::new(move || { *b.borrow_mut() += 1; None }), stands: Box::new(|| ()), pcs: None, is_updated: false, tries: false,
+    };
+    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update };
+    r.tell(Event::Start);
+    r.tell(Event::Window(Some(7)));
+    r.look("Holiday plan");
+    r.until("the first read", |r| !r.core.shot.is_reading);
+    r
+}
+impl Rig {
+    fn tell(&mut self, e: Event) {
+        self.core.on(e, &mut self.desk);
+        while let Some(e) = self.desk.out.pop_front() { self.core.on(e, &mut self.desk); }
+    }
+    fn look(&mut self, name: &str) { *self.title.borrow_mut() = format!("{name} - Claude"); let l = Look { window: 7, title: self.title.borrow().clone(), is_read: true, wide: 1500, names: vec![name.into()], ..Default::default() }; self.core.looked(l, &mut self.desk); self.tell(Event::Woken); }
+    fn read(&mut self) { self.core.shot.is_reading = true; self.tell(Event::Timer(REFRESH)); self.until("a read", |r| !r.core.shot.is_reading); }
+    fn until(&mut self, what: &str, done: impl Fn(&Rig) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !done(self) { assert!(Instant::now() < end, "waited too long for {what}; says {:?}", self.core.says); thread::sleep(Duration::from_millis(3)); self.tell(Event::Woken); }
+    }
+    /// Lets the timers go off that wait at most this long.
+    fn tick(&mut self, most: u64) {
+        let mut due: Vec<TimerId> = self.desk.timers.iter().filter(|t| *t.0 >= FIRST_LATER && *t.1 <= most).map(|t| *t.0).collect();
+        due.sort();
+        for id in due { self.desk.timers.remove(&id); self.tell(Event::Timer(id)); }
+    }
+    /// A real click on a button in the title bar.
+    fn click(&mut self, part: Part, id: impl Into<ui::Id>, button: Button) {
+        let id = id.into();
+        let shape = self.desk.shape(part).unwrap_or_else(|| panic!("{part:?} is out of sight"));
+        let r = self.core.view(part, shape).rect_of(id).unwrap_or_else(|| panic!("no {id:?}"));
+        let (x, y, on, at) = ((r.l + r.r) / 2, (r.t + r.b) / 2, Place::Part(part, shape), 1_000_000 * N.fetch_add(1, SeqCst));
+        for what in [Mouse::Move { x, y }, Mouse::Down { x, y, button, at }, Mouse::Up { x, y, button, at }] { self.tell(Event::Mouse { on, what }); }
+    }
+    fn press(&mut self, menu: Menu) { let (row, id) = ui::row_of(menu, self.core.shown()); let id = if matches!(menu, Menu::Mine | Menu::Settings | Menu::Logistics | Menu::Usage) { id } else { ui::Id([("bar walk", "bar walk arrow"), ("bar new", "bar new arrow"), ("bar save", "bar save arrow"), ("bar sync", "bar sync arrow")].iter().find(|p| p.0 == id.0).map_or(id.0, |p| p.1), 0) }; self.click(row_part(row), id, Button::Left); }
+    fn menu(&self) -> Option<Menu> { self.core.sheet.as_ref().and_then(|s| s.menu) }
+    fn all(&self) -> String { let s = self.core.sheet.as_ref().expect("no menu is open"); match &s.body { Body::Menu(d) => words(d.view.tree()), Body::List(d) => words(d.view.tree()), Body::Bar(d) => words(d.view.tree()) } }
+    /// What the element with these words in the open menu does.
+    fn choose(&mut self, words: &str) {
+        let Some(Body::Menu(d)) = self.core.sheet.as_ref().map(|s| &s.body) else { panic!("no menu is open for {words}") };
+        let action = d.view.tree().unwrap().click(words).unwrap_or_else(|| panic!("no {words} in {}", self.all()));
+        self.act(action);
+    }
+    fn act(&mut self, action: menus::MenuAction) {
+        let facts = self.core.sheet.as_ref().unwrap().facts.clone();
+        let effects = self.core.state.act(action, &facts);
+        self.core.carry_out(effects, &mut self.desk);
+        self.tell(Event::Woken);
+    }
+    fn chats(&self, change: impl Fn(&mut Chat)) { let mut s = self.shot.lock().unwrap(); s.chats.iter_mut().for_each(&change); s.known.iter_mut().for_each(&change); }
+}
+fn words<A: Clone + PartialEq>(tree: Option<&ui::El<A>>) -> String { tree.unwrap().all().iter().filter_map(|e| e.words()).collect::<Vec<_>>().join(" | ") }
+
+#[test]
+fn every_menu_opens_and_closes() {
+    let mut r = rig();
+    assert!(r.desk.faces.iter().all(|f| !f.full.is_empty()));
+    for menu in MENUS { r.press(menu); assert_eq!(r.menu(), Some(menu)); assert_eq!(r.desk.open, Some(id_of(menu))); assert!(r.desk.picture.w > 200 && r.desk.picture.h > 40, "{menu:?} {:?}", r.desk.picture); }
+    r.press(Menu::Settings);
+    assert_eq!((r.menu(), r.desk.open), (None, None), "a second click closes it");
+    r.press(Menu::Usage);
+    r.tell(Event::Key { menu: id_of(Menu::Usage), key: platform::Key::Escape, held: Default::default() });
+    assert_eq!(r.menu(), None);
+    for (n, menu) in [(4, Menu::Logistics), (5, Menu::Usage)] { r.tell(Event::Shortcut(n)); assert_eq!(r.menu(), Some(menu)); }
+    r.desk.is_tight = true;
+    r.press(Menu::Walk);
+    assert_eq!(r.menu(), Some(Menu::Walk), "also without words");
+}
+
+#[test]
+fn typed_words_are_kept_when_another_menu_opens() {
+    let mut r = rig();
+    r.press(Menu::New);
+    r.act(menus::MenuAction::Typed(menus::Slot::NewExtra, "in Dutch".into()));
+    r.press(Menu::Walk);
+    assert_eq!(actions::Choices::new(&r.core.paths.choices()).new_extra, "in Dutch");
+    r.choose("Deep");
+    let dir = r.dir.clone();
+    r.dir = PathBuf::from("not this");
+    drop(r);
+    let again = rig_for(App::Claude, Some(dir));
+    assert_eq!((again.core.state.choices.level.as_str(), again.core.state.choices.new_extra.as_str()), ("Deep", "in Dutch"), "after a new start");
+}
+
+#[test]
+fn save_point_and_back() {
+    let mut r = rig();
+    r.click(Part::Middle, "bar save", Button::Left);
+    assert_eq!(r.core.says.save, "Saving...");
+    assert!(r.desk.is_held, "logging off waits");
+    r.until("the save", |r| r.core.says.save == "Saved");
+    fs::write(r.folder.join("index.html"), "two").unwrap();
+    r.tick(5000);
+    assert_eq!(r.core.says.save, "");
+    assert!(!r.desk.is_held);
+    r.press(Menu::Saves);
+    r.choose("Put back");
+    assert_eq!(fs::read_to_string(r.folder.join("index.html")).unwrap(), "two", "one click does nothing yet");
+    r.choose("Sure? Click again");
+    assert_eq!(r.menu(), None);
+    r.until("the way back", |r| r.core.says.save == "Put back");
+    assert_eq!(fs::read_to_string(r.folder.join("index.html")).unwrap(), "one");
+}
+
+#[test]
+fn walk_and_new_chat() {
+    let mut r = rig();
+    r.click(Part::Middle, "bar walk", Button::Left);
+    assert_eq!(r.core.says.walk, "Press Enter there");
+    assert!(r.folder.join("gallery-walk/next-walk.md").is_file());
+    r.tell(Event::Shortcut(1));
+    assert_eq!(r.core.says.new, "Writing note...");
+    r.until("the note", |r| r.core.says.new == "Press Enter there");
+    assert!(r.folder.join("HANDOFF.md").is_file());
+    let opened = r.opened.borrow().clone();
+    assert!(opened.len() == 2 && opened.iter().all(|l| l.starts_with("claude://code/new?q=")), "{opened:?}");
+    r.click(Part::Middle, "bar walk", Button::Left);
+    assert_eq!(r.opened.borrow().len(), 2, "not a second time while it still says something");
+}
+
+#[test]
+fn own_button() {
+    let mut r = rig();
+    r.press(Menu::Mine);
+    r.act(menus::MenuAction::AddStarter(0));
+    assert_eq!(r.core.choices.own.len(), 1);
+    r.press(Menu::Mine);
+    r.click(Part::Middle, ("bar own", 0), Button::Left);
+    assert_eq!(r.core.says.own, "Copied, paste it in", "the chat can't take it");
+    assert!(r.desk.copied.starts_with("Explain what you just did"));
+    r.tick(4000);
+    // One that can: it is sent, and as nobody takes it, it is copied after all.
+    r.chats(|c| c.can_take_own = true);
+    r.read();
+    r.desk.copied.clear();
+    r.tell(Event::Shortcut(6));
+    assert_eq!((r.core.says.own.as_str(), r.core.is_sending), ("Sending...", true));
+    for _ in 0..12 { r.tick(1000); }
+    assert_eq!((r.core.says.own.as_str(), r.core.is_sending), ("Copied, paste it in", false));
+    assert!(!r.desk.copied.is_empty());
+}
+
+#[test]
+fn without_a_chat_nothing_is_sent() {
+    let mut r = rig();
+    r.look("Something else");
+    for n in 0..3 { r.tell(Event::Shortcut(n)); }
+    let s = &r.core.says;
+    assert_eq!([&s.walk, &s.new, &s.save], ["Open a Code chat first"; 3]);
+    assert!(r.opened.borrow().is_empty());
+    assert!(!r.folder.join("gallery-walk").exists());
+}
+
+fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+    for (name, text) in files { z.start_file(format!("web-main/{name}"), zip::write::SimpleFileOptions::default()).unwrap(); z.write_all(text.as_bytes()).unwrap(); }
+    z.finish().unwrap().into_inner()
+}
+
+#[test]
+fn sync_another_project() {
+    let mut r = rig();
+    *r.zip.lock().unwrap() = zip_of(&[("src/shop.js", "new"), (".claude/skills/x/SKILL.md", "do things"), ("README.md", "read")]);
+    r.press(Menu::Sync);
+    r.act(menus::MenuAction::Typed(menus::Slot::Link, "https://github.com/someone/web".into()));
+    r.choose("Sync now");
+    assert_eq!(r.core.says.sync, "Syncing...");
+    r.until("the question", |r| r.core.state.choice.is_some());
+    assert_eq!(r.menu(), Some(Menu::Sync));
+    assert!(r.all().contains("Claude skills") && !r.folder.join("README.md").exists(), "asked before anything is written");
+    r.choose("Sync what is on");
+    r.until("the files", |r| r.core.says.sync == "2 updated");
+    assert_eq!(fs::read_to_string(r.folder.join("src/shop.js")).unwrap(), "new");
+    assert!(!r.folder.join(".claude").exists(), "what makes Claude do things starts off");
+    assert_eq!(SavePoint::list(&r.core.paths, &r.folder.to_string_lossy()).len(), 1, "a save point first");
+    r.tick(5000);
+    r.zip.lock().unwrap().clear();
+    r.tell(Event::Shortcut(3));
+    r.until("the trouble", |r| r.core.says.sync == "Didn't work");
+    assert!(r.all().contains("Couldn't reach GitHub"));
+}
+
+#[test]
+fn updates() {
+    let mut r = rig();
+    r.click(Part::Left, "bar sync", Button::Left);
+    r.until("the answer", |r| r.core.says.sync == "Latest version");
+    assert_eq!(r.menu(), None);
+    r.tick(5000);
+    *r.update.lock().unwrap() = Err(Trouble::new("I can't tell who made it"));
+    r.click(Part::Left, "bar sync", Button::Left);
+    r.until("the trouble", |r| r.core.says.sync == "Didn't work");
+    assert!(r.all().contains("I can't tell who made it"), "told in the menu, which opens by itself");
+    r.tick(5000);
+    *r.update.lock().unwrap() = Ok(true);
+    r.click(Part::Left, "bar sync", Button::Left);
+    r.press(Menu::Usage);
+    r.until("the new one", |r| r.core.says.sync == "Updating...");
+    r.tick(1000);
+    assert_eq!((*r.begun.borrow(), r.desk.is_over), (0, false), "not while a menu is open");
+    r.press(Menu::Usage);
+    r.tick(1000);
+    assert_eq!((*r.begun.borrow(), r.desk.is_over), (1, true));
+}
+
+#[test]
+fn hidden_buttons() {
+    let mut r = rig();
+    r.press(Menu::Settings);
+    for part in ["Logistics", "Usage", "GalleryWalk", "Continue with New", "Save point", "My overlay buttons", "Sync"] { r.act(menus::MenuAction::TurnShown(part.into())); }
+    assert!(r.desk.faces[0].full.is_empty() && r.desk.faces[1].full.is_empty() && !r.desk.faces[2].full.is_empty(), "the dots always show");
+    r.tell(Event::Shortcut(5));
+    assert_eq!(r.menu(), Some(Menu::Usage), "a hidden one hangs at the dots");
+    let wide = r.desk.faces[2].full.size.w;
+    r.tell(Event::Shortcut(2));
+    assert!(r.desk.faces[2].full.size.w > wide && r.desk.faces[2].tight.is_some(), "and says there how it goes");
+    r.press(Menu::Settings);
+    r.act(menus::MenuAction::ShowAll);
+    assert!(r.desk.faces.iter().all(|f| !f.full.is_empty()));
+}
+
+#[test]
+fn right_click_and_the_end() {
+    let mut r = rig();
+    r.click(Part::Left, "bar dots", Button::Right);
+    assert!(r.all().contains("My PCs") && r.all().contains("Close the overlay"));
+    r.core.bar_action(BarAction::ShowPcs, &mut r.desk);
+    r.tell(Event::Woken);
+    assert!(r.menu() == Some(Menu::Sync) && r.core.state.is_on_pcs);
+    r.click(Part::Middle, "bar save", Button::Left);
+    r.core.bar_action(BarAction::Quit, &mut r.desk);
+    r.tell(Event::AppEnded);
+    assert!(!r.desk.is_over, "not while files are written");
+    r.until("the save", |r| r.core.says.save == "Saved");
+    r.tick(5000);
+    r.tick(1000);
+    assert!(r.desk.is_over);
+}
+
+#[test]
+fn keys() {
+    let mut r = rig();
+    assert!(r.desk.combos.len() == 9 && r.desk.combos.iter().all(Option::is_some));
+    r.press(Menu::Mine);
+    r.act(menus::MenuAction::OwnTab { is_keys: true });
+    r.act(menus::MenuAction::KeyTurned(0, true));
+    assert!(r.desk.is_paused);
+    r.act(menus::MenuAction::KeyPressed(0, "Ctrl+Alt+K".into()));
+    assert!(!r.desk.is_paused);
+    assert_eq!((r.desk.combos[0], actions::Choices::new(&r.core.paths.choices()).keys.chosen(0).to_string()), (Combo::parse("Ctrl+Alt+K"), "Ctrl+Alt+K".to_string()));
+    r.tell(Event::ShortcutsRefused { taken: vec![0], typing: vec![] });
+    assert!(r.core.state.choices.keys.taken[0]);
+}
+
+#[test]
+fn chats_and_files() {
+    let mut r = rig();
+    r.press(Menu::Usage);
+    assert!(r.all().contains("Shop") && r.all().contains("5-hour"));
+    r.core.list_action(ListAction::OpenChat("local_01234567-89ab-cdef-0123-456789abcdef".into()), &mut r.desk);
+    r.tell(Event::Woken);
+    assert_eq!(r.menu(), None);
+    r.core.list_action(ListAction::OpenChat("local_../../evil".into()), &mut r.desk);
+    r.core.list_action(ListAction::Reveal("C:\\a.exe".into()), &mut r.desk);
+    assert_eq!(*r.opened.borrow(), ["claude://claude.ai/epitaxy/local_01234567-89ab-cdef-0123-456789abcdef", "reveal C:\\a.exe"], "a file is only shown, a strange id not followed");
+}
+
+#[test]
+fn antigravity_shows_only_what_works_there() {
+    let mut r = rig_for(App::Antigravity, None);
+    r.core.shot.app = App::Antigravity;
+    let s = r.core.shown();
+    assert_eq!((s.walk, s.new, s.save, s.own, s.sync, s.usage, s.logistics), (false, false, true, true, true, true, true));
+    r.tell(Event::Shortcut(0));
+    r.tell(Event::Shortcut(1));
+    assert!(r.opened.borrow().is_empty() && r.core.says == ui::Says::default());
+}
+
+#[test]
+fn rests_when_nothing_happens() {
+    let mut r = rig();
+    r.tell(Event::Mouse { on: Place::Part(Part::Right, Shape::Full), what: Mouse::Leave });
+    assert!(!r.desk.timers.contains_key(&DRAW), "no clock runs for the drawing");
+    assert_eq!(r.desk.timers[&REFRESH], 4000);
+    r.desk.is_hidden = true;
+    r.tell(Event::Shown(false));
+    r.tell(Event::Timer(REFRESH));
+    assert_eq!(r.desk.timers[&REFRESH], 30_000, "nobody sees it");
+}
+
+#[test]
+fn never_to_the_chat_before() {
+    let mut r = rig();
+    r.press(Menu::Mine);
+    r.act(menus::MenuAction::AddStarter(0));
+    r.press(Menu::Mine);
+    r.chats(|c| { c.can_take_own = true; c.can_take_prompts = true; });
+    r.read();
+    // Another chat was opened, and the title bar was not looked at since.
+    *r.title.borrow_mut() = "Game - Claude".into();
+    for n in [0, 1, 2, 6] { r.tell(Event::Shortcut(n)); }
+    let s = &r.core.says;
+    assert_eq!([&s.walk, &s.new, &s.save, &s.own], ["Open a Code chat first"; 4]);
+    assert!(!r.core.is_sending && r.opened.borrow().is_empty());
+    r.look("Holiday plan");
+    assert!(r.core.here().is_some());
+}
+
+#[test]
+fn the_chat_stays_while_hidden() {
+    let mut r = rig();
+    r.desk.is_hidden = true;
+    r.tell(Event::Window(None));
+    r.tell(Event::Shown(false));
+    r.read();
+    assert!(r.core.here().is_some(), "the last one that was open");
+    assert_eq!(r.desk.timers[&REFRESH], 30_000);
+    r.desk.is_hidden = false;
+    r.tell(Event::Window(Some(7)));
+    r.tell(Event::Shown(true));
+    assert!(r.core.here().is_some() && r.desk.timers[&REFRESH] <= 4000, "and read again soon");
+}
+
+#[test]
+fn words_still_being_typed_count() {
+    let mut r = rig();
+    r.press(Menu::New);
+    r.act(menus::MenuAction::Typed(menus::Slot::NewExtra, "in Dutch".into()));
+    r.act(menus::MenuAction::Typed(menus::Slot::WalkExtra, "only birds".into()));
+    r.tell(Event::Shortcut(0));
+    assert!(fs::read_to_string(r.folder.join("gallery-walk/next-walk.md")).unwrap().contains("only birds"));
+    r.tell(Event::Shortcut(1));
+    r.until("the note", |r| r.core.says.new == "Press Enter there");
+    assert!(fs::read_to_string(r.folder.join("HANDOFF.md")).unwrap().contains("in Dutch"));
+}
+
+#[test]
+fn a_link_changed_back_is_kept() {
+    let mut r = rig();
+    let folder = r.folder.to_string_lossy().into_owned();
+    let (a, b) = ("https://github.com/someone/a", "https://github.com/someone/b");
+    r.core.sync.set_url(&folder, a);
+    r.press(Menu::Sync);
+    for link in [b, a] { r.act(menus::MenuAction::Typed(menus::Slot::Link, link.into())); r.act(menus::MenuAction::Left(menus::Slot::Link)); assert_eq!(r.core.sync.url_for(&folder), link); }
+}
+
+#[test]
+fn without_a_key_it_still_tells() {
+    let mut r = rig();
+    r.core.can_update = false;
+    r.click(Part::Left, "bar sync", Button::Left);
+    r.until("the answer", |r| r.core.says.sync == "Latest version");
+    r.tick(5000);
+    r.core.published = Arc::new(|| Ok("const int Version = 9999;".into()));
+    r.click(Part::Left, "bar sync", Button::Left);
+    r.until("the answer", |r| r.core.says.sync == "Didn't work");
+    assert!(r.all().contains("There is a newer version"));
+}
+
+#[test]
+fn typed_words_outlive_the_end() {
+    let mut r = rig();
+    r.press(Menu::New);
+    r.act(menus::MenuAction::Typed(menus::Slot::NewExtra, "in Dutch".into()));
+    r.tell(Event::AppEnded);
+    assert!(r.desk.is_over);
+    assert_eq!(actions::Choices::new(&r.core.paths.choices()).new_extra, "in Dutch");
+}

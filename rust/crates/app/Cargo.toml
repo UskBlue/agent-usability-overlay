@@ -1,0 +1,44 @@
+[package]
+name = "overlay-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "overlay_app"
+
+[[bin]]
+name = "overlay-app"
+path = "src/main.rs"
+
+[dependencies]
+overlay-model.workspace = true
+overlay-claude = { path = "../claude" }
+overlay-antigravity = { path = "../antigravity" }
+overlay-actions = { path = "../actions" }
+overlay-sync = { path = "../sync" }
+overlay-net = { path = "../net" }
+overlay-titlebar = { path = "../titlebar" }
+overlay-platform = { path = "../platform" }
+overlay-ui = { path = "../ui" }
+overlay-menus = { path = "../menus" }
+overlay-setup = { path = "../setup" }
+png = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media", "Win32_Security", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus",
+    "Win32_System_StationsAndDesktops", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging",
+] }
+
+# The whole overlay on a pretend app's window, on a desktop that is never shown.
+[[test]]
+name = "whole"
+harness = false

@@ -1,0 +1,138 @@
+//! All that the overlay reaches outside of itself. Tests give their own.
+use overlay_actions::{menu::Page, Paths};
+use overlay_model::{App, Provider, Trouble};
+use overlay_net::{Link, Pcs};
+use overlay_titlebar::Look;
+use std::{path::Path, sync::Arc};
+
+pub type Read<T> = Arc<dyn Fn() -> Result<T, Trouble> + Send + Sync>;
+pub type Download = Arc<dyn Fn(&overlay_sync::Repo) -> Result<Vec<u8>, Trouble> + Send + Sync>;
+/// What the title bar's reader is told: which window, or that something may have changed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Watching { At(Option<u64>), Soon }
+pub type StartWatch = Box<dyn FnOnce(Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)>>;
+
+pub struct Outside {
+    pub app: App,
+    pub paths: Paths,
+    pub reader: Box<dyn Provider>,
+    /// Opens a link, or shows a file in its folder. False when that failed.
+    pub open: Box<dyn Fn(&Page) -> bool>,
+    pub title: Box<dyn Fn(u64) -> String>,
+    /// Whether the app's window, or one of the overlay's own, is in front.
+    pub is_in_front: Box<dyn Fn(Option<u64>) -> bool>,
+    /// Whether Shift is held down, for marking text with a click.
+    pub is_shift: Box<dyn Fn() -> bool>,
+    pub watch: StartWatch,
+    pub download: Download,
+    /// The text on GitHub that tells the newest version.
+    pub published: Read<String>,
+    pub update: Read<bool>,
+    /// False while updates can't be checked, as there is no key yet: then nothing is tried without being asked.
+    pub can_update: bool,
+    /// A version that kept falling over here. It is not fetched again by itself.
+    pub bad_version: u32,
+    /// Starts the new version. Words when that failed.
+    pub hand_over: Box<dyn Fn() -> Option<&'static str>>,
+    /// Told after 20 seconds: this version works.
+    pub stands: Box<dyn Fn()>,
+    pub pcs: Option<(Arc<Pcs>, Arc<Link>)>,
+    /// Right after an update.
+    pub is_updated: bool,
+    /// Opens each menu by itself, one after the other.
+    pub tries: bool,
+}
+
+/// The file with the number of a version that did not work here.
+pub const BAD: &str = "bad-version.txt";
+
+/// The real things, for the overlay that runs.
+pub fn real(app: App, paths: Paths) -> Outside {
+    use overlay_net::{get::system, repo::Repo, update};
+    let folder = paths.data.clone();
+    let reader: Box<dyn Provider> = match app {
+        App::Claude => Box::new(overlay_claude::ClaudeReader::new(&paths.home, &paths.app_data, std::env::var_os("APPDATA").unwrap_or_default(), &folder)),
+        App::Antigravity => Box::new(overlay_antigravity::AntigravityReader::default().remember_in(folder.join("antigravity-limits.json"))),
+    };
+    let pcs = (app == App::Claude).then(|| {
+        let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "This PC".into());
+        (Arc::new(Pcs::new(folder.join("pcs.json"), &name)), Link::new(overlay_net::Net::from_tailscale, Link::PORT, folder.join(overlay_setup::files::LINKING_OFF)))
+    });
+    let bad_version = std::fs::read_to_string(folder.join(BAD)).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+    let to = folder.clone();
+    Outside {
+        app, paths, reader, open: Box::new(open), title: Box::new(title), is_in_front: Box::new(is_in_front), is_shift: Box::new(is_shift), watch: Box::new(move |on_look| watch(app, on_look)),
+        download: Arc::new(|r| Repo { owner: r.owner.clone(), name: r.name.clone(), branch: r.branch.clone() }.download(&system())),
+        published: Arc::new(|| update::read_published(&system())),
+        update: Arc::new(move || update::run(&to, &|w| update::read_release(&system(), w), &update::NoKey)),
+        can_update: false, bad_version, hand_over: Box::new(|| Some("Didn't work")), stands: Box::new(|| ()), pcs, is_updated: false, tries: false,
+    }
+}
+
+#[cfg(windows)]
+fn watch(app: App, on_look: Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)> {
+    use overlay_titlebar::*;
+    let Ok(watch) = Watch::start(|| Uia::new().ok(), on_look) else { return Box::new(|_| ()) };
+    Box::new(move |w| match w {
+        Watching::At(id) => watch.set_target(id.map(|id| Target { window: id as isize, app: TargetApp::of(app) })),
+        Watching::Soon => watch.soon(),
+    })
+}
+#[cfg(not(windows))]
+fn watch(_: App, _: Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)> { Box::new(|_| ()) }
+
+#[cfg(windows)]
+mod system {
+    use super::*;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::{Foundation::HWND, UI::{Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT}, Shell::ShellExecuteW, WindowsAndMessaging::*}};
+
+    fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
+    /// Only links of claude.ai and the Claude app, and only folders: a file is never opened itself.
+    pub fn open(page: &Page) -> bool {
+        let (what, args) = match page {
+            Page::Web(link) if link.starts_with("https://claude.ai/") || link.starts_with("claude://") => (wide(link), None),
+            Page::Web(_) => return false,
+            Page::Reveal(path) => {
+                let path = path.to_string_lossy();
+                // Two marks begin the name of another PC, which would be told who is asking.
+                if path.contains('"') || path.starts_with("\\\\") || path.starts_with("//") || !Path::new(&*path).exists() { return false; }
+                (wide(&format!("{}\\explorer.exe", std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()))), Some(wide(&format!("/select,\"{path}\""))))
+            }
+        };
+        unsafe { ShellExecuteW(null_mut(), null(), what.as_ptr(), args.as_ref().map_or(null(), |a| a.as_ptr()), null(), SW_SHOWNORMAL) as usize > 32 }
+    }
+    pub fn title(window: u64) -> String {
+        let mut words = [0u16; 512];
+        let n = unsafe { GetWindowTextW(window as usize as HWND, words.as_mut_ptr(), words.len() as i32) }.max(0) as usize;
+        String::from_utf16_lossy(&words[..n])
+    }
+    pub fn is_shift() -> bool { unsafe { GetKeyState(VK_SHIFT as i32) < 0 } }
+    pub fn is_in_front(window: Option<u64>) -> bool {
+        unsafe {
+            let front = GetForegroundWindow();
+            let mut pid = 0;
+            GetWindowThreadProcessId(front, &mut pid);
+            !front.is_null() && (window == Some(front as usize as u64) || pid == std::process::id())
+        }
+    }
+}
+#[cfg(not(windows))]
+mod system {
+    use super::*;
+    pub fn open(page: &Page) -> bool {
+        let what = match page {
+            Page::Web(link) if link.starts_with("https://claude.ai/") || link.starts_with("claude://") => link.clone(),
+            Page::Web(_) => return false,
+            Page::Reveal(path) => match path.parent() { Some(folder) => folder.to_string_lossy().into_owned(), None => return false },
+        };
+        std::process::Command::new("xdg-open").arg(what).spawn().is_ok()
+    }
+    pub fn title(_: u64) -> String { String::new() }
+    pub fn is_in_front(_: Option<u64>) -> bool { false }
+    pub fn is_shift() -> bool { false }
+    #[allow(dead_code)]
+    fn unused(_: &Path) {}
+}
+pub use system::open;
+use system::{is_in_front, is_shift, title};

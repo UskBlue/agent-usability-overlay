@@ -177,7 +177,10 @@ impl<A: Clone + PartialEq> View<A> {
             }
             Input::Wheel { x, y, by } => { let p = at(x, y); self.mouse = Some(p); self.wheel(text, p, by, now); }
             Input::Key(k, m) => self.key(text, host, k, m, now, &mut out),
-            Input::Text(t) => if let Some(id) = self.focus { if let Some(rule) = self.rule(id) { if t.chars().any(|c| !c.is_control()) && self.fields.get_mut(&id).is_some_and(|e| e.insert(&t, rule, true)) { self.changed(text, id, now, &mut out.actions); } } },
+            Input::Text(t) => if let Some(id) = self.focus { if let Some(rule) = self.rule(id) { if t.chars().any(|c| !c.is_control()) && self.fields.get_mut(&id).is_some_and(|e| e.insert(&t, rule, true)) { self.changed(text, id, now, &mut out.actions); } }
+                // A letter alone comes as text: a box for keys then says what it needs.
+                else if self.field(id).is_some_and(|f| matches!(f.takes, Takes::Keys(_))) { if let Some(c) = t.chars().next().filter(char::is_ascii_alphanumeric) { self.key(text, host, Key::Char(c.to_ascii_uppercase()), Mods::default(), now, &mut out); } }
+            },
             Input::Unfocus => { self.blur(&mut out.actions); self.place(text, false); }
         }
         out
