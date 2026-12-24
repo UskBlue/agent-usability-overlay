@@ -1482,6 +1482,7 @@ class Fold
         win.Content = view;
         win.Deactivated += delegate { Close(); };
         front.Tick += delegate { TakeKeyboard(); };
+        settle.Tick += delegate { settle.Stop(); if (IsOpen != isWanted) Toggle(); };
         win.KeyDown += (s, e) => { if (e.Key == Key.Escape) Close(); };
     }
 
@@ -1493,8 +1494,34 @@ class Fold
     /// <summary>Goes along when its button moves.</summary>
     public void Follow() { if (win.IsVisible) Place(); }
     public IntPtr Handle { get { return new WindowInteropHelper(win).Handle; } }
-    public void Close() { if (!win.IsVisible) return; front.Stop(); Keyboard.ClearFocus(); win.Hide(); view.Content = null; onChange(); } // Drawn anew when it opens, so nothing is kept.
+    public void Close() { settle.Stop(); if (!win.IsVisible) return; front.Stop(); Keyboard.ClearFocus(); win.Hide(); view.Content = null; onChange(); } // Drawn anew when it opens, so nothing is kept.
     public void Redraw() { if (win.IsVisible) { view.Content = draw(); Place(); } }
+    /// <summary>When the mouse button was let go, as Windows tells it: a click that had to wait is known by it.</summary>
+    internal static int ClickedAt;
+    const int Quick = 200;
+    static Fold settling;
+    readonly DispatcherTimer settle = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(Quick) };
+    int? lastClick;
+    bool isWanted;
+
+    /// <summary>
+    /// A click on its button. The first one counts at once. Quick ones after it, and ones that had to wait, only turn what is wanted, and that is
+    /// done once they stop: each opening takes time, and they would pile up and go on long after the last click.
+    /// </summary>
+    public void Click()
+    {
+        int at = ClickedAt;
+        bool isQuick = lastClick != null && unchecked(at - lastClick.Value) < Quick || unchecked(Environment.TickCount - at) > Quick;
+        lastClick = at;
+        if (settling != null && settling != this) settling.settle.Stop();
+        settling = this;
+        if (!isQuick && !settle.IsEnabled) { Toggle(); return; }
+        if (!settle.IsEnabled) isWanted = IsOpen;
+        isWanted = !isWanted;
+        settle.Stop(); settle.Start();
+        if (front.IsEnabled) { front.Stop(); front.Start(); }
+    }
+
     /// <summary>
     /// One that opens by itself leaves the keyboard where it is. One that is clicked open takes it a moment later: Claude redraws itself each
     /// time it loses and gets the keyboard, so with quick clicks on the same button it would flicker.
@@ -1612,7 +1639,7 @@ class Bar : Window
         var spot = new Border { Cursor = Cursors.Hand, Margin = new Thickness(gap, 0, 0, 0) };
         spot.MouseEnter += delegate { Redraw(); };
         spot.MouseLeave += delegate { Redraw(); };
-        spot.MouseLeftButtonUp += delegate { onClick(); };
+        spot.MouseLeftButtonUp += (s, e) => { Fold.ClickedAt = e.Timestamp; onClick(); };
         row.Children.Add(spot);
         return spot;
     }
@@ -1632,16 +1659,16 @@ class Bar : Window
 
         menu.Choices = new Choices(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "choices.json"));
         var right = new StackPanel { Orientation = Orientation.Horizontal };
-        logisticsSpot = Spot(right, 0, () => logistics.Toggle());
-        usageSpot = Spot(right, 6, () => usage.Toggle());
+        logisticsSpot = Spot(right, 0, () => logistics.Click());
+        usageSpot = Spot(right, 6, () => usage.Click());
         Content = right;
         var centre = new StackPanel { Orientation = Orientation.Horizontal };
         walkSpot = Spot(centre, 0, StartWalk);
-        walkArrow = Spot(centre, 0, () => walk.Toggle());
+        walkArrow = Spot(centre, 0, () => walk.Click());
         newSpot = Spot(centre, 8, StartNew);
-        newArrow = Spot(centre, 0, () => fresh.Toggle());
+        newArrow = Spot(centre, 0, () => fresh.Click());
         saveSpot = Spot(centre, 8, StartSave);
-        saveArrow = Spot(centre, 0, () => { menu.Asked = null; saves.Toggle(); });
+        saveArrow = Spot(centre, 0, () => { menu.Asked = null; saves.Click(); });
         for (int i = 0; i < ownSpots.Length; i++)
         {
             int n = i;
@@ -1651,15 +1678,15 @@ class Bar : Window
         {
             // A button half made is still there after a look at something else.
             if (!HasDraft) menu.Editing = null;
-            my.Toggle();
+            my.Click();
         });
         middle.Content = centre;
         left.ShowActivated = false;
         left.Title = "Claude sync";
         var far = new StackPanel { Orientation = Orientation.Horizontal };
         syncSpot = Spot(far, 0, () => StartSync(false));
-        syncArrow = Spot(far, 0, () => { menu.Asked = null; menu.IsOnPcs = false; syncMenu.Toggle(); });
-        dotSpot = Spot(far, 6, () => settings.Toggle());
+        syncArrow = Spot(far, 0, () => { menu.Asked = null; menu.IsOnPcs = false; syncMenu.Click(); });
+        dotSpot = Spot(far, 6, () => settings.Click());
         left.Content = far;
 
         logistics = new Fold("Claude logistics", logisticsSpot, true, () => Menus.Logistics(shot.Files, Theme.Current()), MenuTurned);
