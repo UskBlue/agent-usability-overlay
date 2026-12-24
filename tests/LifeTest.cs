@@ -91,7 +91,8 @@ static class LT
             {
                 Thread.Sleep(300);
                 Is(Win.IsOn("lt-pretend") == at.StartsWith("AnthropicClaude"), "counts as the Claude app only when it is: " + at);
-                p.Kill(); p.WaitForExit();
+                bool isStill = Win.IsOn("lt-pretend"); p.Kill(); p.WaitForExit();
+                Is(isStill == at.StartsWith("AnthropicClaude") && !Win.IsOn("lt-pretend"), "asked again the same, and no longer once it ended: " + at);
             }
         }
         Console.WriteLine(bad == 0 ? "all ok" : bad + " failed");

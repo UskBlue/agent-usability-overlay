@@ -37,6 +37,9 @@ static class NT{
   File.SetLastWriteTimeUtc(F("a"),DateTime.UtcNow);File.WriteAllText(g,R("s1",-1,10)+R("m1",-2,100));Is(Tok(Try(New()),"a")==115,"a reply repeated by a helper counts once in the total, gives "+Tok(Try(New()),"a"));
   File.WriteAllText(F("b"),"{\"type\":\"ai-title\",\"aiTitle\":\"by Claude\"}\n"+R("k1",-2,40));Is(Try(New()).Chats.First(c=>c.Id=="b").Title=="by Claude","a chat without a record has the name Claude gave it");
   File.WriteAllText(F("b"),"{\"type\":\"custom-title\",\"customTitle\":\"mine\"}\n{\"type\":\"ai-title\",\"aiTitle\":\"by Claude\"}\n"+R("k1",-2,40));Is(Try(New()).Chats.First(c=>c.Id=="b").Title=="mine","the person's own name wins");
+  // a chat its writer holds open: Windows may tell an old size, but the reply still counts within five reads
+  Clear();File.WriteAllText(F("a"),R("m1",-2,100));r=New();Try(r);using(var w=new FileStream(F("a"),FileMode.Append,FileAccess.Write,FileShare.ReadWrite)){var more=System.Text.Encoding.UTF8.GetBytes(R("m2",-1,30));w.Write(more,0,more.Length);w.Flush();long got=0;int reads=0;while(got!=130&&reads<5){got=Tok(Try(r),"a");reads++;}Is(got==130,"held open by its writer: counted after "+reads+" reads");}
+  File.AppendAllText(F("a"),R("m3",-1,7));Is(Tok(Try(r),"a")==137,"written and closed: counted at once");
   // copies
   Clear();File.WriteAllText(F("a"),R("m1",-9,100));File.WriteAllText(F("b"),R("m1",-9,100)+R("m2",-1,7));s=Try(New());Is(s.Chats.Sum(c=>c.WindowTokens)==107,"copied chat: replies counted once in all, gives "+s.Chats.Sum(c=>c.WindowTokens));
   // limits
@@ -54,6 +57,12 @@ static class NT{
   Live("x","idle",0,-1,20,60);s=Try(New());var c0=s.Chats[0];Is(c0.TotalTokens==2000&&c0.Tokens==2000&&c0.WindowTokens==500,"columns: "+c0.WindowTokens+" "+c0.Tokens+" "+c0.TotalTokens);
   Is(c0.Doing.Count==1&&c0.Doing[0].StartsWith("Last request: 500,"),"last request over a compaction and a helper's end: "+string.Join("/",c0.Doing));
   Clear();File.WriteAllText(F("x"),R("o",-100,1000)+R("p",-1,500));Live("x","idle",0,-20,80,-10);s=Try(New());c0=s.Chats[0];Is(c0.WindowTokens==500&&c0.Percent==null&&s.FullAt==null,"reset passed, no new reading: window starts at the reset");
+  // the app's own names of chats, wherever it is installed
+  Clear();File.WriteAllText(F("x"),R("o",-5,100));foreach(string p in new[]{"Claude_new","Other_app"}){string d=Path.Combine(home,"local","Packages",p,"LocalCache","Roaming","Claude","claude-code-sessions","1","2");Directory.CreateDirectory(d);File.WriteAllText(Path.Combine(d,"local_1.json"),"{\"cliSessionId\":\"x\",\"sessionId\":\"local_1\",\"title\":\"From "+p+"\",\"lastFocusedAt\":1}");}
+  s=Try(New());Is(s.Chats.Count==1&&s.Chats[0].Title=="From Claude_new","a chat's name from the app's own folder, gives "+s.Chats[0].Title);
+  // how often it reads
+  Is(Bar.IsDue(true,false,4)&&!Bar.IsDue(false,false,4)&&!Bar.IsDue(false,false,29)&&Bar.IsDue(false,false,30)&&Bar.IsDue(false,true,4)&&Bar.IsDue(false,false,-9),"reads each time while shown or shared, else each half minute, also after the clock was set back");
+  var alone=new Reader{Pcs=new Pcs(b+"pcs.json","A",System.Net.IPAddress.Loopback,0,0)};bool was=alone.IsShared;alone.Pcs.Code=Pcs.NewCode();Is(!new Reader().IsShared&&!was&&alone.IsShared,"shared only once there is a code for other PCs");
   // odd rows
   Clear();File.WriteAllText(F("x"),"\n\r\n{}\n[]\nnull\n{\"type\":\"assistant\",\"message\":\"usage\",\"usage\":{}}\n{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":\"x\"}},\"timestamp\":5}\n{\"type\":\"assistant\",\"message\":{\"id\":null,\"usage\":{\"input_tokens\":null,\"output_tokens\":9}},\"uuid\":\"z\",\"timestamp\":\""+T(-1)+"\"}\r\n");Is(Tok(Try(New()),"x")==9,"odd rows");
   if(Directory.Exists(home))Directory.Delete(home,true);

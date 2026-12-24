@@ -114,6 +114,9 @@ class Reader
     class Tally
     {
         public long Offset;
+        /// <summary>The file's size and time when it was last opened.</summary>
+        public long Size = -1;
+        public DateTime Stamp;
         public Dictionary<string, KeyValuePair<DateTime, long>> Replies = new Dictionary<string, KeyValuePair<DateTime, long>>();
         public string Title = "";
         /// <summary>The name Claude gave it, for a chat the app keeps no record of.</summary>
@@ -144,6 +147,8 @@ class Reader
     public Link Link;
     /// <summary>The same for PCs the person connected by hand.</summary>
     public Pcs Pcs;
+    /// <summary>Whether another PC can ask for the chats here.</summary>
+    public bool IsShared { get { return Link != null && Link.IsOn && Link.Found.Count > 0 || Pcs != null && (Pcs.Code != "" || Pcs.All.Count > 0); } }
 
     internal static object Get(object map, string key)
     {
@@ -173,7 +178,7 @@ class Reader
         using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
         using (var r = new StreamReader(f, Encoding.UTF8)) return r.ReadToEnd();
     }
-    static IEnumerable<string> Dirs(string path) { try { return Directory.GetDirectories(path); } catch { return new string[0]; } }
+    static IEnumerable<string> Dirs(string path, string pattern = "*") { try { return Directory.GetDirectories(path, pattern); } catch { return new string[0]; } }
     static IEnumerable<FileInfo> Files(string path, string pattern)
     {
         try { return new DirectoryInfo(path).GetFiles(pattern); } catch { return new FileInfo[0]; }
@@ -227,6 +232,8 @@ class Reader
     Tally Follow(FileInfo file)
     {
         Tally tally;
+        // A file that looks unchanged is not opened. While a program holds it open, Windows may tell an old size, so every fifth time it is.
+        if (turn % 5 != 0 && tallies.TryGetValue(file.FullName, out tally) && tally.Size == file.Length && tally.Stamp == file.LastWriteTimeUtc) return tally;
         using (var f = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
         {
             if (!tallies.TryGetValue(file.FullName, out tally) || f.Length < tally.Offset)
@@ -257,12 +264,15 @@ class Reader
                 tally.Offset += end + 1;
                 bytes = piece;
             }
+            tally.Size = file.Length;
+            tally.Stamp = file.LastWriteTimeUtc;
         }
         return tally;
     }
 
     List<string> chatFolders;
-    DateTime foldersAt;
+    DateTime foldersAt, zoneAt;
+    int turn;
 
     /// <summary>The app's own folders with a file for each chat. Looked up again each minute: another account has another one.</summary>
     List<string> ChatFolders()
@@ -271,8 +281,8 @@ class Reader
         // Where the app keeps these differs with how it was installed.
         var apps = Dirs(Path.Combine(local, "Claude-Data")).ToList();
         apps.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Claude"));
-        foreach (string package in Dirs(Path.Combine(local, "Packages")))
-            if (Path.GetFileName(package).StartsWith("Claude_")) apps.Add(Path.Combine(package, "LocalCache", "Roaming", "Claude"));
+        foreach (string package in Dirs(Path.Combine(local, "Packages"), "Claude_*"))
+            apps.Add(Path.Combine(package, "LocalCache", "Roaming", "Claude"));
         foldersAt = DateTime.UtcNow;
         return chatFolders = apps.SelectMany(app => Dirs(Path.Combine(app, "claude-code-sessions"))).SelectMany(a => Dirs(a)).ToList();
     }
@@ -434,8 +444,10 @@ class Reader
 
     public Snapshot Read()
     {
-        TimeZoneInfo.ClearCachedData(); // Or "full around" stays in the old time zone after a trip.
+        turn++;
         DateTime now = DateTime.UtcNow, since = now.AddHours(-24);
+        // Or "full around" stays in the old time zone after a trip.
+        if (Math.Abs((now - zoneAt).TotalSeconds) >= 60) { zoneAt = now; TimeZoneInfo.ClearCachedData(); }
         double nowMs = (now - Epoch).TotalMilliseconds;
         var shot = new Snapshot();
         var live = Live(nowMs);
@@ -757,6 +769,7 @@ static class Win
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
     [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint a, bool i, uint pid);
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageName(IntPtr h, int f, StringBuilder s, ref int n);
 
     /// <summary>From here on this thread gets and gives the screen's real pixels, also on a monitor with other scaling. Returns what to set back.</summary>
@@ -793,10 +806,25 @@ static class Win
     /// <summary>Whether the Claude app itself runs, also without a window. Claude Code's own program has the same name and does not count.</summary>
     public static bool IsOn(string name)
     {
+        // Going through all programs takes long: only once the one that was seen has ended.
+        if (seenPid != 0 && seenName == name && IsRunning(seenPid) && ExeOf(seenPid) == seenExe) return true;
         bool isOn = false;
         foreach (var p in System.Diagnostics.Process.GetProcessesByName(name))
-            using (p) if (!isOn) { string exe = ExeOf((uint)p.Id); isOn = exe != "" && !new[] { "claude-code", "ClaudeCode", "\\.local\\bin\\" }.Any(part => exe.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0); }
+            using (p) if (!isOn) { string exe = ExeOf((uint)p.Id); isOn = exe != "" && !new[] { "claude-code", "ClaudeCode", "\\.local\\bin\\" }.Any(part => exe.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0); if (isOn) { seenPid = (uint)p.Id; seenName = name; seenExe = exe; } }
         return isOn;
+    }
+
+    static uint seenPid;
+    static string seenName, seenExe;
+
+    static bool IsRunning(uint pid)
+    {
+        IntPtr p = OpenProcess(0x1000, false, pid);
+        if (p == IntPtr.Zero) return false;
+        uint code;
+        bool isRunning = GetExitCodeProcess(p, out code) && code == 259;
+        CloseHandle(p);
+        return isRunning;
     }
 
     /// <summary>The frontmost main window of the Claude desktop app, or zero.</summary>
@@ -1409,13 +1437,14 @@ class Bar : Window
     bool isTidied, isShown, isReading, isCompact, isRightCompact;
     double fullWidth, fullRight, fullUsage;
     int lastWide;
+    DateTime readAt;
     uint heardPid;
     readonly List<IntPtr> hooks = new List<IntPtr>();
     readonly Watch watch;
     Look look = new Look(), lastRead;
-    DateTime readAt;
+    DateTime lookedAt;
     /// <summary>What tells the chat on screen. For a moment that the title bar can't be read, that is what it said last; after it, no chat, as words are sent to it.</summary>
-    Look Seen { get { return look.IsRead || lastRead == null ? look : DateTime.UtcNow - readAt < TimeSpan.FromSeconds(10) ? lastRead : new Look { IsRead = true }; } }
+    Look Seen { get { return look.IsRead || lastRead == null ? look : DateTime.UtcNow - lookedAt < TimeSpan.FromSeconds(10) ? lastRead : new Look { IsRead = true }; } }
     string lastOpen;
 
     public static Window Bare()
@@ -1552,7 +1581,7 @@ class Bar : Window
         watch = new Watch(seen => Dispatcher.BeginInvoke((Action)delegate
         {
             look = seen;
-            if (seen.IsRead) { lastRead = seen; readAt = DateTime.UtcNow; }
+            if (seen.IsRead) { lastRead = seen; lookedAt = DateTime.UtcNow; }
             Place();
             lastOpen = shot.Show(Seen, lastOpen);
             Redraw();
@@ -1594,7 +1623,7 @@ class Bar : Window
         news.Tick += delegate { LookForNew(false); };
         news.Start();
         var refresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
-        refresh.Tick += delegate { Refresh(); };
+        refresh.Tick += delegate { if (IsDue(isShown, reader.IsShared, (DateTime.UtcNow - readAt).TotalSeconds)) Refresh(); };
         refresh.Start();
         Refresh();
     }
@@ -1627,9 +1656,13 @@ class Bar : Window
         return content;
     }
 
+    /// <summary>Nobody sees it while Claude is hidden: half a minute is enough then, unless another PC may be showing it.</summary>
+    internal static bool IsDue(bool isShown, bool isShared, double seconds) { return isShown || isShared || seconds < 0 || seconds >= 30; }
+
     void Refresh()
     {
         if (isReading) return;
+        readAt = DateTime.UtcNow;
         isReading = true;
         ThreadPool.QueueUserWorkItem(delegate
         {
@@ -2119,18 +2152,18 @@ class Bar : Window
         if (Put(handle, claude, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - high / 2)) { logistics.Follow(); usage.Follow(); }
 
         if (at != null) taken.Add(new Span(at.Value - gap, at.Value + width + gap));
-        // Sync: as far left as it can be, beside the app's own Chat and Code buttons.
+        // Sync: as far left as it can be, beside the app's own Chat and Code buttons, with as much room there as above it.
         if (!left.IsVisible) left.Show();
         left.UpdateLayout();
         var far = (FrameworkElement)left.Content;
         width = up(far.ActualWidth); high = up(far.ActualHeight);
-        at = Span.Fit(taken, px(286), to, width, px(286), gap);
+        at = Span.FitSync(taken, px(286), to, width, y - high / 2 - frame.T);
         if (at == null && !isLeftBare && dotSpot.IsVisible)
         {
             // Without its words it may still fit. With no words shown this changes nothing.
             isLeftBare = true; Redraw(); left.UpdateLayout();
             width = up(far.ActualWidth);
-            at = Span.Fit(taken, px(286), to, width, px(286), gap);
+            at = Span.FitSync(taken, px(286), to, width, y - high / 2 - frame.T);
         }
         if (at == null) { foreach (Fold f in new[] { logistics, usage, walk, fresh, saves, my, syncMenu, settings }) if (f == syncMenu || f == settings || f.At == dotSpot) f.Close(); }
         else taken.Add(new Span(at.Value - gap, at.Value + width + gap));

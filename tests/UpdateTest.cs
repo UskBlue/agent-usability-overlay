@@ -30,6 +30,7 @@ static class UT
     [STAThread]
     static int Main(string[] a)
     {
+        var before = Directory.GetDirectories(Path.GetTempPath(), "claude-overlay-*"); // The installed overlay may have left one of its own.
         string app = Path.Combine(a[1], "UsageButton", "app"), mod = Path.Combine(a[1], "UsageButton", "mod", "usage-button-feed");
         Directory.CreateDirectory(app); Directory.CreateDirectory(mod);
         string temp = Path.Combine(a[1], "temp"); Directory.CreateDirectory(temp);
@@ -47,7 +48,7 @@ static class UT
             Is(Update.Run(app, r => Zip(a[0], (n, s) => s.Replace(now, next))), "a newer one is put in place while the old one runs");
         Is(new FileInfo(exe).Length > 50000 && File.ReadAllText(Path.Combine(app, "ClaudeUsage.old.exe")) == "old" && File.ReadAllText(Path.Combine(app, "Update.cs")).Contains(next), "new program and code are there");
         Is(File.ReadAllText(settings) == "mine" && File.Exists(Path.Combine(mod, "hooks", "register.ts")), "settings kept, mod updated");
-        Is(!Directory.GetDirectories(Path.GetTempPath(), "claude-overlay-*").Any(), "cleaned up after itself");
+        Is(!Directory.GetDirectories(Path.GetTempPath(), "claude-overlay-*").Except(before).Any(), "cleaned up after itself");
         Update.After("0", app); Update.After("999999", app);
         Is(!File.Exists(Path.Combine(app, "ClaudeUsage.old.exe")) && File.Exists(exe), "the old program is cleared away");
         Is(!Update.Run(app, Sync.Download), "real GitHub: nothing newer there");
