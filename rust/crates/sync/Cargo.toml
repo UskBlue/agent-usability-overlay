@@ -1,0 +1,14 @@
+[package]
+name = "overlay-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+overlay-model.workspace = true
+serde_json.workspace = true
+# zlib-rs is all Rust, so no C compiler is needed.
+zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
