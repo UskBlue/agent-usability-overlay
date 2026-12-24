@@ -49,7 +49,7 @@ Press **Sync** when it has a red dot. It gets the latest version of the overlay,
 
 **Do you have the very first version?** Its Sync can't do this yet. Download the project and run **Install** once more, as above. After that, just press Sync.
 
-If you pasted another project's link under the Sync arrow, Sync gets that project for that chat's folder. A pop-up first tells you it isn't the overlay's own project and shows its parts: Claude skills, agents and commands, instructions for Claude, and its folders. Turn off what you don't want. Sync asks again when the project gets a new part, and **Choose parts** under the arrow lets you change it. Claude settings, hooks and `.mcp.json` are never taken.
+If you pasted another project's link under the Sync arrow, Sync gets that project for that chat's folder. A pop-up first tells you it isn't the overlay's own project and shows its parts: Claude skills, agents and commands, instructions for Claude, and its folders. Skills, agents and commands can make Claude run things, so they start off. Turn on or off what you like. Sync asks again when the project gets a new part, and **Choose parts** under the arrow lets you change it. Claude settings, hooks and `.mcp.json` are never taken.
 
 Sync makes a save point first and leaves files you changed alone. If the folder uses Git, Sync asks Claude in the open chat to do it instead, without the parts you left out. That uses your limit. Empty the link to go back to updating the overlay.
 

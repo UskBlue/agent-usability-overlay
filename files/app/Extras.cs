@@ -386,6 +386,9 @@ class Sync
         { ".claude/skills", "Claude skills" }, { ".claude/agents", "Claude agents" }, { ".claude/commands", "Claude commands" }, { "CLAUDE.md", "Instructions for Claude" }, { ".claude", "Other Claude files" }
     };
 
+    /// <summary>Not taken unless the person turns them on.</summary>
+    static readonly string[] StartsOff = { ".claude/skills", ".claude/agents", ".claude/commands" };
+
     public static string NameOf(string key) { string name; return ForClaude.TryGetValue(key, out name) ? name : key == "" ? "Files in the top folder" : key.TrimEnd('/'); }
 
     /// <summary>The key of the part a file belongs to, and its name in there.</summary>
@@ -519,7 +522,7 @@ class Sync
     {
         bool isTaken;
         bool isKnown = link.Parts != null && link.Parts.TryGetValue(key, out isTaken);
-        return new Part { Key = key, IsTaken = !isKnown || link.Parts[key], IsNew = link.Parts != null && !isKnown };
+        return new Part { Key = key, IsTaken = isKnown ? link.Parts[key] : !StartsOff.Contains(key), IsNew = link.Parts != null && !isKnown };
     }
 
     static bool HasUnasked(Link link, List<Part> parts) { return link.Parts == null || parts.Any(p => p.IsNew); }
@@ -1015,7 +1018,7 @@ static partial class Menus
                 list.Children.Add(row);
             }
         };
-        group("Things Claude acts on", "These can make Claude run things on your PC. Only take them from people you trust.", state.Parts.Where(p => p.IsForClaude).ToList());
+        group("Things Claude acts on", "These can make Claude run things on your PC, so skills, agents and commands start off. Only take them from people you trust.", state.Parts.Where(p => p.IsForClaude).ToList());
         group("The project's files", "Everything else in the project.", state.Parts.Where(p => !p.IsForClaude).ToList());
         // As high as it was, also after a click on a switch.
         ScrollViewer view = Scroll(list, 330);
@@ -1038,7 +1041,7 @@ static partial class Menus
         const string Url = "https://github.com/someone/web-shop";
         var parts = new List<Sync.Part>
         {
-            new Sync.Part { Key = ".claude/skills", Files = 5, Names = { "deploy", "tidy-up" } }, new Sync.Part { Key = ".claude/commands", Files = 1, Names = { "release" }, IsTaken = false }, new Sync.Part { Key = "CLAUDE.md", Files = 1, Names = { "CLAUDE.md" } },
+            new Sync.Part { Key = ".claude/skills", Files = 5, Names = { "deploy", "tidy-up" }, IsTaken = false }, new Sync.Part { Key = ".claude/commands", Files = 1, Names = { "release" }, IsTaken = false }, new Sync.Part { Key = "CLAUDE.md", Files = 1, Names = { "CLAUDE.md" } },
             new Sync.Part { Key = "images/", Files = 24, Names = { "images/logo.png" } }, new Sync.Part { Key = "src/", Files = 61, Names = { "src/shop.js" } }, new Sync.Part { Key = "", Files = 3, Names = { "index.html", "package.json", "README.md" } }
         };
         return PartsMenu(new MenuState { Parts = parts }, chat.Folder, Url, theme);

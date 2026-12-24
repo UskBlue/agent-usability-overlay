@@ -35,7 +35,7 @@ static class PartsTest
         var o = sync.Run(p, false, q => v1, true);
         Is(o.Ask != null && string.Join("|", o.Ask.Select(x => x.Key + ":" + x.Files)) == ".claude/skills:2|.claude/commands:1|CLAUDE.md:1|docs/:1|src/:1|:1", "a new link: asks first, with all its parts");
         Is(!Directory.EnumerateFileSystemEntries(p).Any() && SavePoint.List(p).Count == 0, "and has written nothing");
-        Is(o.Ask.All(x => x.IsTaken && !x.IsNew) && sync.LeftOut(p) == null, "all are on at first, none counts as chosen");
+        Is(o.Ask.All(x => x.IsTaken == (x.Key != ".claude/skills" && x.Key != ".claude/commands") && !x.IsNew) && sync.LeftOut(p) == null, "skills and commands start off, the rest on, none counts as chosen");
         Is(new Sync(set).Run(p, false, q => v1, true).Ask != null, "closed without choosing: asks again");
         foreach (var x in o.Ask) x.IsTaken = x.Key != ".claude/skills" && x.Key != "docs/";
         sync.Choose(p, o.Ask);
@@ -50,8 +50,8 @@ static class PartsTest
 
         byte[] v2 = Zip("index.html=2", "src/a.js=1", "docs/x.txt=2", "CLAUDE.md=1", ".claude/skills/deploy/SKILL.md=2", ".claude/commands/go.md=1", ".claude/agents/spy.md=1");
         o = sync.Run(p, false, q => v2, true);
-        Is(o.Ask != null && o.Ask.Where(x => x.IsNew).Select(x => x.Key).SequenceEqual(new[] { ".claude/agents" }) && !o.Ask.First(x => x.Key == "docs/").IsTaken && r("index.html") == "1", "a new kind of part later: asks again before anything changes, the earlier choices still stand");
-        o.Ask.First(x => x.IsNew).IsTaken = false; sync.Choose(p, o.Ask);
+        Is(o.Ask != null && o.Ask.Where(x => x.IsNew).Select(x => x.Key + x.IsTaken).SequenceEqual(new[] { ".claude/agentsFalse" }) && !o.Ask.First(x => x.Key == "docs/").IsTaken && r("index.html") == "1", "a new kind of part later: asks again before anything changes, the earlier choices still stand");
+        sync.Choose(p, o.Ask);
         o = sync.Run(p, false, q => v2, true);
         Is(o.Ask == null && r("index.html") == "2" && !has(".claude/agents/spy.md"), "then goes on without it");
 
@@ -84,7 +84,7 @@ static class PartsTest
         Is(sync.Look(g, false, no) == null, "with Git, chosen before, no answer from GitHub: goes on with that choice");
         sync.SetUrl(g, "https://github.com/someone/private");
         parts = sync.Look(g, false, no);
-        Is(parts.Count == 5 && parts.All(x => x.IsForClaude && x.Files == 0), "a private one with Git: asks about the things for Claude");
+        Is(parts.Count == 5 && parts.Count(x => !x.IsTaken) == 3 && parts.All(x => x.IsForClaude && x.Files == 0), "a private one with Git: asks about the things for Claude");
         string said = ""; try { sync.Look(p, true, no); } catch (Trouble e) { said = e.Message; }
         Is(said.Contains("can't find"), "without Git it says what is wrong");
 
@@ -96,6 +96,7 @@ static class PartsTest
         Func<UIElement> menu = () => Menus.SyncMenu(state, chat, sync, Theme.Current());
         string shown = Words(menu());
         Is(shown.Contains("This isn't the overlay's own project") && shown.Contains("someone/shop") && shown.Contains("deploy, tidy") && shown.Contains("Claude commands") && shown.Contains("src"), "the pop-up says whose it is and lists the parts");
+        state.Parts[0].IsTaken = true; state.Parts[1].IsTaken = true;
         Click(Holding(menu(), "Claude skills"));
         Is(!state.Parts[0].IsTaken && changed == 1, "a click on a row turns it off, once");
         Border flip = All(menu()).OfType<Border>().First(b => "off".Equals(b.Tag)); Click(flip);
