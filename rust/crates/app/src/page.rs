@@ -5,7 +5,7 @@ use overlay_ui::*;
 
 pub fn draw_to(file: &std::path::Path, shot: Option<&Snapshot>, state: &MenuState, facts: &Facts, theme: &Theme) -> Result<(), String> {
     let clock = Clock::system();
-    let mut more: Vec<El<()>> = [Menu::Walk, Menu::New, Menu::Mine, Menu::Settings, Menu::Saves, Menu::Sync].into_iter().map(|m| draw(m, state, facts, theme).drop_actions()).collect();
+    let mut more: Vec<El<()>> = [Menu::Walk, Menu::New, Menu::Project, Menu::Mine, Menu::Settings, Menu::Saves, Menu::Sync].into_iter().map(|m| draw(m, state, facts, theme).drop_actions()).collect();
     let page = match shot {
         None => sample::page(theme, &clock, more),
         Some(shot) => {

@@ -23,6 +23,7 @@ fn menus(theme: &Theme) -> Vec<El<MenuAction>> {
         see(Menu::Walk, with(&|s| s.choices.count = "33".into()), &facts),
         see(Menu::Walk, with(&|s| s.is_on_past = true), &facts),
         see(Menu::New, with(&|_| {}), &facts),
+        see(Menu::Project, with(&|_| {}), &facts),
         see(Menu::Mine, with(&|_| {}), &facts),
         see(Menu::Mine, with(&|s| s.choices.own = vec![own("Explain", 1, "x"), own("Test it", 2, "x")]), &facts),
         see(Menu::Mine, with(&|s| s.is_on_keys = true), &facts),
@@ -69,7 +70,7 @@ fn more(theme: &Theme) -> Vec<El<MenuAction>> {
     s.choices.keys.set(4, "");
     out.push(draw(Menu::Mine, &s, &facts, theme));
     facts.app = overlay_model::App::Antigravity;
-    facts.caps = Caps { walk: false, pcs: false, projects: false, ..Caps::ALL };
+    facts.caps = Caps { walk: false, project: false, pcs: false, projects: false, ..Caps::ALL };
     out.push(draw(Menu::Settings, &s, &facts, theme));
     out.push(draw(Menu::Sync, &MenuState::default(), &facts, theme));
     out

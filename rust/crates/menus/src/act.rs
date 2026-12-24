@@ -5,16 +5,17 @@ pub use overlay_ui::Menu;
 
 /// The boxes to type in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Slot { Count, WalkExtra, NewExtra, OwnName, OwnText, Link, Code, Address }
+pub enum Slot { Count, WalkExtra, NewExtra, OwnName, OwnText, Link, Code, Address, Idea }
 
 impl Slot {
-    const ALL: [Slot; 8] = [Slot::Count, Slot::WalkExtra, Slot::NewExtra, Slot::OwnName, Slot::OwnText, Slot::Link, Slot::Code, Slot::Address];
-    pub(crate) fn name(self) -> &'static str { ["count", "walk-extra", "new-extra", "own-name", "own-text", "link", "code", "address"][self as usize] }
+    const ALL: [Slot; 9] = [Slot::Count, Slot::WalkExtra, Slot::NewExtra, Slot::OwnName, Slot::OwnText, Slot::Link, Slot::Code, Slot::Address, Slot::Idea];
+    pub(crate) fn name(self) -> &'static str { ["count", "walk-extra", "new-extra", "own-name", "own-text", "link", "code", "address", "idea"][self as usize] }
     pub(crate) fn of(id: Id) -> Slot { Slot::ALL.into_iter().find(|s| s.name() == id.0).unwrap_or(Slot::Address) }
     pub fn menu(self) -> Menu {
         match self {
             Slot::Count | Slot::WalkExtra => Menu::Walk,
             Slot::NewExtra => Menu::New,
+            Slot::Idea => Menu::Project,
             Slot::OwnName | Slot::OwnText => Menu::Mine,
             Slot::Link | Slot::Code | Slot::Address => Menu::Sync,
         }
@@ -22,7 +23,7 @@ impl Slot {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pick { Level, Style, Detail, Agents, Action }
+pub enum Pick { Level, Style, Detail, Agents, Action, GitHub, Start }
 
 /// What an element of a menu says when it is used. Folders are those the menu was drawn for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +38,7 @@ pub enum MenuAction {
     StartWalk,
     OpenPage { page: String, folder: String },
     StartNew,
+    StartProject,
     PutBack(String),
     MakeSave,
     SyncTab { is_pcs: bool },
@@ -86,6 +88,8 @@ pub enum Effect {
     Walk,
     /// Close the menu and continue in a new chat.
     New,
+    /// Close the menu and start a new project.
+    Project,
     MakeSave,
     /// The save point's file. Check that it still belongs to the open chat.
     PutBack(String),
@@ -232,6 +236,7 @@ impl MenuState {
                 }
                 Slot::WalkExtra => c.walk_extra = text,
                 Slot::NewExtra => c.new_extra = text,
+                Slot::Idea => c.idea = text,
                 Slot::OwnName => if let Some(e) = &mut self.editing { e.draft.name = text },
                 Slot::OwnText => if let Some(e) = &mut self.editing { e.draft.text = text },
                 Slot::Link => self.link_box = Some((facts.folder().map(Into::into), text)),
@@ -240,7 +245,7 @@ impl MenuState {
             },
             A::Left(field) => match field {
                 Slot::Count => { self.count_box = None; out.extend([E::Save, E::Redraw]); }
-                Slot::WalkExtra | Slot::NewExtra => out.push(E::Save),
+                Slot::WalkExtra | Slot::NewExtra | Slot::Idea => out.push(E::Save),
                 Slot::Link => self.keep_link(facts, &mut out),
                 Slot::Code => self.keep_code(&mut out),
                 _ => {}
@@ -253,6 +258,8 @@ impl MenuState {
                     Pick::Detail => c.detail = v,
                     Pick::Agents => c.agents = v,
                     Pick::Action => c.action = v,
+                    Pick::GitHub => c.github = v,
+                    Pick::Start => c.start = v,
                     Pick::Style => if let Some(at) = c.picked.iter().position(|p| *p == v) { c.picked.remove(at); } else { c.picked.push(v); },
                 }
                 self.done(&mut out);
@@ -260,6 +267,7 @@ impl MenuState {
             A::Remember => { c.is_remembering = !c.is_remembering; self.done(&mut out); }
             A::StartWalk => out.extend([E::Save, E::Walk]),
             A::StartNew => out.extend([E::Save, E::New]),
+            A::StartProject => out.extend([E::Save, E::Project]),
             A::OpenPage { page, folder } => out.push(E::OpenPage { page, folder }),
             A::MakeSave => out.push(E::MakeSave),
             A::PutBack(file) => {

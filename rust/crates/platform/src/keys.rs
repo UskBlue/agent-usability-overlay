@@ -2,9 +2,9 @@
 use crate::api::{Held, Key};
 use std::fmt;
 
-pub const ACTIONS: [&str; 9] = ["GalleryWalk", "Continue with New", "Save point", "Sync", "Logistics", "Usage", "My overlay button 1", "My overlay button 2", "My overlay button 3"];
+pub const ACTIONS: [&str; 10] = ["GalleryWalk", "Continue with New", "Save point", "Sync", "Logistics", "Usage", "My overlay button 1", "My overlay button 2", "My overlay button 3", "New project"];
 /// Ctrl+Alt with digits, E or M types signs like @ and € on many keyboards, so those are not used here.
-pub const FIRST: [&str; 9] = ["Ctrl+Alt+G", "Ctrl+Alt+N", "Ctrl+Alt+S", "Ctrl+Alt+Y", "Ctrl+Alt+L", "Ctrl+Alt+U", "Ctrl+Shift+F1", "Ctrl+Shift+F2", "Ctrl+Shift+F3"];
+pub const FIRST: [&str; 10] = ["Ctrl+Alt+G", "Ctrl+Alt+N", "Ctrl+Alt+S", "Ctrl+Alt+Y", "Ctrl+Alt+L", "Ctrl+Alt+U", "Ctrl+Shift+F1", "Ctrl+Shift+F2", "Ctrl+Shift+F3", "Ctrl+Alt+P"];
 
 /// Only good ones can be made. As text it is what choices.json holds: "D1" is what Windows calls the 1 key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -47,7 +47,7 @@ impl fmt::Display for Combo {
 }
 
 /// The combination of each action, "" for off, from the "keys" of choices.json. The newer name of an action wins over its name in the first version.
-pub fn chosen(map: &serde_json::Value) -> [String; 9] {
+pub fn chosen(map: &serde_json::Value) -> [String; 10] {
     std::array::from_fn(|i| {
         let told = [ACTIONS[i].to_string(), ACTIONS[i].replace("My overlay", "My")].iter().find_map(|n| map.get(n).filter(|v| !v.is_null())).and_then(|v| v.as_str());
         told.filter(|v| v.is_empty() || Combo::parse(v).is_some()).unwrap_or(FIRST[i]).to_string()

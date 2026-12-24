@@ -2,17 +2,17 @@
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
-pub const ACTIONS: [&str; 9] = ["GalleryWalk", "Continue with New", "Save point", "Sync", "Logistics", "Usage", "My overlay button 1", "My overlay button 2", "My overlay button 3"];
+pub const ACTIONS: [&str; 10] = ["GalleryWalk", "Continue with New", "Save point", "Sync", "Logistics", "Usage", "My overlay button 1", "My overlay button 2", "My overlay button 3", "New project"];
 /// Ctrl+Alt with digits, E or M types signs like @ and € on many keyboards, so those are not used here.
-const FIRST: [&str; 9] = ["Ctrl+Alt+G", "Ctrl+Alt+N", "Ctrl+Alt+S", "Ctrl+Alt+Y", "Ctrl+Alt+L", "Ctrl+Alt+U", "Ctrl+Shift+F1", "Ctrl+Shift+F2", "Ctrl+Shift+F3"];
+const FIRST: [&str; 10] = ["Ctrl+Alt+G", "Ctrl+Alt+N", "Ctrl+Alt+S", "Ctrl+Alt+Y", "Ctrl+Alt+L", "Ctrl+Alt+U", "Ctrl+Shift+F1", "Ctrl+Shift+F2", "Ctrl+Shift+F3", "Ctrl+Alt+P"];
 
 /// What a key does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action { Walk, New, Save, Sync, Logistics, Usage, Own(usize) }
+pub enum Action { Walk, New, Save, Sync, Logistics, Usage, Own(usize), Project }
 
 /// By the action's place in ACTIONS, which is also the number of its hot key, less one.
 pub fn action(n: usize) -> Option<Action> {
-    Some(match n { 0 => Action::Walk, 1 => Action::New, 2 => Action::Save, 3 => Action::Sync, 4 => Action::Logistics, 5 => Action::Usage, 6..=8 => Action::Own(n - 6), _ => return None })
+    Some(match n { 0 => Action::Walk, 1 => Action::New, 2 => Action::Save, 3 => Action::Sync, 4 => Action::Logistics, 5 => Action::Usage, 6..=8 => Action::Own(n - 6), 9 => Action::Project, _ => return None })
 }
 
 pub const ALT: u32 = 1;
@@ -62,7 +62,7 @@ pub fn show(combo: &str) -> String {
 
 #[derive(Debug, Clone)]
 pub struct Keys {
-    chosen: [String; 9],
+    chosen: [String; 10],
     /// Those another app has already. By their place in ACTIONS, as all numbers here.
     pub taken: HashSet<usize>,
     /// Those that type a letter or sign on this keyboard, as AltGr+S does in Polish. They are left alone.
@@ -76,14 +76,14 @@ impl Default for Keys { fn default() -> Self { Keys::new(&Value::Null) } }
 impl Keys {
     pub fn new(map: &Value) -> Keys {
         let saved = |name: &str| map.get(name).filter(|v| !v.is_null());
-        let told: [Option<String>; 9] = ACTIONS.map(|a| {
+        let told: [Option<String>; 10] = ACTIONS.map(|a| {
             let v = saved(a).or_else(|| saved(&a.replace("My overlay", "My")))?.as_str()?; // Their name in the first version.
             (v.is_empty() || Combo::parse(v).is_some()).then(|| v.to_string())
         });
-        let mut chosen: [String; 9] = Default::default();
+        let mut chosen: [String; 10] = Default::default();
         // One key, one job: a first choice gives way to what the person picked for something else.
-        for i in 0..9 { if let Some(v) = &told[i] { if !chosen.contains(v) { chosen[i] = v.clone(); } } }
-        for i in 0..9 { if told[i].is_none() && !chosen.iter().any(|c| c == FIRST[i]) { chosen[i] = FIRST[i].into(); } }
+        for i in 0..10 { if let Some(v) = &told[i] { if !chosen.contains(v) { chosen[i] = v.clone(); } } }
+        for i in 0..10 { if told[i].is_none() && !chosen.iter().any(|c| c == FIRST[i]) { chosen[i] = FIRST[i].into(); } }
         Keys { chosen, taken: HashSet::new(), typing: HashSet::new(), is_paused: false }
     }
     /// "" when it is off.
@@ -91,7 +91,7 @@ impl Keys {
     pub fn combo(&self, n: usize) -> Option<Combo> { Combo::parse(self.chosen(n)) }
     /// Takes the keys away from what had them. "" turns it off.
     pub fn set(&mut self, n: usize, combo: &str) {
-        if n >= 9 || !combo.is_empty() && Combo::parse(combo).is_none() { return; }
+        if n >= 10 || !combo.is_empty() && Combo::parse(combo).is_none() { return; }
         for (i, c) in self.chosen.iter_mut().enumerate() { if i == n { *c = combo.into(); } else if c == combo { c.clear(); } }
     }
     pub(crate) fn json(&self) -> Value { Value::Object(ACTIONS.iter().zip(&self.chosen).map(|(a, c)| (a.to_string(), Value::from(c.as_str()))).collect::<Map<_, _>>()) }
@@ -112,8 +112,8 @@ mod tests {
     #[test]
     fn first_keys_are_all_good() {
         let k = Keys::default();
-        for i in 0..9 { assert!(k.combo(i).is_some(), "{}", ACTIONS[i]); }
-        assert_eq!((action(5), action(8), action(9)), (Some(Action::Usage), Some(Action::Own(2)), None));
+        for i in 0..10 { assert!(k.combo(i).is_some(), "{}", ACTIONS[i]); }
+        assert_eq!((action(5), action(8), action(9), action(10)), (Some(Action::Usage), Some(Action::Own(2)), Some(Action::Project), None));
     }
     #[test]
     fn keys_you_type_with_stay_yours() {
@@ -133,5 +133,7 @@ mod tests {
         k.set(1, ""); assert_eq!(k.chosen(1), "");
         let k = Keys::new(&json!({"Sync": "Ctrl+Alt+G", "Usage": "Ctrl+Alt+G", "Logistics": 5}));
         assert_eq!((k.chosen(0), k.chosen(3), k.chosen(5), k.chosen(4)), ("", "Ctrl+Alt+G", "", "Ctrl+Alt+L"), "also when the file says so twice");
+        let k = Keys::new(&json!({"Sync": "Ctrl+Alt+P"}));
+        assert_eq!((k.chosen(3), k.chosen(9)), ("Ctrl+Alt+P", ""), "a newer button does not take the keys someone picked before it was there");
     }
 }

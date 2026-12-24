@@ -7,6 +7,7 @@ Words, sizes and order are taken from `Buttons.cs`, `Extras.cs` and `Pcs.cs`. "E
 | GalleryWalk | Tabs New walk / Past ideas (n); 10 to 100 or a number of your own up to 200; level and its note; styles with tips, none means a surprise; words to add; Remember; Start; where it goes | yes |
 | Past ideas | Last walk first, count, numbers, "open gallery" or "show file" (effect), tip with the idea, scrolls at 330 | yes |
 | Continue with New | HANDOFF.md, AGENTS.md (or that it is there, with "Adds CLAUDE.md"), how much to do, their notes, focus, button, hint | yes |
+| New project | New, not in the C# version: what to make, GitHub, where it starts, their notes, button | yes |
 | Save points | List with "Today 14:05" or "3 Dec 09:12" and label, Put back asks twice, none yet, rules, Make a save point (effects) | yes |
 | Sync | Tabs, new version and Update, Auto sync and its words, link, Leaves out and Choose parts, how it went, Use GitHub's asks twice, left out for safety, Sync now with its two complaints | yes |
 | Choice of parts | Two groups, files, New, names, tips, switches, scroll kept, unknown project, never taken, nothing on, cancel | yes |

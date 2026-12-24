@@ -21,8 +21,11 @@ pub const STYLES: [(&str, &str); 10] = [
 ];
 pub const SIZES: [&str; 3] = ["Short", "Medium", "Long"];
 pub const ACTIONS: [&str; 3] = ["Just catch up", "Next step", "Keep going"];
+/// Whether a new project goes on GitHub, and where its first words go.
+pub const GITHUBS: [&str; 3] = ["Ask me", "Yes", "No"];
+pub const STARTS: [&str; 3] = ["New chat", "Open chat", "Copy"];
 /// What can be left out of the title bar, in the order it has there. The three dots always show, or nothing could be brought back.
-pub const PARTS: [&str; 7] = ["Sync", "GalleryWalk", "Continue with New", "Save point", "My overlay buttons", "Logistics", "Usage"];
+pub const PARTS: [&str; 8] = ["Sync", "GalleryWalk", "Continue with New", "New project", "Save point", "My overlay buttons", "Logistics", "Usage"];
 pub const MOST_IDEAS: u32 = 200;
 
 /// A button the person made: its prompt goes to the open chat.
@@ -44,6 +47,10 @@ pub struct Choices {
     pub agents: String,
     pub action: String,
     pub new_extra: String,
+    /// What the new project is. Emptied once it was handed over.
+    pub idea: String,
+    pub github: String,
+    pub start: String,
     pub own: Vec<OwnButton>,
     pub keys: Keys,
     /// The styles picked. None means random.
@@ -65,6 +72,7 @@ impl Choices {
         let mut c = Choices {
             count: "50".into(), level: one_of(&map, "level", &LEVELS, "Normal"), walk_extra: str(&map, "walkExtra").into(), detail: one_of(&map, "detail", &SIZES, "Medium"),
             agents: one_of(&map, "agents", &SIZES, "Short"), action: one_of(&map, "action", &ACTIONS, "Next step"), new_extra: str(&map, "newExtra").into(),
+            idea: str(&map, "projectIdea").into(), github: one_of(&map, "projectGitHub", &GITHUBS, "Ask me"), start: one_of(&map, "projectStart", &STARTS, "New chat"),
             own: items(&map, "own").iter().take(OwnButton::MOST).filter(|r| !str(r, "name").is_empty() && !str(r, "text").is_empty())
                 .map(|r| OwnButton { name: str(r, "name").into(), icon: str(r, "icon").into(), text: str(r, "text").into() }).collect(),
             keys: Keys::of(&map), picked: STYLES.iter().filter(|s| picks("styles", s.0)).map(|s| s.0.into()).collect(),
@@ -81,6 +89,7 @@ impl Choices {
         let mut map = json!({
             "count": self.count, "level": self.level, "styles": self.picked, "walkExtra": self.walk_extra, "remember": self.is_remembering, "hidden": self.hidden,
             "detail": self.detail, "agents": self.agents, "action": self.action, "newExtra": self.new_extra,
+            "projectIdea": self.idea, "projectGitHub": self.github, "projectStart": self.start,
             "own": self.own.iter().map(|o| json!({ "name": o.name, "icon": o.icon, "text": o.text })).collect::<Vec<_>>(), "keys": self.keys.json() });
         if let Some(on) = self.auto_sync { map["autoSync"] = on.into(); }
         settings::write(&self.file, &map)
@@ -132,6 +141,10 @@ mod tests {
         assert!(Choices::new(&p).count == "33" && ask::walk(&Choices::new(&p)).contains("at least 33 unique"));
         let mut kept = Choices::new(&p); kept.agents = "Long".into(); kept.detail = "Short".into(); kept.save();
         assert!(Choices::new(&p).agents == "Long" && Choices::new(&p).detail == "Short");
+        assert_eq!((kept.idea.as_str(), kept.github.as_str(), kept.start.as_str()), ("", "Ask me", "New chat"));
+        (kept.idea, kept.github, kept.start) = ("a \"shop\"".into(), "Yes".into(), "Copy".into()); kept.save();
+        let kept = Choices::new(&p);
+        assert_eq!((kept.idea.as_str(), kept.github.as_str(), kept.start.as_str()), ("a \"shop\"", "Yes", "Copy"));
         fs::write(&p, r#"{"detail":"Full"}"#).unwrap();
         assert!(Choices::new(&p).detail == "Medium" && Choices::new(&p).agents == "Short", "older choices still open");
     }
@@ -172,10 +185,10 @@ mod tests {
             let _ = fs::remove_file(cf.with_file_name("choices.json.old"));
             fs::write(&cf, junk).unwrap();
             let j = Choices::new(&cf);
-            assert!(j.count == "50" && (0..9).all(|i| j.keys.combo(i).is_some()), "{junk}");
+            assert!(j.count == "50" && (0..10).all(|i| j.keys.combo(i).is_some()), "{junk}");
         }
         assert!(!Choices::new(Path::new("")).save(), "a picture keeps nothing");
-        assert_eq!(keys::ACTIONS.len(), 9);
+        assert_eq!(keys::ACTIONS.len(), 10);
     }
 
     #[cfg(windows)]

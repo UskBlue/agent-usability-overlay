@@ -18,10 +18,15 @@ pub const STYLES: [(&str, &str); 10] = [
 ];
 pub const SIZES: [&str; 3] = ["Short", "Medium", "Long"];
 pub const ACTIONS: [&str; 3] = ["Just catch up", "Next step", "Keep going"];
+/// Whether a new project goes on GitHub, and where its first words go.
+pub const GITHUBS: [&str; 3] = ["Ask me", "Yes", "No"];
+pub const STARTS: [&str; 3] = ["New chat", "Open chat", "Copy"];
 /// What can be left out of the title bar, in the order it has there. The three dots always show, or nothing could be brought back.
-pub const PARTS: [&str; 7] = ["Sync", "GalleryWalk", "Continue with New", "Save point", "My overlay buttons", "Logistics", "Usage"];
-pub const KEY_ACTIONS: [&str; 9] = ["GalleryWalk", "Continue with New", "Save point", "Sync", "Logistics", "Usage", "My overlay button 1", "My overlay button 2", "My overlay button 3"];
-pub const FIRST_KEYS: [&str; 9] = ["Ctrl+Alt+G", "Ctrl+Alt+N", "Ctrl+Alt+S", "Ctrl+Alt+Y", "Ctrl+Alt+L", "Ctrl+Alt+U", "Ctrl+Shift+F1", "Ctrl+Shift+F2", "Ctrl+Shift+F3"];
+pub const PARTS: [&str; 8] = ["Sync", "GalleryWalk", "Continue with New", "New project", "Save point", "My overlay buttons", "Logistics", "Usage"];
+pub const KEY_ACTIONS: [&str; 10] = ["GalleryWalk", "Continue with New", "Save point", "Sync", "Logistics", "Usage", "My overlay button 1", "My overlay button 2", "My overlay button 3", "New project"];
+/// How the list of keys goes: each beside the button it stands beside in the title bar.
+pub const KEY_ORDER: [usize; 10] = [0, 1, 9, 2, 3, 4, 5, 6, 7, 8];
+pub const FIRST_KEYS: [&str; 10] = ["Ctrl+Alt+G", "Ctrl+Alt+N", "Ctrl+Alt+S", "Ctrl+Alt+Y", "Ctrl+Alt+L", "Ctrl+Alt+U", "Ctrl+Shift+F1", "Ctrl+Shift+F2", "Ctrl+Shift+F3", "Ctrl+Alt+P"];
 /// The icons for the person's own buttons, in Segoe Fluent Icons.
 pub const GLYPHS: [&str; 10] = ["\u{E945}", "\u{E82F}", "\u{E8FB}", "\u{E943}", "\u{E90F}", "\u{E721}", "\u{E8A5}", "\u{E790}", "\u{E734}", "\u{E7FC}"];
 pub const MOST_IDEAS: u32 = 200;
@@ -41,6 +46,7 @@ pub const STARTERS: [(&str, &str, &str); 3] = [
 pub struct Caps {
     pub walk: bool,
     pub handoff: bool,
+    pub project: bool,
     pub saves: bool,
     pub own: bool,
     pub keys: bool,
@@ -53,12 +59,13 @@ pub struct Caps {
     pub usage: bool,
 }
 impl Caps {
-    pub const ALL: Caps = Caps { walk: true, handoff: true, saves: true, own: true, keys: true, sync: true, projects: true, pcs: true, logistics: true, usage: true };
+    pub const ALL: Caps = Caps { walk: true, handoff: true, project: true, saves: true, own: true, keys: true, sync: true, projects: true, pcs: true, logistics: true, usage: true };
     pub fn has(&self, part: &str) -> bool {
         match part {
             "Sync" => self.sync,
             "GalleryWalk" => self.walk,
             "Continue with New" => self.handoff,
+            "New project" => self.project,
             "Save point" => self.saves,
             "Logistics" => self.logistics,
             "Usage" => self.usage,
@@ -75,13 +82,13 @@ pub struct OwnButton { pub name: String, pub icon: String, pub text: String }
 /// The keys in the order of KEY_ACTIONS; an empty one is off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keys {
-    pub chosen: [String; 9],
+    pub chosen: [String; 10],
     /// Another app has it already.
-    pub taken: [bool; 9],
+    pub taken: [bool; 10],
     /// It types a letter or sign on this keyboard, so it is left alone.
-    pub typing: [bool; 9],
+    pub typing: [bool; 10],
 }
-impl Default for Keys { fn default() -> Self { Keys { chosen: FIRST_KEYS.map(String::from), taken: [false; 9], typing: [false; 9] } } }
+impl Default for Keys { fn default() -> Self { Keys { chosen: FIRST_KEYS.map(String::from), taken: [false; 10], typing: [false; 10] } } }
 impl Keys {
     /// One key has one job: the action that had it before loses it.
     pub fn set(&mut self, at: usize, combo: &str) {
@@ -110,6 +117,10 @@ pub struct Choices {
     pub agents: String,
     pub action: String,
     pub new_extra: String,
+    /// The new project: what it is, whether it goes on GitHub, and where its first words go.
+    pub idea: String,
+    pub github: String,
+    pub start: String,
     pub own: Vec<OwnButton>,
     pub keys: Keys,
     pub hidden: Vec<String>,
@@ -121,7 +132,7 @@ impl Default for Choices {
     fn default() -> Self {
         Choices {
             count: "50".into(), level: "Normal".into(), picked: vec!["Visual".into(), "Function".into()], walk_extra: String::new(), is_remembering: true,
-            detail: "Medium".into(), agents: "Short".into(), action: "Next step".into(), new_extra: String::new(), own: vec![], keys: Keys::default(), hidden: vec![],
+            detail: "Medium".into(), agents: "Short".into(), action: "Next step".into(), new_extra: String::new(), idea: String::new(), github: "Ask me".into(), start: "New chat".into(), own: vec![], keys: Keys::default(), hidden: vec![],
             is_auto_sync: true, touched_auto_sync: false,
         }
     }

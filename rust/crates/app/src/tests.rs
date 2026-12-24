@@ -101,7 +101,7 @@ impl Rig {
         let (x, y, on, at) = ((r.l + r.r) / 2, (r.t + r.b) / 2, Place::Part(part, shape), 1_000_000 * N.fetch_add(1, SeqCst));
         for what in [Mouse::Move { x, y }, Mouse::Down { x, y, button, at }, Mouse::Up { x, y, button, at }] { self.tell(Event::Mouse { on, what }); }
     }
-    fn press(&mut self, menu: Menu) { let (row, id) = ui::row_of(menu, self.core.shown()); let id = if matches!(menu, Menu::Mine | Menu::Settings | Menu::Logistics | Menu::Usage) { id } else { ui::Id([("bar walk", "bar walk arrow"), ("bar new", "bar new arrow"), ("bar save", "bar save arrow"), ("bar sync", "bar sync arrow")].iter().find(|p| p.0 == id.0).map_or(id.0, |p| p.1), 0) }; self.click(row_part(row), id, Button::Left); }
+    fn press(&mut self, menu: Menu) { let (row, id) = ui::row_of(menu, self.core.shown()); let id = if matches!(menu, Menu::Mine | Menu::Settings | Menu::Logistics | Menu::Usage) { id } else { ui::Id([("bar walk", "bar walk arrow"), ("bar new", "bar new arrow"), ("bar project", "bar project arrow"), ("bar save", "bar save arrow"), ("bar sync", "bar sync arrow")].iter().find(|p| p.0 == id.0).map_or(id.0, |p| p.1), 0) }; self.click(row_part(row), id, Button::Left); }
     fn menu(&self) -> Option<Menu> { self.core.sheet.as_ref().and_then(|s| s.menu) }
     fn all(&self) -> String { let s = self.core.sheet.as_ref().expect("no menu is open"); match &s.body { Body::Menu(d) => words(d.view.tree()), Body::List(d) => words(d.view.tree()), Body::Bar(d) => words(d.view.tree()) } }
     /// What the element with these words in the open menu does.
@@ -125,7 +125,7 @@ fn every_menu_opens_and_closes() {
     let mut r = rig();
     assert!(r.desk.faces.iter().all(|f| !f.full.is_empty()));
     for menu in MENUS { r.press(menu); assert_eq!(r.menu(), Some(menu)); assert_eq!(r.desk.open, Some(id_of(menu))); assert!(r.desk.picture.w > 200 && r.desk.picture.h > 40, "{menu:?} {:?}", r.desk.picture); }
-    r.press(Menu::Settings);
+    r.press(MENUS[MENUS.len() - 1]);
     assert_eq!((r.menu(), r.desk.open), (None, None), "a second click closes it");
     r.press(Menu::Usage);
     r.tell(Event::Key { menu: id_of(Menu::Usage), key: platform::Key::Escape, held: Default::default() });
@@ -185,6 +185,58 @@ fn walk_and_new_chat() {
     assert!(opened.len() == 2 && opened.iter().all(|l| l.starts_with("claude://code/new?q=")), "{opened:?}");
     r.click(Part::Middle, "bar walk", Button::Left);
     assert_eq!(r.opened.borrow().len(), 2, "not a second time while it still says something");
+}
+
+#[test]
+fn a_new_project() {
+    let mut r = rig();
+    let idea = |r: &Rig| (r.core.state.choices.idea.clone(), actions::Choices::new(&r.core.paths.choices()).idea);
+    // One click opens a new chat with the words in it, and nothing is written in the open chat's folder.
+    r.click(Part::Middle, "bar project", Button::Left);
+    assert_eq!(r.core.says.project, "Press Enter there");
+    assert!(r.opened.borrow()[0].starts_with("claude://code/new?q=Start%20a%20new%20project") && !r.opened.borrow()[0].contains("&folder="));
+    assert_eq!(fs::read_dir(&r.folder).unwrap().count(), 1);
+    r.tell(Event::Shortcut(9));
+    assert_eq!(r.opened.borrow().len(), 1, "not a second time while it still says something");
+    r.tick(4000);
+    assert_eq!(r.core.says.project, "");
+    // With an idea, from the menu; the next project starts without it.
+    r.press(Menu::Project);
+    r.act(menus::MenuAction::Typed(menus::Slot::Idea, "a candle shop".into()));
+    r.choose("Yes");
+    r.choose("Start new project");
+    assert_eq!((r.menu(), idea(&r)), (None, Default::default()));
+    assert!(r.opened.borrow()[1].contains("a%20candle%20shop") && r.opened.borrow()[1].contains("It%20goes%20on%20GitHub"));
+    r.tick(4000);
+    // Too long for a link.
+    r.press(Menu::Project);
+    r.act(menus::MenuAction::Typed(menus::Slot::Idea, "long ".repeat(200)));
+    r.tell(Event::Shortcut(9));
+    assert_eq!((r.core.says.project.as_str(), r.opened.borrow()[2].as_str(), idea(&r)), ("Copied, paste it there", "claude://code/new?q=", Default::default()));
+    assert!(r.desk.copied.contains("long long"));
+    r.tick(4000);
+    // Copied, for a project of Claude's own.
+    r.press(Menu::Project);
+    r.choose("Copy");
+    r.desk.copied.clear();
+    r.choose("Start new project");
+    assert!(r.core.says.project == "Copied, paste it in" && r.desk.copied.starts_with("Start a new project") && r.opened.borrow().len() == 3);
+    r.tick(4000);
+    // To the open chat, and never to another one.
+    r.chats(|c| c.can_take_own = true);
+    r.read();
+    r.press(Menu::Project);
+    r.choose("Open chat");
+    assert!(r.all().contains("Sends to: Holiday plan"));
+    r.act(menus::MenuAction::Typed(menus::Slot::Idea, "a game".into()));
+    *r.title.borrow_mut() = "Game - Claude".into();
+    r.choose("Start new project");
+    assert_eq!((r.core.says.project.as_str(), idea(&r)), ("Open a Code chat first", ("a game".to_string(), "a game".to_string())), "the words are still there");
+    r.tick(4000);
+    r.look("Holiday plan");
+    r.click(Part::Middle, "bar project", Button::Left);
+    assert_eq!((r.core.says.project.as_str(), r.core.is_sending, idea(&r)), ("Sending...", true, Default::default()));
+    assert!(fs::read_to_string(r.dir.join("home/.claude/usage-button/request.json")).unwrap().contains("a game"));
 }
 
 #[test]
@@ -276,7 +328,7 @@ fn updates() {
 fn hidden_buttons() {
     let mut r = rig();
     r.press(Menu::Settings);
-    for part in ["Logistics", "Usage", "GalleryWalk", "Continue with New", "Save point", "My overlay buttons", "Sync"] { r.act(menus::MenuAction::TurnShown(part.into())); }
+    for part in ["Logistics", "Usage", "GalleryWalk", "Continue with New", "New project", "Save point", "My overlay buttons", "Sync"] { r.act(menus::MenuAction::TurnShown(part.into())); }
     assert!(r.desk.faces[0].full.is_empty() && r.desk.faces[1].full.is_empty() && !r.desk.faces[2].full.is_empty(), "the dots always show");
     r.tell(Event::Shortcut(5));
     assert_eq!(r.menu(), Some(Menu::Usage), "a hidden one hangs at the dots");
@@ -309,7 +361,7 @@ fn right_click_and_the_end() {
 #[test]
 fn keys() {
     let mut r = rig();
-    assert!(r.desk.combos.len() == 9 && r.desk.combos.iter().all(Option::is_some));
+    assert!(r.desk.combos.len() == 10 && r.desk.combos.iter().all(Option::is_some));
     r.press(Menu::Mine);
     r.act(menus::MenuAction::OwnTab { is_keys: true });
     r.act(menus::MenuAction::KeyTurned(0, true));
@@ -351,9 +403,10 @@ fn antigravity_shows_only_what_works_there() {
     let mut r = rig_for(App::Antigravity, None);
     r.core.shot.app = App::Antigravity;
     let s = r.core.shown();
-    assert_eq!((s.walk, s.new, s.save, s.own, s.sync, s.usage, s.logistics), (false, false, true, true, true, true, true));
+    assert_eq!((s.walk, s.new, s.project, s.save, s.own, s.sync, s.usage, s.logistics), (false, false, false, true, true, true, true, true));
     r.tell(Event::Shortcut(0));
     r.tell(Event::Shortcut(1));
+    r.tell(Event::Shortcut(9));
     assert!(r.opened.borrow().is_empty() && r.core.says == ui::Says::default());
 }
 

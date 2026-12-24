@@ -10,6 +10,7 @@ The buttons act on the chat on screen: `chats` with `is_open` and no `pc`. None 
 |---|---|
 | GalleryWalk | Nothing while it says something or a prompt is being sent. `ask::walk(&choices)`; if `chat.can_take_prompts`: `courier.send(&chat.id, &text, Kind::Walk)`, say "Sending...", then a `Wait`: `look()` once a second until `Some(is_sent)`; "Sent to Claude". If it can't, `send` fails, or `Some(false)`: `menu::walk_in_new(chat, &text)` gives a link to open; "Press Enter there", or `DIDNT_WORK` |
 | Continue with New | "Writing note...", slow `menu::continue_with_new(chat, &choices, &snapshot.files)` gives a link to open; "Press Enter there" or `DIDNT_WORK` (with `OPEN_A_CHAT` as it is) |
+| New project | Nothing while it says something or a prompt is being sent. By `choices.start`: "New chat" opens `ask::project_chat(&choices)`, "Press Enter there"; when that is None the words are too long for a link, so copy `ask::project(&choices)` and open an empty chat, "Copied, paste it there". "Open chat" sends it as an own button does. "Copy" copies it. Then empty `choices.idea` and save |
 | Save point | Not while something is saved, put back or synced. "Saving...", slow `SavePoint::save(&paths, folder, "", None)`, then `menu::saved(p.left.len())` |
 | An own button | `courier.send(&chat.id, &own.text, Kind::Own)` if `chat.can_take_own`, then the `Wait`; "Sent to Claude". Otherwise, or if it fails: copy the text; "Copied, paste it in" or `DIDNT_WORK` |
 | A key | `keys::action(n)`: n is the hot key's number less one, and a place in `keys::ACTIONS` |

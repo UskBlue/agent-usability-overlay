@@ -23,11 +23,11 @@ impl Post {
 
 /// The buttons that say how it goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Says { Walk, New, Save, Own, Sync }
+enum Says { Walk, New, Save, Own, Sync, Project }
 
-const MENUS: [Menu; 8] = [Menu::Logistics, Menu::Usage, Menu::Walk, Menu::New, Menu::Saves, Menu::Mine, Menu::Sync, Menu::Settings];
+const MENUS: [Menu; 9] = [Menu::Logistics, Menu::Usage, Menu::Walk, Menu::New, Menu::Saves, Menu::Mine, Menu::Sync, Menu::Settings, Menu::Project];
 /// The menu of the right mouse button.
-const CONTEXT: MenuId = 8;
+const CONTEXT: MenuId = 9;
 /// A list that was dragged off its button has its menu's number and this.
 const TORN: MenuId = 16;
 /// So far the pointer goes, in pixels at 100%, before a menu comes along.
@@ -48,7 +48,7 @@ pub struct Core {
     ask_reader: mpsc::Sender<()>, is_reading: bool, read_at: Ms,
     shot: Snapshot, recent: Recent, last_open: String, names: Option<Vec<String>>, window: Option<u64>,
     choices: actions::Choices, state: MenuState, lists: Lists, sync: Arc<GitSync>, courier: Courier,
-    says: ui::Says, turns: [u32; 5], is_sending: bool, is_quitting: bool, is_alone: bool, is_replaced: bool, has_new: bool, wants_pcs: bool,
+    says: ui::Says, turns: [u32; 6], is_sending: bool, is_quitting: bool, is_alone: bool, is_replaced: bool, has_new: bool, wants_pcs: bool,
 
     text: Text, theme: Theme, scale: f32, strips: [Strip; 3], is_bar_old: bool,
     caps: actions::Caps, torn: Vec<Sheet>, /** Where a menu is held to drag it. */ grab: Option<(MenuId, i32, i32)>,
@@ -96,7 +96,7 @@ impl Core {
             can_update: o.can_update, bad_version: o.bad_version, hand_over: o.hand_over, stands: o.stands, pcs: o.pcs, is_updated: o.is_updated, tries: o.tries,
             ask_reader, is_reading: false, read_at: 0, shot: { let mut s = Snapshot::default(); (s.app, s.is_reading) = (o.app, true); s }, recent: Recent::default(), last_open: String::new(), names: None, window: None,
             state: MenuState { choices: to_menus(&choices), ..Default::default() }, choices, lists: Lists::default(), sync, paths,
-            says: ui::Says::default(), turns: [0; 5], is_sending: false, is_quitting: false, is_alone: false, is_replaced: false, has_new: false, wants_pcs: false,
+            says: ui::Says::default(), turns: [0; 6], is_sending: false, is_quitting: false, is_alone: false, is_replaced: false, has_new: false, wants_pcs: false,
             text: Text::new(), theme: Theme::DARK, scale: 1.0, strips: std::array::from_fn(|_| Strip::new(1.0)), is_bar_old: true,
             sheet: None, context: None, usage_view: None, hover: None, tip: None, cursor: ui::Cursor::Arrow, clicked_at: 0, last_down: None, later: HashMap::new(), next_later: FIRST_LATER,
         }
@@ -221,12 +221,12 @@ impl Core {
 
     fn caps(&self) -> menus::Caps {
         // Walks and new chats go through links and a mod of Claude's own.
-        if self.app == App::Claude { menus::Caps::ALL } else { menus::Caps { walk: false, handoff: false, pcs: false, ..menus::Caps::ALL } }
+        if self.app == App::Claude { menus::Caps::ALL } else { menus::Caps { walk: false, handoff: false, project: false, pcs: false, ..menus::Caps::ALL } }
     }
     fn shown(&self) -> Shown {
         let (caps, c) = (self.caps(), &self.state.choices);
         let is = |part: &str| caps.has(part) && c.shows(part);
-        Shown { sync: is("Sync"), walk: is("GalleryWalk"), new: is("Continue with New"), save: is("Save point"), own: is("My overlay buttons"), logistics: is("Logistics"), usage: is("Usage") }
+        Shown { sync: is("Sync"), walk: is("GalleryWalk"), new: is("Continue with New"), project: is("New project"), save: is("Save point"), own: is("My overlay buttons"), logistics: is("Logistics"), usage: is("Usage") }
     }
     fn facts(&self) -> Facts {
         let folder = self.folder().unwrap_or_default();
@@ -274,7 +274,7 @@ impl Core {
     fn build_bar(&mut self, now: Ms) {
         self.is_bar_old = false;
         let bar = self.bar();
-        let is_saying = [&bar.says.walk, &bar.says.new, &bar.says.save, &bar.says.own].iter().any(|s| !s.is_empty());
+        let is_saying = [&bar.says.walk, &bar.says.new, &bar.says.project, &bar.says.save, &bar.says.own].iter().any(|s| !s.is_empty());
         let usual = is_saying.then(|| {
             let mut v = ui::View::new(self.scale);
             v.set(&self.text, ui::Bar { says: ui::Says::default(), ..bar.clone() }.row(Row::Middle, false, &self.theme), now);
@@ -339,7 +339,7 @@ impl Core {
     }
     /// For tests on a real window: where a click opens this menu, in its part's own pixels. Buttons that also start something have an arrow right after them.
     #[doc(hidden)]
-    pub fn button_of(&self, menu: Menu, desk: &dyn Desk) -> Option<(Part, i32, i32)> { self.anchor(menu, desk).map(|a| (a.part, if matches!(menu, Menu::Walk | Menu::New | Menu::Saves | Menu::Sync) { a.button.r + 12 } else { (a.button.l + a.button.r) / 2 }, (a.button.t + a.button.b) / 2)) }
+    pub fn button_of(&self, menu: Menu, desk: &dyn Desk) -> Option<(Part, i32, i32)> { self.anchor(menu, desk).map(|a| (a.part, if matches!(menu, Menu::Walk | Menu::New | Menu::Project | Menu::Saves | Menu::Sync) { a.button.r + 12 } else { (a.button.l + a.button.r) / 2 }, (a.button.t + a.button.b) / 2)) }
     fn toggle(&mut self, menu: Menu, by: By, desk: &mut dyn Desk) {
         if self.close_torn(menu, desk) { return; }
         if let Some(at) = self.anchor(menu, desk) { desk.toggle_menu(id_of(menu), at, by); }
@@ -527,6 +527,7 @@ impl Core {
             BarAction::Turn(menu) => self.toggle(menu, By::Click { at: self.clicked_at }, desk),
             BarAction::StartWalk => self.start_walk(desk),
             BarAction::StartNew => self.start_new(desk),
+            BarAction::StartProject => self.start_project(desk),
             BarAction::StartSave => self.start_save(desk),
             BarAction::StartSync => self.start_sync(false, false, desk),
             BarAction::PressOwn(n) => self.press_own(n, desk),
@@ -557,6 +558,7 @@ impl Core {
         match actions::keys::action(n) {
             Some(Action::Walk) if self.caps().walk => self.start_walk(desk),
             Some(Action::New) if self.caps().handoff => self.start_new(desk),
+            Some(Action::Project) if self.caps().project => self.start_project(desk),
             Some(Action::Save) => self.start_save(desk),
             Some(Action::Sync) => self.start_sync(false, false, desk),
             Some(Action::Logistics) => self.toggle(Menu::Logistics, By::Key, desk),
@@ -578,6 +580,7 @@ impl Core {
                 Effect::Redraw | Effect::PartsChanged => { self.is_bar_old = true; self.redraw_sheet(); }
                 Effect::Walk => { self.close(Menu::Walk, desk); self.start_walk(desk); }
                 Effect::New => { self.close(Menu::New, desk); self.start_new(desk); }
+                Effect::Project => self.start_project(desk),
                 Effect::Press(n) => { self.close(Menu::Mine, desk); self.press_own(n, desk); }
                 Effect::MakeSave => self.start_save(desk),
                 Effect::PutBack(file) => self.put_back(file, desk),
@@ -610,7 +613,7 @@ impl Core {
 
     // ---- What a button says ----
 
-    fn words(&mut self, on: Says) -> &mut String { let s = &mut self.says; match on { Says::Walk => &mut s.walk, Says::New => &mut s.new, Says::Save => &mut s.save, Says::Own => &mut s.own, Says::Sync => &mut s.sync } }
+    fn words(&mut self, on: Says) -> &mut String { let s = &mut self.says; match on { Says::Walk => &mut s.walk, Says::New => &mut s.new, Says::Save => &mut s.save, Says::Own => &mut s.own, Says::Sync => &mut s.sync, Says::Project => &mut s.project } }
     /// The last words go away after a while.
     fn say(&mut self, on: Says, words: &str, is_last: bool, desk: &mut dyn Desk) {
         *self.words(on) = words.into();
@@ -689,6 +692,26 @@ impl Core {
         self.say(Says::New, "Writing note...", false, desk);
         let (choices, files) = (self.choices.clone(), self.shot.files.clone());
         self.work(move || actions::menu::continue_with_new(Some(&here), &choices, &files), |c, d, link| c.open_new(Says::New, link, d));
+    }
+
+    fn start_project(&mut self, desk: &mut dyn Desk) {
+        if !self.says.project.is_empty() || self.is_sending { return; }
+        self.check_open();
+        self.close(Menu::Project, desk);
+        from_menus(&self.state.choices, &mut self.choices); // Also what is still being typed.
+        let text = ask::project(&self.choices);
+        let mut copy = |c: &mut Core, words: &str| { let is_fine = desk.copy(&text).is_ok(); c.say(Says::Project, if is_fine { words } else { DIDNT_WORK }, true, desk); is_fine };
+        let is_begun = match self.choices.start.as_str() {
+            "Copy" => copy(self, "Copied, paste it in"),
+            "Open chat" => { let is_here = self.here().is_some(); self.send_own(text, Says::Project, desk); is_here }
+            _ => match ask::project_chat(&self.choices) {
+                Some(link) => { let is_open = (self.open)(&Page::Web(link)); self.say(Says::Project, if is_open { "Press Enter there" } else { DIDNT_WORK }, true, desk); is_open }
+                // Too long for a link: a new chat opens empty.
+                None => copy(self, "Copied, paste it there") && (self.open)(&Page::Web(ask::new_chat("", ""))),
+            },
+        };
+        // The next project is another one.
+        if is_begun { self.state.choices.idea.clear(); from_menus(&self.state.choices, &mut self.choices); self.choices.save(); }
     }
 
     // ---- Save points ----
@@ -893,6 +916,7 @@ fn key_input(key: platform::Key, held: platform::Held) -> Option<Input> {
 fn to_menus(c: &actions::Choices) -> menus::Choices {
     menus::Choices {
         count: c.count.clone(), level: c.level.clone(), picked: c.picked.clone(), walk_extra: c.walk_extra.clone(), is_remembering: c.is_remembering, detail: c.detail.clone(), agents: c.agents.clone(), action: c.action.clone(), new_extra: c.new_extra.clone(),
+        idea: c.idea.clone(), github: c.github.clone(), start: c.start.clone(),
         own: c.own.iter().map(|o| menus::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect(), keys: menus::Keys { chosen: std::array::from_fn(|i| c.keys.chosen(i).into()), ..Default::default() },
         hidden: c.hidden.clone(), is_auto_sync: c.is_auto_sync(), touched_auto_sync: false,
     }
@@ -900,6 +924,7 @@ fn to_menus(c: &actions::Choices) -> menus::Choices {
 fn from_menus(m: &menus::Choices, c: &mut actions::Choices) {
     (c.count, c.level, c.picked, c.walk_extra, c.is_remembering) = (m.count.clone(), m.level.clone(), m.picked.clone(), m.walk_extra.clone(), m.is_remembering);
     (c.detail, c.agents, c.action, c.new_extra, c.hidden) = (m.detail.clone(), m.agents.clone(), m.action.clone(), m.new_extra.clone(), m.hidden.clone());
+    (c.idea, c.github, c.start) = (m.idea.clone(), m.github.clone(), m.start.clone());
     c.own = m.own.iter().map(|o| actions::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect();
     for (i, k) in m.keys.chosen.iter().enumerate() { c.keys.set(i, k); }
     if m.touched_auto_sync { c.set_auto_sync(m.is_auto_sync); }

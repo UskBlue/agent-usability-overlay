@@ -155,6 +155,29 @@ fn continue_with_new() {
 }
 
 #[test]
+fn new_project() {
+    let (mut s, mut f) = (MenuState::default(), facts());
+    assert!(has(Menu::Project, &s, &f, "Claude asks you before it makes anything there.") && has(Menu::Project, &s, &f, "Opens a new chat. Choose a folder and press Enter there."));
+    for (chip, note) in [("Yes", "Private at first. Each feature gets its own branch and goes into main when its tests pass."), ("No", "Stays on your PC."), ("Copy", "Copies the words. Paste them in a Claude project, where each task can have a thread."), ("Open chat", "Sends to: Holiday plan")] {
+        assert_eq!(press(Menu::Project, &mut s, &f, chip), [E::Save, E::Redraw]);
+        assert!(has(Menu::Project, &s, &f, note), "{note}");
+    }
+    assert_eq!((s.choices.github.as_str(), s.choices.start.as_str()), ("No", "Open chat"));
+    s.act(A::Typed(Slot::Idea, "a shop".into()), &f);
+    assert_eq!(s.closed(Menu::Project, &f), [E::Save], "kept when the menu closes");
+    assert!(has(Menu::Project, &s, &f, "a shop"));
+    assert_eq!(press(Menu::Project, &mut s, &f, "Start new project"), [E::Save, E::Project]);
+    f.here = None;
+    assert!(has(Menu::Project, &s, &f, "Open a Code chat first"));
+    assert!(tree(Menu::Settings, &s, &f).click("New project") == Some(A::TurnShown("New project".into())));
+    let keys = words(Menu::Mine, &MenuState { is_on_keys: true, ..Default::default() }, &f);
+    let at = |w: &str| keys.iter().position(|k| k == w).unwrap();
+    assert!(at("Continue with New") < at("New project") && at("New project") < at("Save point") && keys[at("New project") - 1] == "Ctrl+Alt+P", "{keys:?}");
+    f.caps.project = false;
+    assert!(!has(Menu::Settings, &s, &f, "New project"));
+}
+
+#[test]
 fn save_points() {
     let (mut s, mut f) = (MenuState::default(), facts());
     assert!(has(Menu::Saves, &s, &f, "Save points: Shop") && has(Menu::Saves, &s, &f, "None yet. This overlay button saves a copy of the whole project."));
@@ -325,7 +348,7 @@ fn every_menu_draws_with_odd_contents() {
     s.choices.own = vec![OwnButton::default(); 20];
     for page in [false, true] {
         s.is_on_pcs = page; s.is_on_keys = page; s.is_on_past = page;
-        for m in [Menu::Walk, Menu::New, Menu::Saves, Menu::Sync, Menu::Mine, Menu::Settings] { assert!(kinds(|e| e.words().is_some(), &tree(m, &s, &f)) > 0); }
+        for m in [Menu::Walk, Menu::New, Menu::Project, Menu::Saves, Menu::Sync, Menu::Mine, Menu::Settings] { assert!(kinds(|e| e.words().is_some(), &tree(m, &s, &f)) > 0); }
     }
     for a in [A::SaveOwn, A::DeleteOwn, A::Up(40), A::Change(40), A::AddStarter(9), A::KeyPressed(40, "x".into()), A::TurnPart("none".into())] { s.act(a, &f); }
 }

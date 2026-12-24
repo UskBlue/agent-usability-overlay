@@ -10,6 +10,7 @@ pub fn draw(which: Menu, state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     match which {
         Menu::Walk => walk(state, facts, theme),
         Menu::New => new(state, facts, theme),
+        Menu::Project => project(state, facts, theme),
         Menu::Saves => saves(state, facts, theme),
         Menu::Mine => mine(state, facts, theme),
         Menu::Settings => settings(state, facts, theme),
@@ -103,6 +104,29 @@ fn new(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     all.push(go("Continue with New", A::StartNew));
     all.push(centered(format!("OK the folder in {app}, then press Enter"), theme));
     menu(column(all), 360.0, theme)
+}
+
+// ---- New project ----
+
+fn project(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
+    let c = &state.choices;
+    let app = facts.app.name();
+    let all = vec![
+        strong("Start a new project", theme.text, 12.0),
+        wrapped(format!("Tells {app} to keep the work sorted: each task in its own named thread, and each feature tested before it counts as done."), theme.dim).gap(3.0),
+        text_box(Slot::Idea.name(), "What you want to make, or leave it empty", &c.idea, 58.0, theme, told()),
+        chips("Put it on GitHub", &GITHUBS, &c.github, theme, Pick::GitHub),
+        wrapped(match c.github.as_str() { "Yes" => "Private at first. Each feature gets its own branch and goes into main when its tests pass.".into(), "No" => "Stays on your PC.".into(), _ => format!("{app} asks you before it makes anything there.") }, theme.dim).gap(4.0),
+        chips("Where it starts", &STARTS, &c.start, theme, Pick::Start),
+        wrapped(match (c.start.as_str(), &facts.here) {
+            ("Copy", _) => format!("Copies the words. Paste them in a {app} project, where each task can have a thread."),
+            ("Open chat", Some(h)) => format!("Sends to: {}", h.title),
+            ("Open chat", None) => format!("Open {} first", facts.a_chat()),
+            _ => "Opens a new chat. Choose a folder and press Enter there.".into(),
+        }, theme.dim).gap(4.0),
+        go("Start new project", A::StartProject),
+    ];
+    menu(column(all), 340.0, theme)
 }
 
 // ---- Save points ----
@@ -265,6 +289,7 @@ fn settings(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
             "Sync" => icon(Icon::Arrows, color),
             "GalleryWalk" => icon(Icon::Frames, color),
             "Continue with New" => icon(Icon::Baton, color),
+            "New project" => icon(Icon::Folder, color),
             "Save point" => icon(Icon::Disk, color),
             "Logistics" => icon(Icon::Road, color),
             "Usage" => ring(35.0, if is_shown { BLUE } else { Color::rgb(0x808080) }, 14.0),
@@ -333,8 +358,8 @@ fn edit(e: &Editing, theme: &Theme) -> Vec<E> {
 fn key_list(c: &Choices, facts: &Facts, theme: &Theme) -> E {
     let keyed = Keyed { turned: |id: Id, told| A::KeyTurned(id.1 as usize, told == KeyTold::Start), pressed: |id: Id, combo| A::KeyPressed(id.1 as usize, combo) };
     let mut all = vec![];
-    for (i, action) in KEY_ACTIONS.iter().enumerate().filter(|(_, a)| facts.caps.has(a)) {
-        let own = if i >= 6 { c.own.get(i - 6) } else { None };
+    for (i, action) in KEY_ORDER.iter().map(|i| (*i, &KEY_ACTIONS[*i])).filter(|(_, a)| facts.caps.has(a)) {
+        let own = if (6..9).contains(&i) { c.own.get(i - 6) } else { None };
         let mut left = text(own.map_or(*action, |o| o.name.as_str()), theme.text, 12.0);
         let why = if c.keys.typing[i] { "types a sign on your keyboard" } else if c.keys.taken[i] { "used by another app" } else { "" };
         if !why.is_empty() { left = left.and(format!("\n{why}"), RED, 11.0); }

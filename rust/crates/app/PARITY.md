@@ -54,6 +54,7 @@ Files without a folder are in `src`.
 | GalleryWalk: "Sending...", "Sent to Claude"; else `next-walk.md` and "Press Enter there" | same; the mod was not run | `core.rs` `start_walk`, `walk_in_new` |
 | Not a second walk while the first is on its way | same | `core.rs` `start_walk` |
 | Continue with New: "Writing note...", `HANDOFF.md`, "Press Enter there" | same | `core.rs` `start_new` |
+| New project | new, not in the C# version | `core.rs` `start_project` |
 | Save point: "Saving...", "Saved", "Saved, n files left out" | same | `core.rs` `start_save` |
 | Put back: asks twice, checks the chat again, "Put back" or "n files not put back" | same | `core.rs` `put_back` |
 | Own buttons: sent, or "Copied, paste it in", or "Didn't work" | same; over 6000 letters it is copied at once, on purpose | `core.rs` `send_own` |
@@ -160,7 +161,7 @@ Files without a folder are in `src`.
 
 ## Antigravity
 
-New. Hidden there on purpose: GalleryWalk, Continue with New, My PCs. Own buttons copy their words, as sending was never tried. See `antigravity/PARITY.md`.
+New. Hidden there on purpose: GalleryWalk, Continue with New, New project, My PCs. Own buttons copy their words, as sending was never tried. See `antigravity/PARITY.md`.
 
 ## The README
 

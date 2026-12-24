@@ -1,22 +1,22 @@
-//! The buttons in the title bar, in three rows: Logistics and usage at the right, GalleryWalk, Continue with New, Save point and the person's own in the middle, Sync and the three dots at the left.
+//! The buttons in the title bar, in three rows: Logistics and usage at the right, GalleryWalk, Continue with New, New project, Save point and the person's own in the middle, Sync and the three dots at the left.
 use crate::{el::*, paint::*};
 use overlay_model::{App, Chat, Snapshot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Menu { Logistics, Usage, Walk, New, Saves, Mine, Sync, Settings }
+pub enum Menu { Logistics, Usage, Walk, New, Saves, Mine, Sync, Settings, Project }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Row { Right, Middle, Left }
 #[derive(Debug, Clone, PartialEq)]
-pub enum BarAction { Turn(Menu), StartWalk, StartNew, StartSave, StartSync, PressOwn(usize), /** From the menu of the right mouse button. */ ShowPcs, Quit }
+pub enum BarAction { Turn(Menu), StartWalk, StartNew, StartProject, StartSave, StartSync, PressOwn(usize), /** From the menu of the right mouse button. */ ShowPcs, Quit }
 
 /// The buttons that show. False when the person hid one, or the app has no such thing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Shown { pub sync: bool, pub walk: bool, pub new: bool, pub save: bool, pub own: bool, pub logistics: bool, pub usage: bool }
-impl Default for Shown { fn default() -> Self { Shown { sync: true, walk: true, new: true, save: true, own: true, logistics: true, usage: true } } }
+pub struct Shown { pub sync: bool, pub walk: bool, pub new: bool, pub project: bool, pub save: bool, pub own: bool, pub logistics: bool, pub usage: bool }
+impl Default for Shown { fn default() -> Self { Shown { sync: true, walk: true, new: true, project: true, save: true, own: true, logistics: true, usage: true } } }
 
 /// What a button says for a moment in place of its name; empty: its name.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Says { pub walk: String, pub new: String, pub save: String, pub own: String, pub sync: String }
+pub struct Says { pub walk: String, pub new: String, pub project: String, pub save: String, pub own: String, pub sync: String }
 
 /// All that the bar shows.
 #[derive(Debug, Clone, Default)]
@@ -39,13 +39,13 @@ pub struct Bar {
 
 /// The ids of the buttons a menu hangs under, for `View::rect_of`.
 pub fn anchor(m: Menu) -> Id {
-    Id(match m { Menu::Logistics => "bar logistics", Menu::Usage => "bar usage", Menu::Walk => "bar walk", Menu::New => "bar new", Menu::Saves => "bar save", Menu::Mine => "bar more", Menu::Sync => "bar sync", Menu::Settings => "bar dots" }, 0)
+    Id(match m { Menu::Logistics => "bar logistics", Menu::Usage => "bar usage", Menu::Walk => "bar walk", Menu::New => "bar new", Menu::Project => "bar project", Menu::Saves => "bar save", Menu::Mine => "bar more", Menu::Sync => "bar sync", Menu::Settings => "bar dots" }, 0)
 }
 /// The row a menu hangs under. With its own button hidden that is the left one, under the three dots.
 pub fn row_of(m: Menu, shown: Shown) -> (Row, Id) {
     let s = shown;
     match m {
-        Menu::Logistics if s.logistics => (Row::Right, anchor(m)), Menu::Usage if s.usage => (Row::Right, anchor(m)), Menu::Walk if s.walk => (Row::Middle, anchor(m)), Menu::New if s.new => (Row::Middle, anchor(m)),
+        Menu::Logistics if s.logistics => (Row::Right, anchor(m)), Menu::Usage if s.usage => (Row::Right, anchor(m)), Menu::Walk if s.walk => (Row::Middle, anchor(m)), Menu::New if s.new => (Row::Middle, anchor(m)), Menu::Project if s.project => (Row::Middle, anchor(m)),
         Menu::Saves if s.save => (Row::Middle, anchor(m)), Menu::Mine if s.own => (Row::Middle, anchor(m)), Menu::Sync if s.sync => (Row::Left, anchor(m)), _ => (Row::Left, anchor(Menu::Settings)),
     }
 }
@@ -79,6 +79,10 @@ impl Bar {
                     add(8.0, main_part(icon(Icon::Baton, t), &words(&self.says.new, "Continue with New"), theme), anchor(Menu::New), here.map_or(first.into(), |c| format!("Continue \"{}\" in a new chat", c.title)), BarAction::StartNew);
                     add(0.0, arrow_part(theme, is(Menu::New)), "bar new arrow".into(), String::new(), BarAction::Turn(Menu::New));
                 }
+                if self.shown.project {
+                    add(8.0, main_part(icon(Icon::Folder, t), &words(&self.says.project, "New project"), theme), anchor(Menu::Project), "Start a new project, with its work sorted from day one".into(), BarAction::StartProject);
+                    add(0.0, arrow_part(theme, is(Menu::Project)), "bar project arrow".into(), String::new(), BarAction::Turn(Menu::Project));
+                }
                 if self.shown.save {
                     let tip = if here.is_none() { first.into() } else if is_tight && !self.says.save.is_empty() { self.says.save.clone() } else { "Save a copy of this project".into() };
                     add(8.0, main_part(icon(Icon::Disk, t), &words(&self.says.save, "Save point"), theme), anchor(Menu::Saves), tip, BarAction::StartSave);
@@ -108,7 +112,7 @@ impl Bar {
     /// A hidden button can still be used by its key: what it says then shows at the dots.
     pub fn dots_say(&self) -> &str {
         let (s, w) = (&self.shown, &self.says);
-        [(s.walk, &w.walk), (s.new, &w.new), (s.save, &w.save), (s.own, &w.own), (s.sync, &w.sync)].into_iter().find(|(shows, says)| !shows && !says.is_empty()).map_or("", |s| s.1)
+        [(s.walk, &w.walk), (s.new, &w.new), (s.project, &w.project), (s.save, &w.save), (s.own, &w.own), (s.sync, &w.sync)].into_iter().find(|(shows, says)| !shows && !says.is_empty()).map_or("", |s| s.1)
     }
 }
 

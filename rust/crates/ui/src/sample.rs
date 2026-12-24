@@ -40,7 +40,7 @@ pub fn page(theme: &Theme, clock: &Clock, more: Vec<El<()>>) -> El<()> {
     let pills = row([pill(&fresh, theme, false), pill(&busy, theme, false), lit].into_iter().map(apart).collect()).across(Align::End).margin(0.0, 0.0, 0.0, 4.0);
     let both = column(vec![pills, usage(&s, &lists(), theme, clock).drop_actions()]);
     let t = theme.text;
-    let bar = row(vec![main_part(icon(Icon::Frames, t), "GalleryWalk", theme), arrow_part(theme, true), main_part(icon(Icon::Baton, t), "Continue with New", theme), arrow_part(theme, false), logistics_pill(1, theme, true, false), main_part(icon(Icon::Disk, t), "Save point", theme), arrow_part(theme, false),
+    let bar = row(vec![main_part(icon(Icon::Frames, t), "GalleryWalk", theme), arrow_part(theme, true), main_part(icon(Icon::Baton, t), "Continue with New", theme), arrow_part(theme, false), logistics_pill(1, theme, true, false), main_part(icon(Icon::Folder, t), "New project", theme), arrow_part(theme, false), main_part(icon(Icon::Disk, t), "Save point", theme), arrow_part(theme, false),
         whole(sign("\u{E82F}", t, 14.0), "Explain", theme, false), whole(icon(Icon::Plus, t), "", theme, false), main_part(dotted(icon(Icon::Arrows, t), true), "", theme), arrow_part(theme, false), whole(three_dots(t), "", theme, false)].into_iter().map(apart).collect()).across(Align::Middle).margin(0.0, 0.0, 0.0, 4.0);
     let mut panels = vec![both, logistics(&s, &Lists::default(), theme, clock).drop_actions()];
     panels.extend(more);

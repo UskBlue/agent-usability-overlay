@@ -34,7 +34,7 @@ pub struct Tip { pub text: String, pub most: f32, pub after_ms: i64, pub for_ms:
 
 /// The drawn icons (14 by 14), as the C# version had them. GitHub's own mark is 16 by 16.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Icon { Road, Frames, Baton, Disk, Arrows, Plus, GitHub }
+pub enum Icon { Road, Frames, Baton, Folder, Disk, Arrows, Plus, GitHub }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {

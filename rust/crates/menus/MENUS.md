@@ -15,7 +15,7 @@ Every menu but Usage and Logistics (those are in `overlay-ui`). No files, networ
 | `Save` | Keep `state.choices` (`touched_auto_sync` false: leave autoSync out of the file) |
 | `Redraw` | Read `Facts` again, draw the bar and the open menus |
 | `PartsChanged` | Measure and place the bar anew, draw the settings |
-| `Walk`, `New`, `Press(n)` | Close that menu, then send the walk, continue in a new chat, or send own button `n` |
+| `Walk`, `New`, `Project`, `Press(n)` | Close that menu, then send the walk, continue in a new chat, start a new project, or send own button `n` |
 | `MakeSave`, `PutBack(file)` | A save point; check first that the file still belongs to the open chat |
 | `UpdateNow` | Install the latest overlay |
 | `SetLink`, `SetCode`, `SetTailscale`, `NewCode`, `RemovePc` | Keep it |

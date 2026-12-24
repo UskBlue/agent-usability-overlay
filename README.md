@@ -17,6 +17,7 @@ A small overlay in the title bar of the Claude app on Windows: see your usage pe
 | **Logistics** | Files that two chats both changed, and all files your chats made or changed in the last 24 hours. |
 | **GalleryWalk** | Asks Claude for a gallery of ideas about what you are working on. Choose how many, how thorough and which styles, or pick no style and be surprised. |
 | **Continue with New** | Writes a `HANDOFF.md` from the open chat and opens a new chat that reads it. It can also have `AGENTS.md` and `CLAUDE.md` set up. |
+| **New project** | Starts a new project with its work sorted from day one: each task in its own named thread, and for GitHub a branch with tests for each feature, merged when they pass. Say under the arrow what you want to make, whether it goes on GitHub, and where it starts: a new chat, the open chat, or copied to paste in a Claude project. |
 | **Save point** | Saves a copy of the open chat's project. Put it back with a click if something goes wrong. |
 | **+** | Your own overlay buttons: a name, an icon and a prompt. The keyboard shortcuts are here too. |
 | **Sync** | Gets the latest version of the overlay with one click. A red dot means there is one. You can also paste the link of another public GitHub project under the arrow, to get its newest files into the open chat's folder. |
@@ -89,6 +90,7 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 |---|---|
 | Ctrl+Alt+G | GalleryWalk |
 | Ctrl+Alt+N | Continue with New |
+| Ctrl+Alt+P | New project |
 | Ctrl+Alt+S | Save point |
 | Ctrl+Alt+Y | Sync |
 | Ctrl+Alt+L | Logistics |
@@ -101,7 +103,7 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 - Tokens include what Claude reads again on every reply, so long chats grow fast.
 - The % beside a chat is an estimate: your used limit, split by what each chat's tokens cost at Anthropic's list prices. The limit goes up with those, not with the number of tokens: what Claude reads again costs little, and what it writes costs most. So a chat with fewer tokens can have a higher %. Use outside the listed chats is spread over them.
 - Files made by a command can be missing in Logistics.
-- GalleryWalk and your own overlay buttons send a prompt to the open chat, so they use your limit like any other prompt.
+- GalleryWalk, New project and your own overlay buttons send a prompt to the open chat, so they use your limit like any other prompt.
 - An update to the Claude app can break some of this until the project catches up.
 
 ## Privacy
