@@ -38,6 +38,28 @@ static class PT
         int n = 0;
         Func<string, int, int, Pcs> make = (name, port, ask) => new Pcs(Path.Combine(dir, "h" + n++ + ".json"), name, lo, port, ask) { Code = code };
 
+        // A device that says nothing, again and again, does not keep the person's own PC out.
+        {
+            int p1 = Free(), p2 = Free();
+            var home = make("QUIET", p1, p2); home.Turn();
+            var silent = new List<TcpClient>();
+            for (int i = 0; i < 12; i++) { var c = new TcpClient(new IPEndPoint(IPAddress.Parse("127.0.0.2"), 0)); c.Connect(lo, p1); silent.Add(c); }
+            Thread.Sleep(200);
+            string says = Says(() => make("MINE", p2, p1).Add("127.0.0.1"));
+            Is(says.StartsWith("Connected"), "12 silent strangers: the own PC still gets in, says " + says);
+            foreach (var c in silent) c.Close();
+            home.Stop();
+        }
+        // Renamed: only the new name is listed, and nothing once removed.
+        {
+            int p1 = Free(), p2 = Free();
+            var home = make("HOME2", p1, p2); home.Answer = List("x");
+            var first = make("OLDNAME", p2, p1); first.Answer = List("y"); first.Turn(); home.Add("127.0.0.1"); first.Stop();
+            var next = make("NEWNAME", p2, p1); next.Answer = List("y"); next.Turn(); home.Turn();
+            Is(Titles(home).StartsWith("NEWNAME") && !Titles(home).Contains("OLDNAME"), "a renamed PC is listed once");
+            next.Stop(); home.Stop();
+        }
+
         // Each goes the whole way: over the line, through the Reader, into the menu, and once more after a restart.
         string later = (now + 86400000).ToString("0"), at = now.ToString("0");
         var lists = new Dictionary<string, string> {

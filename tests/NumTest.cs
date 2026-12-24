@@ -34,6 +34,9 @@ static class NT{
   s=Try(New());Is(s!=null&&Tok(s,"a")==115,"one file it may not read: the rest still shows");
   sec.RemoveAccessRule(rule);File.SetAccessControl(F("b"),sec);
   File.SetLastWriteTimeUtc(F("a"),DateTime.UtcNow.AddHours(-25));Is(Tok(Try(r),"a")==115,"helper at work, main file a day old");
+  File.SetLastWriteTimeUtc(F("a"),DateTime.UtcNow);File.WriteAllText(g,R("s1",-1,10)+R("m1",-2,100));Is(Tok(Try(New()),"a")==115,"a reply repeated by a helper counts once in the total, gives "+Tok(Try(New()),"a"));
+  File.WriteAllText(F("b"),"{\"type\":\"ai-title\",\"aiTitle\":\"by Claude\"}\n"+R("k1",-2,40));Is(Try(New()).Chats.First(c=>c.Id=="b").Title=="by Claude","a chat without a record has the name Claude gave it");
+  File.WriteAllText(F("b"),"{\"type\":\"custom-title\",\"customTitle\":\"mine\"}\n{\"type\":\"ai-title\",\"aiTitle\":\"by Claude\"}\n"+R("k1",-2,40));Is(Try(New()).Chats.First(c=>c.Id=="b").Title=="mine","the person's own name wins");
   // copies
   Clear();File.WriteAllText(F("a"),R("m1",-9,100));File.WriteAllText(F("b"),R("m1",-9,100)+R("m2",-1,7));s=Try(New());Is(s.Chats.Sum(c=>c.WindowTokens)==107,"copied chat: replies counted once in all, gives "+s.Chats.Sum(c=>c.WindowTokens));
   // limits

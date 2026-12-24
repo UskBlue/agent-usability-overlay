@@ -114,6 +114,8 @@ class Reader
         public long Offset;
         public Dictionary<string, KeyValuePair<DateTime, long>> Replies = new Dictionary<string, KeyValuePair<DateTime, long>>();
         public string Title = "";
+        /// <summary>The name Claude gave it, for a chat the app keeps no record of.</summary>
+        public string OwnTitle = "";
         /// <summary>When the person, or an app for them, last asked something.</summary>
         public DateTime AskedAt;
         public string Folder;
@@ -182,10 +184,11 @@ class Reader
         bool isReply = line.Contains("\"type\":\"assistant\"") && line.Contains("\"usage\"");
         bool isAsk = !isReply && line.Contains("\"type\":\"user\"") && !line.Contains("\"type\":\"tool_result\"");
         bool isFile = !isReply && !isAsk && line.Contains("\"toolUseResult\":{") && line.Contains("\"structuredPatch\"");
-        if (!isReply && !isAsk && !isFile && !line.StartsWith("{\"type\":\"custom-title\"")) return;
+        if (!isReply && !isAsk && !isFile && !line.StartsWith("{\"type\":\"custom-title\"") && !line.StartsWith("{\"type\":\"ai-title\"")) return;
         object row;
         try { row = json.DeserializeObject(line); } catch { return; }
         if (Str(row, "type") == "custom-title") { tally.Title = OneLine(Str(row, "customTitle")); return; }
+        if (Str(row, "type") == "ai-title") { tally.OwnTitle = OneLine(Str(row, "aiTitle")); return; }
         object message = Get(row, "message"), usage = Get(message, "usage");
         DateTime? at = Date(Str(row, "timestamp"));
         if (tally.Folder == null && Str(row, "cwd") != "") tally.Folder = Str(row, "cwd");
@@ -460,10 +463,10 @@ class Reader
                 if (all.Count == 0) continue;
                 var recent = all.Where(r => counted.Add(r.Key)).Select(r => r.Value).ToList();
                 AppChat app = appChats.Values.FirstOrDefault(c => c.Id == id);
-                string title = app != null && app.Title != "" ? app.Title : parts[0].Title;
+                string title = app != null && app.Title != "" ? app.Title : parts[0].Title != "" ? parts[0].Title : parts[0].OwnTitle;
                 DateTime asked = parts[0].AskedAt;
                 if (asked != default(DateTime)) lastAsk[id] = new KeyValuePair<DateTime, long>(asked, recent.Where(r => r.Key >= asked).Sum(r => r.Value));
-                var chat = new Chat { Folder = parts[0].Folder, SavedAt = file.FullName, Id = id, AppId = app == null || app.AppId == "" ? null : app.AppId, LastAt = all.Max(r => r.Value.Key), Title = title == "" ? "Untitled chat" : title, Tokens = recent.Sum(r => r.Value), TotalTokens = parts.SelectMany(p => p.Replies.Values).Sum(r => r.Value), WindowTokens = recent.Where(r => r.Key >= windowStart).Sum(r => r.Value) };
+                var chat = new Chat { Folder = parts[0].Folder, SavedAt = file.FullName, Id = id, AppId = app == null || app.AppId == "" ? null : app.AppId, LastAt = all.Max(r => r.Value.Key), Title = title == "" ? "Untitled chat" : title, Tokens = recent.Sum(r => r.Value), TotalTokens = parts.SelectMany(p => p.Replies).GroupBy(r => r.Key).Sum(g => g.First().Value.Value), WindowTokens = recent.Where(r => r.Key >= windowStart).Sum(r => r.Value) };
                 shot.Chats.Add(chat);
                 foreach (var pair in parts.SelectMany(p => p.Files).Where(p => p.Value.Key >= since))
                     AddFile(shot, files, chat, pair.Key, pair.Value);
@@ -486,7 +489,7 @@ class Reader
             {
                 DateTime last = Epoch.AddMilliseconds(Num(c, "lastAt"));
                 if (last < since || shot.Chats.Any(known => known.Id == Str(c, "id"))) continue;
-                bool isNew = now - at < TimeSpan.FromMinutes(1);
+                bool isNew = (now - at).Duration() < TimeSpan.FromMinutes(1);
                 shot.Chats.Add(new Chat
                 {
                     Id = Str(c, "id"), Pc = Str(pc, "pc"), Title = OneLine(Str(c, "title")), LastAt = last, Tokens = (long)Num(c, "tokens"),
