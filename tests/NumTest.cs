@@ -34,6 +34,9 @@ static class NT{
   s=Try(New());Is(s!=null&&Tok(s,"a")==115,"one file it may not read: the rest still shows");
   sec.RemoveAccessRule(rule);File.SetAccessControl(F("b"),sec);
   File.SetLastWriteTimeUtc(F("a"),DateTime.UtcNow.AddHours(-25));Is(Tok(Try(r),"a")==115,"helper at work, main file a day old");
+  File.SetLastWriteTimeUtc(F("a"),DateTime.UtcNow);File.WriteAllText(g,R("s1",-1,10)+R("m1",-2,100));Is(Tok(Try(New()),"a")==115,"a reply repeated by a helper counts once in the total, gives "+Tok(Try(New()),"a"));
+  File.WriteAllText(F("b"),"{\"type\":\"ai-title\",\"aiTitle\":\"by Claude\"}\n"+R("k1",-2,40));Is(Try(New()).Chats.First(c=>c.Id=="b").Title=="by Claude","a chat without a record has the name Claude gave it");
+  File.WriteAllText(F("b"),"{\"type\":\"custom-title\",\"customTitle\":\"mine\"}\n{\"type\":\"ai-title\",\"aiTitle\":\"by Claude\"}\n"+R("k1",-2,40));Is(Try(New()).Chats.First(c=>c.Id=="b").Title=="mine","the person's own name wins");
   // a chat its writer holds open: Windows may tell an old size, but the reply still counts within five reads
   Clear();File.WriteAllText(F("a"),R("m1",-2,100));r=New();Try(r);using(var w=new FileStream(F("a"),FileMode.Append,FileAccess.Write,FileShare.ReadWrite)){var more=System.Text.Encoding.UTF8.GetBytes(R("m2",-1,30));w.Write(more,0,more.Length);w.Flush();long got=0;int reads=0;while(got!=130&&reads<5){got=Tok(Try(r),"a");reads++;}Is(got==130,"held open by its writer: counted after "+reads+" reads");}
   File.AppendAllText(F("a"),R("m3",-1,7));Is(Tok(Try(r),"a")==137,"written and closed: counted at once");

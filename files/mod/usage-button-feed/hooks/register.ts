@@ -30,14 +30,22 @@ let limitsAt = 0
 let ownId = ''
 let lastSent = ''
 let lastSentAt = 0
-let isTicking = false
+/** A tick that never ends, as when one call gets no answer, no longer holds up the next after this. */
+const STUCK_MS = 15_000
+let running = 0
+let runs = 0
+let runAt = 0
+let timers = 0
+let endedId = ''
+/** The number of the last prompt that Claude Code did not take after all. */
+let failed = ''
 let cleanedAt = 0
 /** The number of the last prompt taken, which tells the button it arrived. */
 let taken = ''
 
 async function ownEntry($: EngineInterface, now: number): Promise<SessionEntry> {
   const cwd = await $.session.cwd()
-  const agents = (await $.agent.list()).filter(
+  const agents = (await $.agent.list().catch(() => [])).filter(
     a => a.status === 'running' || a.status === 'waiting' || a.status === 'pending',
   )
   const own = [...calls.values()]
@@ -71,6 +79,7 @@ async function ownEntry($: EngineInterface, now: number): Promise<SessionEntry> 
     takesPrompts: true,
     takesOwn: true,
     taken,
+    failed,
     at: now,
   }
 }
@@ -88,6 +97,9 @@ async function promptFor($: EngineInterface, id: string, now: number): Promise<s
     // The person's own buttons send their words as they are.
     if (row.kind !== 'own' && !row.text.startsWith('GalleryWalk: ')) return undefined
     if (row.text.length > MOST_PROMPT) return undefined
+    // Taken by this chat in another program, or before the mod was loaded again.
+    const kept = (await $.store.get(KEY + id).catch(() => undefined)) as SessionEntry | undefined
+    if (kept?.taken === row.number || row.number === taken) return undefined
     taken = row.number
     return row.text
   } catch {
@@ -96,13 +108,16 @@ async function promptFor($: EngineInterface, id: string, now: number): Promise<s
 }
 
 async function tick($: EngineInterface): Promise<void> {
-  if (isTicking) return
-  isTicking = true
+  const now = await $.clock.now()
+  if (running !== 0 && now - runAt < STUCK_MS) return
+  const run = ++runs
+  running = run
+  runAt = now
   const takenBefore = taken
   let isTold = false
   try {
-    const now = await $.clock.now()
     const id = await $.session.id()
+    if (id === endedId || running !== run) return
     if (ownId !== '' && ownId !== id) await $.store.delete(KEY + ownId)
     ownId = id
     if (since === 0) since = now
@@ -116,14 +131,22 @@ async function tick($: EngineInterface): Promise<void> {
       at: 0,
       agents: own.agents.map(a => ({ ...a, tokens: 0 })),
     })
+    if (running !== run || id === endedId) return
     if (sent !== lastSent || now - lastSentAt >= HEARTBEAT_MS) {
       await $.store.set(KEY + id, own)
       lastSent = sent
       lastSentAt = now
     }
+    if (running !== run) return
     isTold = true
     // Told first, sent second: the button must never think it failed and start another.
-    if (prompt !== undefined) void $.prompt.submit({ text: prompt }).catch(() => undefined)
+    if (prompt !== undefined) {
+      const number = taken
+      void $.prompt.submit({ text: prompt }).catch(() => {
+        failed = number // The button says so, and keeps the words.
+        refresh($)
+      })
+    }
 
     // Only tidying up, so not on every tick.
     if (now - cleanedAt < HEARTBEAT_MS) return
@@ -135,8 +158,10 @@ async function tick($: EngineInterface): Promise<void> {
     }
   } finally {
     // Not written down, so not sent either: the next tick takes the press again.
-    if (!isTold) taken = takenBefore
-    isTicking = false
+    if (running === run) {
+      if (!isTold) taken = takenBefore
+      running = 0
+    }
   }
 }
 
@@ -147,24 +172,34 @@ function refresh($: EngineInterface): void {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    endedId = ''
+    // First, so nothing that fails below can stop it. A chat can start more than once: only the newest timer counts.
+    const mine = ++timers
+    $.clock.every(TICK_MS, () => {
+      if (mine === timers) refresh($)
+    })
     const now = await $.clock.now()
-    const usage = await $.session.usage()
-    if (usage.rateLimits.length > 0) {
-      limits = [...usage.rateLimits]
-      limitsAt = now
-    }
-    const state = (await $.session.info()).state
-    if (state !== undefined) {
-      status = state.status
-      waitingFor = state.waitingFor ?? ''
-    }
     since = now
+    try {
+      const usage = await $.session.usage()
+      if (usage.rateLimits.length > 0) {
+        limits = [...usage.rateLimits]
+        limitsAt = now
+      }
+      const state = (await $.session.info()).state
+      if (state !== undefined) {
+        status = state.status
+        waitingFor = state.waitingFor ?? ''
+      }
+    } catch {
+      // Told again as soon as something happens.
+    }
     refresh($)
-    $.clock.every(TICK_MS, () => refresh($))
     return next(e)
   })
 
   on('session.end', async ($, e, next) => {
+    endedId = e.sessionId
     await $.store.delete(KEY + e.sessionId)
     return next(e)
   })
