@@ -371,9 +371,44 @@ class SavePoint
 /// <summary>Takes the newest version of a GitHub project into a chat's folder.</summary>
 class Sync
 {
-    public class Outcome { public int New, Changed, Removed; public List<string> Kept = new List<string>(), Unsafe = new List<string>(); public int Failed; public bool IsUpToDate { get { return New + Changed + Removed + Failed == 0; } } }
+    /// <summary>Something of a project that is taken or left out as a whole: a kind of thing for Claude, a top folder (its key ends with /), or the files beside them (no key).</summary>
+    public class Part
+    {
+        public string Key; public int Files; public bool IsTaken = true, IsNew;
+        public SortedSet<string> Names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        public string Name { get { return NameOf(Key); } }
+        public bool IsForClaude { get { return ForClaude.ContainsKey(Key); } }
+    }
 
-    class Link { public string Url; public Dictionary<string, string> Files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); }
+    /// <summary>What Claude acts on by itself, wherever in a project it lies.</summary>
+    static readonly Dictionary<string, string> ForClaude = new Dictionary<string, string>
+    {
+        { ".claude/skills", "Claude skills" }, { ".claude/agents", "Claude agents" }, { ".claude/commands", "Claude commands" }, { "CLAUDE.md", "Instructions for Claude" }, { ".claude", "Other Claude files" }
+    };
+
+    /// <summary>Not taken unless the person turns them on.</summary>
+    static readonly string[] StartsOff = { ".claude/skills", ".claude/agents", ".claude/commands" };
+
+    public static string NameOf(string key) { string name; return ForClaude.TryGetValue(key, out name) ? name : key == "" ? "Files in the top folder" : key.TrimEnd('/'); }
+
+    /// <summary>The key of the part a file belongs to, and its name in there.</summary>
+    public static string PartOf(string at, out string name)
+    {
+        const RegexOptions Any = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        Match m = Regex.Match(at, "(?:^|/)\\.claude/(skills|agents|commands)/([^/]+)", Any);
+        if (m.Success) { name = Regex.Replace(m.Groups[2].Value, "\\.md$", "", Any); return ".claude/" + m.Groups[1].Value.ToLowerInvariant(); }
+        name = at;
+        if (Regex.IsMatch(at, "(^|/)(CLAUDE(\\.local)?|AGENTS(\\.override)?)\\.md$|(^|/)\\.claude/rules/", Any)) return "CLAUDE.md";
+        if (Regex.IsMatch(at, "(^|/)\\.claude(-plugin)?(/|$)", Any)) return ".claude";
+        int cut = at.IndexOf('/');
+        return cut < 0 ? "" : at.Substring(0, cut + 1);
+    }
+
+    public class Outcome { /// <summary>Set when the person has to choose first. Nothing was written then.</summary>
+        public List<Part> Ask; public int New, Changed, Removed; public List<string> Kept = new List<string>(), Unsafe = new List<string>(); public int Failed; public bool IsUpToDate { get { return New + Changed + Removed + Failed == 0; } } }
+
+    /// <summary>Parts is what the person chose to take or leave out; null when they were not asked yet.</summary>
+    class Link { public Dictionary<string, bool> Parts; public string Url; public Dictionary<string, string> Files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); }
 
     readonly string file;
     readonly Dictionary<string, Link> links = new Dictionary<string, Link>(StringComparer.OrdinalIgnoreCase);
@@ -387,13 +422,22 @@ class Sync
         {
             var link = new Link { Url = Reader.Str(pair.Value, "url") };
             foreach (var f in Reader.Get(pair.Value, "files") as Dictionary<string, object> ?? new Dictionary<string, object>()) link.Files[f.Key] = f.Value as string ?? "";
+            var parts = Reader.Get(pair.Value, "parts") as Dictionary<string, object>;
+            if (parts != null) { link.Parts = NoParts(); foreach (var p in parts) if (p.Value is bool) link.Parts[p.Key] = (bool)p.Value; }
             links[pair.Key] = link;
         }
     }
 
+    static Dictionary<string, bool> NoParts() { return new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase); }
+
     void Save()
     {
-        var map = links.ToDictionary(l => l.Key, l => (object)new Dictionary<string, object> { { "url", l.Value.Url }, { "files", l.Value.Files } });
+        var map = links.ToDictionary(l => l.Key, l =>
+        {
+            var link = new Dictionary<string, object> { { "url", l.Value.Url }, { "files", l.Value.Files } };
+            if (l.Value.Parts != null) link["parts"] = l.Value.Parts;
+            return (object)link;
+        });
         Settings.Write(file, map);
     }
 
@@ -427,6 +471,116 @@ class Sync
         string[] was = Parse(UrlFor(folder)), now = Parse(url);
         bool isSame = was != null && now != null && string.Equals(string.Join("/", was), string.Join("/", now), StringComparison.OrdinalIgnoreCase);
         lock (links) { if (isSame) links[Key(folder)].Url = url; else if (url == "") links.Remove(Key(folder)); else links[Key(folder)] = new Link { Url = url }; Save(); }
+    }
+
+    /// <summary>The names of what the person leaves out of this folder's project; null when they were not asked yet.</summary>
+    public List<string> LeftOut(string folder)
+    {
+        Link link;
+        if (string.IsNullOrEmpty(folder) || !links.TryGetValue(Key(folder), out link) || link.Parts == null) return null;
+        return link.Parts.Where(p => !p.Value).Select(p => NameOf(p.Key)).ToList();
+    }
+
+    /// <summary>Keeps what the person chose for this folder's project.</summary>
+    public void Choose(string folder, IEnumerable<Part> parts)
+    {
+        string root = Path.GetFullPath(folder).TrimEnd('\\') + "\\", name;
+        lock (links)
+        {
+            Link link = links[Key(folder)];
+            if (link.Parts == null) link.Parts = NoParts();
+            foreach (Part part in parts)
+            {
+                bool was;
+                // Wanted again: a file of it that is gone was not deleted to keep it out for good.
+                if (part.IsTaken && link.Parts.TryGetValue(part.Key, out was) && !was)
+                    foreach (string at in link.Files.Keys.Where(k => string.Equals(PartOf(k, out name), part.Key, StringComparison.OrdinalIgnoreCase) && !File.Exists(root + k.Replace('/', '\\'))).ToList()) link.Files.Remove(at);
+                link.Parts[part.Key] = part.IsTaken;
+            }
+            Save();
+        }
+    }
+
+    static bool IsLeftOut(Link link, string at) { bool isTaken; string name; return link.Parts != null && link.Parts.TryGetValue(PartOf(at, out name), out isTaken) && !isTaken; }
+
+    static List<Part> PartsOf(Link link, IEnumerable<string> files)
+    {
+        var parts = new Dictionary<string, Part>(StringComparer.OrdinalIgnoreCase);
+        foreach (string at in files)
+        {
+            string name, key = PartOf(at, out name);
+            Part part;
+            if (!parts.TryGetValue(key, out part)) parts[key] = part = NewPart(link, key);
+            part.Files++;
+            part.Names.Add(name);
+        }
+        List<string> first = ForClaude.Keys.ToList();
+        return parts.Values.OrderBy(p => p.IsForClaude ? first.IndexOf(p.Key) : p.Key != "" ? first.Count : first.Count + 1).ThenBy(p => p.Key, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    static Part NewPart(Link link, string key)
+    {
+        bool isTaken;
+        bool isKnown = link.Parts != null && link.Parts.TryGetValue(key, out isTaken);
+        return new Part { Key = key, IsTaken = isKnown ? link.Parts[key] : !StartsOff.Contains(key), IsNew = link.Parts != null && !isKnown };
+    }
+
+    static bool HasUnasked(Link link, List<Part> parts) { return link.Parts == null || parts.Any(p => p.IsNew); }
+
+    /// <summary>The files of a project by their place in it. What must never be taken goes to "unsafes".</summary>
+    static Dictionary<string, ZipArchiveEntry> Files(ZipArchive zip, string root, HashSet<string> there, List<string> unsafes)
+    {
+        if (zip.Entries.Sum(e => e.Length) > 1L << 30) throw new Trouble("That project is over 1 GB, too big for the overlay"); // A small zip can hold a huge project.
+        var files = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (ZipArchiveEntry e in zip.Entries)
+        {
+            int cut = e.FullName.IndexOf('/'); // GitHub puts all in one folder, named after the project.
+            if (cut < 0 || e.FullName.EndsWith("/")) continue;
+            string at = e.FullName.Substring(cut + 1), to = SavePoint.Inside(root, at);
+            if (!there.Add(at)) continue; // Two names that are one file on Windows.
+            if (to == null || IsUnsafe(at) || SavePoint.HasLink(root, to)) unsafes.Add(at); else files[at] = e;
+        }
+        return files;
+    }
+
+    /// <summary>
+    /// The parts of this folder's project, to choose from; null when all of them were chosen about before, unless "always". When GitHub does
+    /// not show the project, as with a private one, only the kinds of things for Claude are known: they have no files then.
+    /// </summary>
+    public List<Part> Look(string folder, bool always, Func<string[], byte[]> download)
+    {
+        Link link = links[Key(folder)];
+        List<Part> parts;
+        try
+        {
+            using (var zip = new ZipArchive(new MemoryStream(download(Parse(link.Url))), ZipArchiveMode.Read)) parts = PartsOf(link, Files(zip, Path.GetFullPath(folder).TrimEnd('\\') + "\\", new HashSet<string>(StringComparer.OrdinalIgnoreCase), new List<string>()).Keys);
+            if (parts.Count == 0) throw new Trouble("That GitHub project is empty");
+        }
+        catch (Trouble)
+        {
+            if (!UsesGit(folder)) throw;
+            if (link.Parts != null && !always) return null; // Chosen before. Claude is told to ask about the kinds that were not there then.
+            parts = ForClaude.Keys.Select(k => NewPart(link, k)).ToList();
+        }
+        catch (InvalidDataException) { throw new Trouble("The download was broken. Nothing was changed"); }
+        catch (ArgumentException) { throw new Trouble("This project has a file name that Windows can't use. Nothing was changed"); }
+        finally { GC.Collect(); }
+        return always || HasUnasked(link, parts) ? parts : null;
+    }
+
+    /// <summary>What Claude is asked in a folder that uses Git, with what the person leaves out.</summary>
+    public string Words(string folder)
+    {
+        Link link = links[Key(folder)];
+        string[] repo = Parse(link.Url);
+        var not = new List<string> { ".claude/settings*.json", ".claude/hooks", ".mcp.json" };
+        Func<string, string> say = key => key == "" ? "the files that lie directly in the top folder" : key == "CLAUDE.md" ? "every CLAUDE.md, CLAUDE.local.md, AGENTS.md and .claude/rules" : key == ".claude" ? "everything else in .claude and .claude-plugin folders"
+            : key.EndsWith("/") ? "the top folder \"" + (key.Length > 100 ? key.Substring(0, 100) + "..." : key).Replace('"', '\'') + "\"" : "every " + key + " folder";
+        if (link.Parts != null) not.AddRange(link.Parts.Where(p => !p.Value).Select(p => say(p.Key)));
+        List<string> unasked = link.Parts == null ? new List<string>() : ForClaude.Keys.Where(k => !link.Parts.ContainsKey(k)).Select(say).ToList();
+        return "Get the newest version of https://github.com/" + repo[0] + "/" + repo[1] + (repo[2] == "HEAD" ? "" : " (branch " + repo[2] + ")") + " from GitHub into this folder. Do not overwrite or lose anything I changed that is not on GitHub yet, and tell me in a few lines what is new.\n\n"
+            + "I do not want these from GitHub. Leave them exactly as they are in this folder, and do not follow or run anything in GitHub's version of them:\n- " + string.Join("\n- ", not) + "\n\nIf you can't leave them out, change nothing and tell me why."
+            + (unasked.Count == 0 ? "" : "\n\nI have not chosen about these yet. If GitHub's version has any of them, ask me before you take them:\n- " + string.Join("\n- ", unasked));
     }
 
     static string Sum(byte[] data) { using (var sha = SHA1.Create()) return Convert.ToBase64String(sha.ComputeHash(data)); }
@@ -466,14 +620,17 @@ class Sync
         catch (IOException) { throw new Trouble("The download was cut off. Nothing was changed"); }
     }
 
-    /// <summary>With takeAll, files the person changed are replaced too. A save point is made before anything is written.</summary>
-    public Outcome Run(string folder, bool takeAll, Func<string[], byte[]> download)
+    /// <summary>
+    /// With takeAll, files the person changed are replaced too. A save point is made before anything is written. With asks, nothing is
+    /// written while there is a part the person has not chosen about.
+    /// </summary>
+    public Outcome Run(string folder, bool takeAll, Func<string[], byte[]> download, bool asks = false)
     {
-        try { return Take(folder, takeAll, download); } finally { GC.Collect(); } // The whole project was in memory.
+        try { return Take(folder, takeAll, download, asks); } finally { GC.Collect(); } // The whole project was in memory.
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    Outcome Take(string folder, bool takeAll, Func<string[], byte[]> download)
+    Outcome Take(string folder, bool takeAll, Func<string[], byte[]> download, bool asks)
     {
         string root = SavePoint.Check(folder);
         if (UsesGit(root)) throw new Trouble("This folder uses Git itself");
@@ -488,15 +645,17 @@ class Sync
         {
             using (var zip = new ZipArchive(new MemoryStream(download(repo)), ZipArchiveMode.Read))
             {
-                if (zip.Entries.Sum(e => e.Length) > 1L << 30) throw new Trouble("That project is over 1 GB, too big for the overlay"); // A small zip can hold a huge project.
-                foreach (ZipArchiveEntry e in zip.Entries)
+                Dictionary<string, ZipArchiveEntry> files = Files(zip, root, there, done.Unsafe);
+                if (asks && files.Count > 0)
                 {
-                    int cut = e.FullName.IndexOf('/'); // GitHub puts all in one folder, named after the project.
-                    if (cut < 0 || e.FullName.EndsWith("/")) continue;
-                    string at = e.FullName.Substring(cut + 1), to = SavePoint.Inside(root, at);
-                    if (!there.Add(at)) continue; // Two names that are one file on Windows.
-                    if (to == null || IsUnsafe(at) || SavePoint.HasLink(root, to)) { done.Unsafe.Add(at); continue; }
-                    byte[] data = SavePoint.Bytes(e);
+                    List<Part> parts = PartsOf(link, files.Keys);
+                    if (HasUnasked(link, parts)) return new Outcome { Ask = parts };
+                }
+                foreach (var each in files)
+                {
+                    string at = each.Key, to = SavePoint.Inside(root, at);
+                    if (IsLeftOut(link, at)) continue;
+                    byte[] data = SavePoint.Bytes(each.Value);
                     string sum = Sum(data), last;
                     known.TryGetValue(at, out last);
                     if (!File.Exists(to))
@@ -520,7 +679,7 @@ class Sync
         catch (ArgumentException) { throw new Trouble("This project has a file name that Windows can't use. Nothing was changed"); }
         if (there.Count == 0) throw new Trouble("That GitHub project is empty");
         var gone = new List<string>();
-        foreach (string at in known.Keys.Where(k => !there.Contains(k)).ToList())
+        foreach (string at in known.Keys.Where(k => !there.Contains(k) && !IsLeftOut(link, k)).ToList()) // What is left out stays as it is here, also when GitHub removes it.
         {
             string to = SavePoint.Inside(root, at);
             try
@@ -828,11 +987,72 @@ static partial class Menus
         return icon;
     }
 
+    /// <summary>Shown before anything is taken from a project that is not the overlay's own.</summary>
+    static UIElement PartsMenu(MenuState state, string folder, string url, Theme theme)
+    {
+        string[] repo = Sync.Parse(url);
+        var all = new StackPanel();
+        bool isKnown = state.Parts.Any(p => p.Files > 0);
+        all.Children.Add(Draw.Text("This isn't the overlay's own project", theme.Text, 13, true));
+        all.Children.Add(Gap(Wrapped("The link goes to " + repo[0] + "/" + repo[1] + ". Choose what Sync may put in your folder \"" + Path.GetFileName(folder.TrimEnd('\\')) + "\".", theme.Text), 4));
+        if (state.Parts.Any(p => p.IsNew)) all.Children.Add(Gap(Wrapped("It has something new since you last chose.", Draw.Of(Blue)), 4));
+        var list = new StackPanel();
+        Action<string, string, List<Sync.Part>> group = (title, words, parts) =>
+        {
+            if (parts.Count == 0) return;
+            list.Children.Add(Gap(Draw.Text(title, theme.Text, 12, true), list.Children.Count == 0 ? 0 : 12));
+            list.Children.Add(Gap(Wrapped(words, theme.Dim), 1));
+            foreach (Sync.Part each in parts)
+            {
+                Sync.Part part = each;
+                var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                TextBlock line = Draw.Text(part.Name, part.IsTaken ? theme.Text : theme.Dim, 12);
+                if (part.Files > 0) line.Inlines.Add(new System.Windows.Documents.Run("  " + part.Files + (part.Files == 1 ? " file" : " files")) { Foreground = theme.Dim, FontSize = 11 });
+                if (part.IsNew) line.Inlines.Add(new System.Windows.Documents.Run("  New") { Foreground = Draw.Of(Blue), FontSize = 11 });
+                name.Children.Add(line);
+                if (part.Names.Count > 0 && (part.IsForClaude || part.Key == "")) name.Children.Add(Draw.Text(string.Join(", ", part.Names.Take(12)) + (part.Names.Count > 12 ? ", ..." : ""), theme.Dim, 11));
+                Action turn = delegate { part.IsTaken = !part.IsTaken; state.Changed(); };
+                Border row = Clickable(Row(name, Switch(part.IsTaken, theme, turn)), theme, part.Files > 0 ? string.Join("\n", part.Names.Take(30)) + (part.Names.Count > 30 ? "\n..." : "") : null, turn);
+                row.Padding = new Thickness(7, 5, 7, 5);
+                row.Margin = new Thickness(-7, 2, -7, 0);
+                list.Children.Add(row);
+            }
+        };
+        group("Things Claude acts on", "These can make Claude run things on your PC, so skills, agents and commands start off. Only take them from people you trust.", state.Parts.Where(p => p.IsForClaude).ToList());
+        group("The project's files", "Everything else in the project.", state.Parts.Where(p => !p.IsForClaude).ToList());
+        // As high as it was, also after a click on a switch.
+        ScrollViewer view = Scroll(list, 330);
+        view.ScrollChanged += delegate { if (view.IsLoaded) state.PartsAt = view.VerticalOffset; };
+        view.Loaded += delegate { view.ScrollToVerticalOffset(state.PartsAt); };
+        all.Children.Add(Gap(new Border { Child = view }, 11));
+        if (!isKnown) all.Children.Add(Gap(Wrapped("GitHub doesn't show me what is in this project, so I can only ask about these. All its other files come along.", theme.Dim), 9));
+        all.Children.Add(Gap(Wrapped("Never taken: Claude settings, hooks and .mcp.json. What you leave out stays as it is in your folder.", theme.Dim), 9));
+        bool isAny = !isKnown || state.Parts.Any(p => p.IsTaken);
+        all.Children.Add(Go(isAny ? "Sync what is on" : "Turn on at least one", delegate { if (isAny) state.Chosen(folder, url); }));
+        var cancel = Small("Cancel, get nothing", theme.Dim, delegate { state.Parts = null; state.Changed(); });
+        ((Border)cancel).HorizontalAlignment = HorizontalAlignment.Center;
+        all.Children.Add(Gap((Border)cancel, 7));
+        return Frame(all, 340, theme);
+    }
+
+    /// <summary>The choice for a made-up project, for the picture of all menus.</summary>
+    public static UIElement SampleParts(Chat chat, Theme theme)
+    {
+        const string Url = "https://github.com/someone/web-shop";
+        var parts = new List<Sync.Part>
+        {
+            new Sync.Part { Key = ".claude/skills", Files = 5, Names = { "deploy", "tidy-up" }, IsTaken = false }, new Sync.Part { Key = ".claude/commands", Files = 1, Names = { "release" }, IsTaken = false }, new Sync.Part { Key = "CLAUDE.md", Files = 1, Names = { "CLAUDE.md" } },
+            new Sync.Part { Key = "images/", Files = 24, Names = { "images/logo.png" } }, new Sync.Part { Key = "src/", Files = 61, Names = { "src/shop.js" } }, new Sync.Part { Key = "", Files = 3, Names = { "index.html", "package.json", "README.md" } }
+        };
+        return PartsMenu(new MenuState { Parts = parts }, chat.Folder, Url, theme);
+    }
+
     public static UIElement SyncMenu(MenuState state, Chat chat, Sync sync, Theme theme)
     {
         var all = new StackPanel();
         string folder = chat == null || string.IsNullOrEmpty(chat.Folder) ? null : chat.Folder;
         string typed = sync.UrlFor(folder);
+        if (state.HasChoice(folder, typed)) return PartsMenu(state, folder, typed, theme);
         if (Sync.Parse(typed) == null) typed = Update.Home;
         bool isHome = Update.IsHome(typed);
         all.Children.Add(SyncTabs(state, theme));
@@ -853,6 +1073,8 @@ static partial class Menus
         // The link of the buttons is what a project without its own link has, so it is never kept for one.
         Action keep = delegate { if (folder != null && (typed.Trim() == "" || Sync.Parse(typed) != null)) sync.SetUrl(folder, Update.IsHome(typed) ? "" : typed); };
         all.Children.Add(LineBox("GitHub link", typed, 300, theme, v => typed = v, keep));
+        List<string> leftOut = isHome ? null : sync.LeftOut(folder);
+        if (leftOut != null) all.Children.Add(Gap(Row(Draw.Text(leftOut.Count == 0 ? "Takes everything" : "Leaves out: " + string.Join(", ", leftOut), theme.Dim, 11), Small("Choose parts", Draw.Of(Blue), delegate { keep(); state.PickParts(folder); })), 7));
         Sync.Outcome last = state.SyncedFolder == folder ? state.Synced : null;
         if (state.SyncedFolder == folder && state.SyncWords != "") all.Children.Add(Gap(Wrapped(state.SyncWords, theme.Text), 9));
         if (last != null && last.Kept.Count > 0)
@@ -873,7 +1095,7 @@ static partial class Menus
             keep();
             state.RunSync(false, folder);
         }));
-        all.Children.Add(Gap(Wrapped(isHome ? "Gets the latest version of the overlay. To sync this chat's project instead, paste its GitHub link here." : "Makes a save point first, and leaves files you changed alone. Public projects only. Empty the link to go back to the overlay.", theme.Dim), 7));
+        all.Children.Add(Gap(Wrapped(isHome ? "Gets the latest version of the overlay. To sync this chat's project instead, paste its GitHub link here." : "Lets you choose what to take, makes a save point first, and leaves files you changed alone. Public projects only. Empty the link to go back to the overlay.", theme.Dim), 7));
         return Frame(all, 340, theme);
     }
 

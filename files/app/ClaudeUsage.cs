@@ -1683,6 +1683,8 @@ class Bar : Window
     string pillKey, walkSays = "", newSays = "", saveSays = "", ownSays = "", syncSays = "";
     /// <summary>The program it closes with. Another name is only for checking.</summary>
     public static string With = "claude";
+    /// <summary>Gets another project from GitHub. Something else is only for checking.</summary>
+    public static Func<string[], byte[]> Fetch = Sync.Download;
     bool isSending, isAlone, isQuitting, isLeftBare, isReplaced;
     int ownTurn;
     string middleParts = "", measuredParts = "";
@@ -1795,6 +1797,15 @@ class Bar : Window
             // The menu may still show the chat before this one.
             if (folder != (Here == null || Here.Folder == "" ? null : Here.Folder)) { syncMenu.Close(); return; }
             StartSync(all);
+        };
+        menu.PickParts = folder => { if (Here != null && folder == Here.Folder) StartSync(false, true); else syncMenu.Close(); };
+        menu.Chosen = (folder, url) =>
+        {
+            if (syncSays != "" || IsBusy) return;
+            if (Here == null || Here.Folder != folder || !menu.HasChoice(folder, sync.UrlFor(folder))) { syncMenu.Close(); return; }
+            sync.Choose(folder, menu.Parts);
+            menu.Parts = null;
+            StartSync(false);
         };
         menu.Press = own => { my.Close(); PressOwn(own); };
         menu.KeysChanged = ListenKeys;
@@ -2089,7 +2100,26 @@ class Bar : Window
         Work(delegate { int failed = SavePoint.Restore(here.Folder, save.File); return failed == 0 ? "Put back" : failed + (failed == 1 ? " file" : " files") + " not put back"; }, words => SaySave(words, true));
     }
 
-    void StartSync(bool takeAll)
+    /// <summary>Opens the choice of parts once Claude and that chat are in front, and no other menu is open.</summary>
+    void ShowParts(int turn = 0)
+    {
+        if (menu.Parts == null || turn > 120) return;
+        bool isHere = Here != null && menu.HasChoice(Here.Folder, sync.UrlFor(Here.Folder));
+        if (isHere && syncMenu.IsOpen && !menu.IsOnPcs) { syncMenu.Redraw(); return; }
+        if (!isHere || !IsInFront() || IsInHand(true)) { After(1, () => ShowParts(turn + 1)); return; }
+        menu.IsOnPcs = false;
+        syncMenu.Toggle(false);
+    }
+
+    void AskParts(string folder, string url, List<Sync.Part> parts)
+    {
+        menu.Parts = parts; menu.PartsFolder = folder; menu.PartsUrl = url; menu.PartsAt = 0;
+        SaySync("", false);
+        ShowParts();
+    }
+
+    /// <summary>With picks, the person wants to choose the parts anew.</summary>
+    void StartSync(bool takeAll, bool picks = false)
     {
         if (syncSays != "") return;
         Chat here = Here;
@@ -2097,10 +2127,26 @@ class Bar : Window
         // Without a project's own link, it is the link of these buttons.
         if (Sync.Parse(sync.UrlFor(folder)) == null) { StartUpdate(folder); return; }
         if (IsBusy) return;
-        if (Sync.UsesGit(folder))
+        string url = sync.UrlFor(folder);
+        if (menu.HasChoice(folder, url)) { ShowParts(); return; } // Still to be answered.
+        menu.Parts = null;
+        bool asks = !Update.IsOurs(url), usesGit = Sync.UsesGit(folder);
+        if (usesGit && !asks) { syncMenu.Close(); SendOwn(sync.Words(folder), SaySync); return; }
+        if (usesGit || picks)
         {
-            syncMenu.Close();
-            SendOwn("Get the newest version of this project from GitHub into this folder. Do not overwrite or lose anything I changed that is not on GitHub yet, and tell me in a few lines what is new.", SaySync);
+            menu.SyncedFolder = folder; menu.Synced = null; menu.SyncWords = "";
+            SaySync("Looking...", false);
+            List<Sync.Part> parts = null;
+            Work(delegate { parts = sync.Look(folder, picks, Fetch); return ""; }, words =>
+            {
+                if (words != "") { menu.SyncWords = words; SaySync("Didn't work", true); if (syncMenu.IsOpen) syncMenu.Redraw(); else if (IsInFront()) syncMenu.Toggle(false); return; }
+                if (parts != null) { AskParts(folder, url, parts); return; }
+                SaySync("", false);
+                // The words are for the chat that was open when Sync was pressed.
+                if (Here == null || Here.Folder != folder || sync.UrlFor(folder) != url) return;
+                syncMenu.Close();
+                SendOwn(sync.Words(folder), SaySync);
+            });
             return;
         }
         menu.SyncedFolder = folder; menu.Synced = null; menu.SyncWords = "";
@@ -2108,11 +2154,13 @@ class Bar : Window
         Sync.Outcome done = null;
         Work(delegate
         {
-            done = sync.Run(folder, takeAll, Sync.Download);
+            done = sync.Run(folder, takeAll, Fetch, asks);
+            if (done.Ask != null) return "";
             if (done.Failed > 0) return done.Failed + (done.Failed == 1 ? " file" : " files") + " not updated";
             return done.IsUpToDate ? done.Kept.Count > 0 ? done.Kept.Count + " not updated" : "Up to date" : (done.New + done.Changed + done.Removed) + " updated";
         }, words =>
         {
+            if (done != null && done.Ask != null) { AskParts(folder, url, done.Ask); return; }
             menu.Synced = done;
             menu.SyncWords = done == null ? words : done.IsUpToDate ? "Nothing new to get." : done.New + " new, " + done.Changed + " changed, " + done.Removed + " removed" + (done.Failed > 0 ? ", " + done.Failed + " could not be written" : "") + ".";
             SaySync(done == null ? "Didn't work" : words, true);
@@ -2149,7 +2197,7 @@ class Bar : Window
     /// <summary>A menu is open, or an overlay button is half made. The Sync menu itself does not count while it only tells how the update goes.</summary>
     bool IsInHand(bool withSync)
     {
-        return new[] { usage, logistics, walk, fresh, saves, my, settings }.Any(f => f.IsOpen) || syncMenu.IsOpen && (withSync || menu.IsOnPcs) || HasDraft;
+        return new[] { usage, logistics, walk, fresh, saves, my, settings }.Any(f => f.IsOpen) || syncMenu.IsOpen && (withSync || menu.IsOnPcs || menu.Parts != null) || HasDraft;
     }
 
     bool HasDraft { get { OwnButton was = menu.Editing, draft = menu.Draft; return was != null && draft != null && (was.Name != draft.Name || was.Text != draft.Text); } }
@@ -2515,7 +2563,7 @@ static class Program
                 Menus.Walk(new MenuState { Choices = choices, IsOnPast = true }, here, true, past, theme), Menus.New(new MenuState { Choices = choices }, here, theme),
                 Menus.Mine(new MenuState { Choices = new Choices("") }, here, theme), Menus.Mine(new MenuState { Choices = new Choices("") { Own = { new OwnButton { Name = "Explain", Icon = Menus.Glyphs[1], Text = "x" }, new OwnButton { Name = "Test it", Icon = Menus.Glyphs[2], Text = "x" } } } }, here, theme),
                 Menus.Mine(new MenuState { Choices = new Choices(""), IsOnKeys = true }, here, theme), Menus.Mine(new MenuState { Choices = new Choices(""), Editing = new OwnButton(), Draft = new OwnButton { Name = "Explain", Icon = Menus.Glyphs[1], Text = "Explain what you just did" } }, here, theme),
-                Menus.SettingsMenu(new MenuState { Choices = new Choices("") { Hidden = { "Logistics" } } }, theme), Menus.Saves(new MenuState(), samplePlace, theme), Menus.SyncMenu(new MenuState { Choices = new Choices("") { IsAutoSync = true }, SyncedFolder = samplePlace.Folder, SyncWords = "You already have the latest version of the overlay." }, samplePlace, new Sync(""), theme), Menus.MyPcs(new MenuState { IsOnPcs = true }, new Pcs("", "MY-LAPTOP", System.Net.IPAddress.Loopback, 0, 0), null, "192.168.1.20", theme) })
+                Menus.SettingsMenu(new MenuState { Choices = new Choices("") { Hidden = { "Logistics" } } }, theme), Menus.Saves(new MenuState(), samplePlace, theme), Menus.SyncMenu(new MenuState { Choices = new Choices("") { IsAutoSync = true }, SyncedFolder = samplePlace.Folder, SyncWords = "You already have the latest version of the overlay." }, samplePlace, new Sync(""), theme), Menus.SampleParts(samplePlace, theme), Menus.MyPcs(new MenuState { IsOnPcs = true }, new Pcs("", "MY-LAPTOP", System.Net.IPAddress.Loopback, 0, 0), null, "192.168.1.20", theme) })
                 panels.Children.Add(new Border { Child = panel, Margin = new Thickness(0, 0, 14, 14), VerticalAlignment = VerticalAlignment.Top });
             var page = new StackPanel();
             page.Children.Add(row);
