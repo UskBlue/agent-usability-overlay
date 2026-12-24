@@ -1171,24 +1171,13 @@ static class Draw
         };
     }
 
-    /// <summary>A soft light behind the ring that comes and goes slowly while a chat is at work.</summary>
+    /// <summary>A faint, still light behind the ring while a chat is at work. It never moves, so it costs nothing to keep there.</summary>
     static UIElement Glow(string color)
     {
-        var glow = new Ellipse { Width = 22, Height = 22, Margin = new Thickness(-4), Opacity = 0.3, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         Color c = (Color)ColorConverter.ConvertFromString(color);
-        glow.Fill = new RadialGradientBrush(c, Color.FromArgb(0, c.R, c.G, c.B));
-        if (!CanMove) return glow;
-        var breath = new DoubleAnimation(0.1, 0.85, TimeSpan.FromSeconds(1.7)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
-        Timeline.SetDesiredFrameRate(breath, 20);
-        // Only while it can be seen: a light that was replaced would go on, unseen, and keep the PC busy.
-        AnimationClock clock = null;
-        glow.IsVisibleChanged += delegate
-        {
-            if (clock != null) clock.Controller.Remove();
-            clock = glow.IsVisible ? breath.CreateClock() : null;
-            glow.ApplyAnimationClock(UIElement.OpacityProperty, clock);
-        };
-        return glow;
+        var fill = new RadialGradientBrush(c, Color.FromArgb(0, c.R, c.G, c.B));
+        fill.Freeze();
+        return new Ellipse { Width = 22, Height = 22, Margin = new Thickness(-4), Opacity = 0.45, Fill = fill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     }
 
     /// <summary>A full ring that unwinds to empty.</summary>
