@@ -381,7 +381,8 @@ class MenuState
     public Sync.Outcome Synced;
     public Action Changed = delegate { }, Walk = delegate { }, New = delegate { }, MakeSave = delegate { }, KeysChanged = delegate { };
     public Action<SavePoint> PutBack = delegate { };
-    public Action<bool> RunSync = delegate { };
+    /// <summary>With the folder the menu was drawn for.</summary>
+    public Action<bool, string> RunSync = delegate { };
     public Action<OwnButton> Press = delegate { };
 }
 

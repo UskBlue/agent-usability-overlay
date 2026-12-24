@@ -1466,7 +1466,12 @@ class Bar : Window
         menu.Changed = delegate { Redraw(); foreach (Fold f in new[] { walk, fresh, saves, my, syncMenu }) f.Redraw(); };
         menu.MakeSave = StartSave;
         menu.PutBack = PutBack;
-        menu.RunSync = StartSync;
+        menu.RunSync = (all, folder) =>
+        {
+            // The menu may still show the chat before this one.
+            if (folder != (Here == null || Here.Folder == "" ? null : Here.Folder)) { syncMenu.Close(); return; }
+            StartSync(all);
+        };
         menu.Press = own => { my.Close(); PressOwn(own); };
         menu.KeysChanged = ListenKeys;
         menu.Walk = delegate { walk.Close(); StartWalk(); };
@@ -1739,7 +1744,7 @@ class Bar : Window
         Chat here = Here;
         if (here == null || string.IsNullOrEmpty(here.Folder)) { SaySave("Open a Code chat first", true); return; }
         SaySave("Saving...", false);
-        Work(delegate { SavePoint.Save(here.Folder, ""); return "Saved"; }, words => { SaySave(words, true); saves.Redraw(); });
+        Work(delegate { int n = SavePoint.Save(here.Folder, "").LeftOut; return n == 0 ? "Saved" : "Saved, " + n + (n == 1 ? " file" : " files") + " left out"; }, words => { SaySave(words, true); saves.Redraw(); });
     }
 
     void PutBack(SavePoint save)
@@ -1749,7 +1754,7 @@ class Bar : Window
         if (saveSays != "" || IsBusy || here == null || !SavePoint.List(here.Folder).Any(s => s.File == save.File)) { saves.Close(); return; }
         saves.Close();
         SaySave("Putting back...", false);
-        Work(delegate { int failed = SavePoint.Restore(here.Folder, save.File); return failed == 0 ? "Put back" : failed + " files were in use"; }, words => SaySave(words, true));
+        Work(delegate { int failed = SavePoint.Restore(here.Folder, save.File); return failed == 0 ? "Put back" : failed + (failed == 1 ? " file" : " files") + " not put back"; }, words => SaySave(words, true));
     }
 
     void StartSync(bool takeAll)
@@ -1772,12 +1777,12 @@ class Bar : Window
         Work(delegate
         {
             done = sync.Run(folder, takeAll, Sync.Download);
-            if (done.Failed > 0) return done.Failed + " files were in use";
+            if (done.Failed > 0) return done.Failed + (done.Failed == 1 ? " file" : " files") + " not updated";
             return done.IsUpToDate ? done.Kept.Count > 0 ? done.Kept.Count + " not updated" : "Up to date" : (done.New + done.Changed + done.Removed) + " updated";
         }, words =>
         {
             menu.Synced = done;
-            menu.SyncWords = done == null ? words : done.IsUpToDate ? "Nothing new to get." : done.New + " new, " + done.Changed + " changed, " + done.Removed + " removed" + (done.Failed > 0 ? ", " + done.Failed + " in use and not updated" : "") + ".";
+            menu.SyncWords = done == null ? words : done.IsUpToDate ? "Nothing new to get." : done.New + " new, " + done.Changed + " changed, " + done.Removed + " removed" + (done.Failed > 0 ? ", " + done.Failed + " could not be written" : "") + ".";
             SaySync(done == null ? "Didn't work" : words, true);
             // What went wrong, or was left alone, is told in the menu.
             if (syncMenu.IsOpen) syncMenu.Redraw(); else if ((done == null || done.Kept.Count > 0) && IsInFront()) syncMenu.Toggle(false);
@@ -1991,7 +1996,7 @@ class Bar : Window
 
     void Place()
     {
-        Win.Rect frame, mine;
+        Win.Rect frame;
         int cloaked = 0;
         if (claude == IntPtr.Zero || !Win.IsWindow(claude) || !Win.IsWindowVisible(claude) || Win.IsIconic(claude)
             || Win.DwmGetWindowAttribute(claude, 9, out frame, 16) != 0
@@ -2011,32 +2016,32 @@ class Bar : Window
         if (!isRightCompact && row.ActualWidth > 0) fullRight = row.ActualWidth;
         bool isTight = Span.Fit(taken, from, to, px(fullRight), to, gap) == null;
         if (isTight != isRightCompact) { isRightCompact = isTight; Redraw(); UpdateLayout(); }
-        mine = Win.RealRect(handle);
-        int width = mine.R - mine.L;
+        // From the content and Claude's own scaling: out of sight, the window has the size of another screen.
+        Func<double, int> up = v => (int)Math.Ceiling(Math.Round(v * scale, 2));
+        int width = up(row.ActualWidth), high = up(row.ActualHeight);
         bool isEmpty = !menu.Choices.Shows("Logistics") && !menu.Choices.Shows("Usage");
         int? at = isEmpty ? null : Span.Fit(taken, from, to, width, to - width, gap);
         // No room at all: out of sight, as it must not cover the app's own buttons.
         if (at == null && !isEmpty) foreach (Fold f in new[] { logistics, usage }) if (f.At != dotSpot) f.Close(); // One whose button is hidden hangs at the dots.
-        if (Put(handle, claude, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - (mine.B - mine.T) / 2)) { logistics.Follow(); usage.Follow(); }
+        if (Put(handle, claude, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - high / 2)) { logistics.Follow(); usage.Follow(); }
 
         if (at != null) taken.Add(new Span(at.Value - gap, at.Value + width + gap));
         // Sync: as far left as it can be, beside the app's own Chat and Code buttons.
         if (!left.IsVisible) left.Show();
         left.UpdateLayout();
-        mine = Win.RealRect(leftHandle);
-        width = mine.R - mine.L;
+        var far = (FrameworkElement)left.Content;
+        width = up(far.ActualWidth); high = up(far.ActualHeight);
         at = Span.Fit(taken, px(286), to, width, px(286), gap);
         if (at == null && !isLeftBare && dotSpot.IsVisible)
         {
             // Without its words it may still fit. With no words shown this changes nothing.
             isLeftBare = true; Redraw(); left.UpdateLayout();
-            mine = Win.RealRect(leftHandle);
-            width = mine.R - mine.L;
+            width = up(far.ActualWidth);
             at = Span.Fit(taken, px(286), to, width, px(286), gap);
         }
         if (at == null) { foreach (Fold f in new[] { logistics, usage, walk, fresh, saves, my, syncMenu, settings }) if (f == syncMenu || f == settings || f.At == dotSpot) f.Close(); }
         else taken.Add(new Span(at.Value - gap, at.Value + width + gap));
-        if (Put(leftHandle, middle.IsVisible ? middleHandle : handle, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - (mine.B - mine.T) / 2)) foreach (Fold f in new[] { logistics, usage, walk, fresh, saves, my, syncMenu, settings }) f.Follow();
+        if (Put(leftHandle, middle.IsVisible ? middleHandle : handle, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - high / 2)) foreach (Fold f in new[] { logistics, usage, walk, fresh, saves, my, syncMenu, settings }) f.Follow();
 
         row = (FrameworkElement)middle.Content;
         bool isSaying = walkSays != "" || newSays != "" || saveSays != "" || ownSays != "";
@@ -2050,12 +2055,11 @@ class Bar : Window
             || isSaying && (isCompact || Span.Fit(taken, from, to, px(row.ActualWidth), (wide - px(row.ActualWidth)) / 2, gap) == null); // Longer words may not push all the buttons away.
         if (isTight != isCompact) { isCompact = isTight; Redraw(); middle.UpdateLayout(); }
         if (!middle.IsVisible) middle.Show();
-        mine = Win.RealRect(middleHandle);
-        width = mine.R - mine.L;
+        width = up(row.ActualWidth); high = up(row.ActualHeight);
         isEmpty = new[] { "GalleryWalk", "Continue with New", "Save point", "My overlay buttons" }.All(p => !menu.Choices.Shows(p));
         at = isEmpty ? null : Span.Fit(taken, from, to, width, (wide - width) / 2, gap);
         if (at == null && !isEmpty) { walk.Close(); fresh.Close(); saves.Close(); my.Close(); }
-        if (Put(middleHandle, handle, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - (mine.B - mine.T) / 2)) { walk.Follow(); fresh.Follow(); saves.Follow(); my.Follow(); }
+        if (Put(middleHandle, handle, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - high / 2)) { walk.Follow(); fresh.Follow(); saves.Follow(); my.Follow(); }
     }
 }
 

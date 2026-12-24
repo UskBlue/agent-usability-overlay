@@ -26,6 +26,9 @@ class SavePoint
 {
     public string File, Label;
     public DateTime At;
+    /// <summary>How many files are not in a copy just made: over 100 MB, in use, or with a name Windows can't open.</summary>
+    public int LeftOut { get { return left.Count; } }
+    List<string> left = new List<string>();
     /// <summary>The files in a copy just made, with their size and time then.</summary>
     readonly Dictionary<string, string> held = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
@@ -114,12 +117,20 @@ class SavePoint
         catch (IOException) { if (isNew && isOpen) Remove(to); throw; }
     }
 
-    static IEnumerable<FileInfo> Walk(DirectoryInfo dir)
+    /// <summary>Windows reads "..." or "a." as another name, so such a file can't be told from its neighbor, and such a folder never ends.</summary>
+    static bool IsOdd(string name) { return name.EndsWith(".") || name.EndsWith(" "); }
+
+    static IEnumerable<FileInfo> Walk(DirectoryInfo dir, List<string> odd, bool isTop = true)
     {
-        foreach (FileInfo f in dir.GetFiles()) if ((f.Attributes & FileAttributes.ReparsePoint) == 0 || !IsLink(f.FullName)) yield return f;
-        foreach (DirectoryInfo d in dir.GetDirectories())
-            if (((d.Attributes & FileAttributes.ReparsePoint) == 0 || !IsLink(d.FullName)) && !Skipped.Contains(d.Name, StringComparer.OrdinalIgnoreCase))
-                foreach (FileInfo f in Walk(d)) yield return f;
+        FileInfo[] files;
+        DirectoryInfo[] dirs;
+        try { files = dir.GetFiles(); dirs = dir.GetDirectories(); }
+        catch (DirectoryNotFoundException) { if (isTop) throw; yield break; } // Gone since its parent was read.
+        foreach (string name in files.Select(f => f.Name).Concat(dirs.Select(d => d.Name)).Where(IsOdd)) odd.Add(Path.Combine(dir.FullName, "x").TrimEnd('x') + name);
+        foreach (FileInfo f in files) if (!IsOdd(f.Name) && ((f.Attributes & FileAttributes.ReparsePoint) == 0 || !IsLink(f.FullName))) yield return f;
+        foreach (DirectoryInfo d in dirs)
+            if (!IsOdd(d.Name) && (((d.Attributes & FileAttributes.ReparsePoint) == 0 || !IsLink(d.FullName)) && !Skipped.Contains(d.Name, StringComparer.OrdinalIgnoreCase)))
+                foreach (FileInfo f in Walk(d, odd, false)) yield return f;
     }
 
     internal static byte[] Read(string path)
@@ -135,17 +146,18 @@ class SavePoint
         lock (one)
         {
             List<FileInfo> files;
-            try { files = Walk(new DirectoryInfo(root)).ToList(); }
+            var left = new List<string>();
+            try { files = Walk(new DirectoryInfo(root), left).ToList(); }
             catch (UnauthorizedAccessException) { throw new Trouble("Windows doesn't let me read all of this folder"); }
             catch (PathTooLongException) { throw new Trouble("A file path in this folder is too long to save"); }
+            left = left.Select(f => f.Substring(root.Length).Replace('\\', '/')).ToList();
             if (files.Sum(f => f.Length > BiggestFile ? 0 : f.Length) > BiggestFolder) throw new Trouble("This folder is over 1 GB, too big to save");
             string place = Place(root);
             Directory.CreateDirectory(place);
             foreach (string half in Directory.GetFiles(place, "*.tmp")) Remove(half); // The overlay was closed while it saved.
             DateTime now = DateTime.Now;
             string name = Path.Combine(place, now.ToString("yyyy-MM-dd HH.mm.ss.fff", CultureInfo.InvariantCulture) + (label == "" ? "" : " " + label));
-            var left = new List<string>();
-            var made = new SavePoint { File = name + ".zip", Label = label, At = now };
+            var made = new SavePoint { File = name + ".zip", Label = label, At = now, left = left };
             try
             {
                 using (var to = new FileStream(name + ".tmp", FileMode.Create))
@@ -155,7 +167,8 @@ class SavePoint
                     string at = f.FullName.Substring(root.Length).Replace('\\', '/');
                     byte[] data = null;
                     string stamp = "";
-                    try { f.Refresh(); stamp = Stamp(f); if (f.Length <= BiggestFile) data = Read(f.FullName); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                    try { f.Refresh(); stamp = Stamp(f); if (f.Length <= BiggestFile) data = Read(f.FullName); }
+                    catch (IOException) { } catch (UnauthorizedAccessException) { } catch (ArgumentException) { } catch (NotSupportedException) { } // The last two for a name like "nul".
                     if (data == null) { left.Add(at); continue; }
                     made.held[at] = stamp;
                     ZipArchiveEntry e = zip.CreateEntry(at, CompressionLevel.Fastest);
@@ -170,13 +183,13 @@ class SavePoint
                 if (old.File != made.File && (keep == null || !old.File.Equals(keep, StringComparison.OrdinalIgnoreCase)))
                 {
                     Remove(old.File);
-                    Remove(LeftOut(old.File));
+                    Remove(Beside(old.File));
                 }
             return made;
         }
     }
 
-    static string LeftOut(string zip) { return zip.Substring(0, zip.Length - 4) + ".left-out.txt"; }
+    static string Beside(string zip) { return zip.Substring(0, zip.Length - 4) + ".left-out.txt"; }
 
     /// <summary>The newest first.</summary>
     public static List<SavePoint> List(string folder)
@@ -211,7 +224,28 @@ class SavePoint
         catch (PathTooLongException) { return null; }
     }
 
-    internal static byte[] Bytes(ZipArchiveEntry e) { using (Stream s = e.Open()) using (var m = new MemoryStream()) { s.CopyTo(m); return m.ToArray(); } }
+    static readonly System.Reflection.FieldInfo sum = typeof(ZipArchiveEntry).GetField("_crc32", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+    static readonly uint[] sums = Enumerable.Range(0, 256).Select(n => { uint c = (uint)n; for (int i = 0; i < 8; i++) c = (c & 1) != 0 ? 0xEDB88320 ^ c >> 1 : c >> 1; return c; }).ToArray();
+
+    /// <summary>A file from a zip. Windows' own reader does not look whether it is damaged, so that is done here.</summary>
+    internal static byte[] Bytes(ZipArchiveEntry e)
+    {
+        byte[] data;
+        using (Stream s = e.Open()) using (var m = new MemoryStream()) { s.CopyTo(m); data = m.ToArray(); }
+        object told = sum == null ? null : sum.GetValue(e);
+        if (!(told is uint)) return data;
+        uint c = 0xFFFFFFFF;
+        foreach (byte b in data) c = sums[(c ^ b) & 255] ^ c >> 8;
+        if (~c != (uint)told) throw new InvalidDataException();
+        return data;
+    }
+
+    /// <summary>Takes away a folder that holds only empty folders, as a file needs its name. Throws when there is a file in it.</summary>
+    internal static void DropEmpty(string dir)
+    {
+        foreach (string d in Directory.GetDirectories(dir)) if (!IsLink(d)) DropEmpty(d);
+        Directory.Delete(dir);
+    }
 
     /// <summary>Makes the project's files as they were. What is there now is saved first. Returns how many files could not be put back.</summary>
     public static int Restore(string folder, string file)
@@ -220,35 +254,17 @@ class SavePoint
         SavePoint now = Save(folder, "before going back", file);
         int failed = 0;
         var then = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        using (ZipArchive zip = ZipFile.OpenRead(file))
-            foreach (ZipArchiveEntry e in zip.Entries)
+        using (ZipArchive zip = ZipFile.OpenRead(file)) foreach (ZipArchiveEntry e in zip.Entries) then.Add(e.FullName);
+        if (System.IO.File.Exists(Beside(file)))
+            foreach (string at in System.IO.File.ReadAllLines(Beside(file)))
             {
-                then.Add(e.FullName);
-                string to = Inside(root, e.FullName);
-                if (to == null || HasLink(root, to)) { failed++; continue; }
-                try
-                {
-                    byte[] data = Bytes(e);
-                    bool isThere = System.IO.File.Exists(to);
-                    if (isThere && Read(to).SequenceEqual(data)) continue;
-                    // Not in the copy just made (over 100 MB, in use, or changed since): what is there is the only one.
-                    if (isThere && !now.Holds(e.FullName, to)) { failed++; continue; }
-                    Directory.CreateDirectory(Path.GetDirectoryName(to));
-                    bool isLocked = isThere && (System.IO.File.GetAttributes(to) & FileAttributes.ReadOnly) != 0;
-                    if (isLocked) System.IO.File.SetAttributes(to, System.IO.File.GetAttributes(to) & ~FileAttributes.ReadOnly);
-                    try
-                    {
-                        Write(to, data);
-                        System.IO.File.SetLastWriteTime(to, e.LastWriteTime.LocalDateTime);
-                    }
-                    finally { if (isLocked) System.IO.File.SetAttributes(to, System.IO.File.GetAttributes(to) | FileAttributes.ReadOnly); }
-                }
-                catch (InvalidDataException) { failed++; }
-                catch (IOException) { failed++; }
-                catch (UnauthorizedAccessException) { failed++; }
+                then.Add(at);
+                // Not in the save point either: counted when it is gone, or was changed since.
+                string to = Inside(root, at);
+                if (to != null && (!System.IO.File.Exists(to) || System.IO.File.GetLastWriteTimeUtc(to) > System.IO.File.GetLastWriteTimeUtc(file))) failed++;
             }
-        if (System.IO.File.Exists(LeftOut(file))) then.UnionWith(System.IO.File.ReadAllLines(LeftOut(file)));
-        // Files made since then go away, but only those that are in the copy just made.
+        foreach (string at in now.left) { string to = Inside(root, at); if (!then.Contains(at) && to != null && System.IO.File.Exists(to)) failed++; }
+        // First, as an old file may need the name of a new folder. Files made since then go away, but only those that are in the copy just made.
         using (ZipArchive safe = ZipFile.OpenRead(now.File))
             foreach (ZipArchiveEntry e in safe.Entries)
                 if (!then.Contains(e.FullName))
@@ -263,6 +279,33 @@ class SavePoint
                     }
                     catch (IOException) { failed++; }
                     catch (UnauthorizedAccessException) { failed++; }
+        using (ZipArchive zip = ZipFile.OpenRead(file))
+            foreach (ZipArchiveEntry e in zip.Entries)
+            {
+                string to = Inside(root, e.FullName);
+                if (to == null || HasLink(root, to)) { failed++; continue; }
+                try
+                {
+                    byte[] data = Bytes(e);
+                    bool isThere = System.IO.File.Exists(to);
+                    if (isThere && Read(to).SequenceEqual(data)) continue;
+                    // Not in the copy just made (over 100 MB, in use, or changed since): what is there is the only one.
+                    if (isThere && !now.Holds(e.FullName, to)) { failed++; continue; }
+                    Directory.CreateDirectory(Path.GetDirectoryName(to));
+                    if (Directory.Exists(to)) DropEmpty(to);
+                    bool isLocked = isThere && (System.IO.File.GetAttributes(to) & FileAttributes.ReadOnly) != 0;
+                    if (isLocked) System.IO.File.SetAttributes(to, System.IO.File.GetAttributes(to) & ~FileAttributes.ReadOnly);
+                    try
+                    {
+                        Write(to, data);
+                        System.IO.File.SetLastWriteTime(to, e.LastWriteTime.LocalDateTime);
+                    }
+                    finally { if (isLocked) System.IO.File.SetAttributes(to, System.IO.File.GetAttributes(to) | FileAttributes.ReadOnly); }
+                }
+                catch (InvalidDataException) { failed++; }
+                catch (IOException) { failed++; }
+                catch (UnauthorizedAccessException) { failed++; }
+            }
         return failed;
     }
 }
@@ -310,9 +353,10 @@ class Sync
     /// <summary>Owner, project and branch out of a GitHub link; null when it is not one.</summary>
     public static string[] Parse(string url)
     {
-        Match m = Regex.Match((url ?? "").Trim(), "^(?:https?://)?(?:www\\.)?github\\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100}?)(?:\\.git)?(?:/tree/([A-Za-z0-9._/-]{1,200}?))?/?(?:[?#].*)?$", RegexOptions.IgnoreCase);
-        if (!m.Success || m.Groups[2].Value.Trim('.') == "" || m.Groups[3].Value.Contains("..")) return null;
-        return new[] { m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Success ? m.Groups[3].Value : "HEAD" };
+        Match m = Regex.Match((url ?? "").Trim(), "^(?:https?://)?(?:www\\.)?github\\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100}?)(?:\\.git)?(?:/tree/([\\w./@+()%-]{1,200}?))?/?(?:[?#].*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        string branch = Uri.UnescapeDataString(m.Groups[3].Value);
+        if (!m.Success || m.Groups[2].Value.Trim('.') == "" || branch.Contains("..") || branch.Any(c => c < 33 || "\\?*:[~^".IndexOf(c) >= 0)) return null;
+        return new[] { m.Groups[1].Value, m.Groups[2].Value, branch != "" ? branch : "HEAD" };
     }
 
     public string UrlFor(string folder) { Link l; return !string.IsNullOrEmpty(folder) && links.TryGetValue(Key(folder), out l) ? l.Url : ""; }
@@ -322,18 +366,20 @@ class Sync
     {
         url = url.Trim();
         if (url == UrlFor(folder)) return;
-        lock (links) { if (url == "") links.Remove(Key(folder)); else links[Key(folder)] = new Link { Url = url }; Save(); }
+        string[] was = Parse(UrlFor(folder)), now = Parse(url);
+        bool isSame = was != null && now != null && string.Equals(string.Join("/", was), string.Join("/", now), StringComparison.OrdinalIgnoreCase);
+        lock (links) { if (isSame) links[Key(folder)].Url = url; else if (url == "") links.Remove(Key(folder)); else links[Key(folder)] = new Link { Url = url }; Save(); }
     }
 
     static string Sum(byte[] data) { using (var sha = SHA1.Create()) return Convert.ToBase64String(sha.ComputeHash(data)); }
 
     /// <summary>Settings that make Claude run or connect to things are not taken from a download.</summary>
-    static bool IsUnsafe(string at) { return Regex.IsMatch(at, "(^|/)(\\.claude/(settings[^/]*\\.json|hooks/.*)|\\.mcp\\.json)$", RegexOptions.IgnoreCase) || Regex.IsMatch(at, "(^|/)\\.git(/|$)", RegexOptions.IgnoreCase); }
+    static bool IsUnsafe(string at) { return Regex.IsMatch(at, "(^|/)(\\.claude/(settings[^/]*\\.json|hooks/.*)|\\.mcp\\.json)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) || Regex.IsMatch(at, "(^|/)\\.git(/|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant); }
 
     public static byte[] Download(string[] repo)
     {
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-        string url = "https://codeload.github.com/" + repo[0] + "/" + repo[1] + "/zip/" + (repo[2] == "HEAD" ? "HEAD" : "refs/heads/" + repo[2]);
+        string url = "https://codeload.github.com/" + repo[0] + "/" + repo[1] + "/zip/" + (repo[2] == "HEAD" ? "HEAD" : "refs/heads/" + string.Join("/", repo[2].Split('/').Select(Uri.EscapeDataString)));
         var ask = (HttpWebRequest)WebRequest.Create(url);
         ask.UserAgent = "sync-button";
         ask.Timeout = 20000;
@@ -404,6 +450,7 @@ class Sync
                 }
         }
         catch (InvalidDataException) { throw new Trouble("The download was broken. Nothing was changed"); }
+        catch (ArgumentException) { throw new Trouble("This project has a file name that Windows can't use. Nothing was changed"); }
         if (there.Count == 0) throw new Trouble("That GitHub project is empty");
         var gone = new List<string>();
         foreach (string at in known.Keys.Where(k => !there.Contains(k)).ToList())
@@ -418,31 +465,37 @@ class Sync
             catch (UnauthorizedAccessException) { done.Failed++; }
         }
         SavePoint safe = write.Count + gone.Count > 0 ? SavePoint.Save(folder, "before sync") : null;
-        foreach (var pair in write)
-            try
-            {
-                string to = SavePoint.Inside(root, pair.Key), last;
-                bool isThere = File.Exists(to);
-                known.TryGetValue(pair.Key, out last);
-                // Looked at again, as saving takes a while. The person's own version only goes when the save point has it.
-                if (isThere && Sum(SavePoint.Read(to)) != last && !(takeAll && safe.Holds(pair.Key, to))) { done.Kept.Add(pair.Key); continue; }
-                Directory.CreateDirectory(Path.GetDirectoryName(to));
-                SavePoint.Write(to, pair.Value);
-                known[pair.Key] = Sum(pair.Value);
-                if (isThere) done.Changed++; else done.New++;
-            }
-            catch (IOException) { done.Failed++; }
-            catch (UnauthorizedAccessException) { done.Failed++; }
-        foreach (string at in gone)
-            try
-            {
-                string to = SavePoint.Inside(root, at);
-                if (File.Exists(to) && Sum(SavePoint.Read(to)) == known[at]) { File.Delete(to); done.Removed++; }
-                known.Remove(at);
-            }
-            catch (IOException) { done.Failed++; }
-            catch (UnauthorizedAccessException) { done.Failed++; }
-        lock (links) { link.Files = known; Save(); }
+        try
+        {
+            // The removed ones first, as a new file can have the name of a folder that is gone.
+            foreach (string at in gone)
+                try
+                {
+                    string to = SavePoint.Inside(root, at);
+                    if (File.Exists(to) && Sum(SavePoint.Read(to)) == known[at]) { File.Delete(to); done.Removed++; }
+                    for (string up = Path.GetDirectoryName(to); up.Length > root.Length && Directory.Exists(up) && !Directory.EnumerateFileSystemEntries(up).Any(); up = Path.GetDirectoryName(up)) Directory.Delete(up);
+                    known.Remove(at);
+                }
+                catch (IOException) { done.Failed++; }
+                catch (UnauthorizedAccessException) { done.Failed++; }
+            foreach (var pair in write)
+                try
+                {
+                    string to = SavePoint.Inside(root, pair.Key), last;
+                    if (to == null) { done.Unsafe.Add(pair.Key); continue; } // Another name for a folder this very sync has made.
+                    bool isThere = File.Exists(to);
+                    known.TryGetValue(pair.Key, out last);
+                    // Looked at again, as saving takes a while. The person's own version only goes when the save point has it.
+                    if (isThere && Sum(SavePoint.Read(to)) != last && !(takeAll && safe.Holds(pair.Key, to))) { done.Kept.Add(pair.Key); continue; }
+                    Directory.CreateDirectory(Path.GetDirectoryName(to));
+                    SavePoint.Write(to, pair.Value);
+                    known[pair.Key] = Sum(pair.Value);
+                    if (isThere) done.Changed++; else done.New++;
+                }
+                catch (IOException) { done.Failed++; }
+                catch (UnauthorizedAccessException) { done.Failed++; }
+        }
+        finally { lock (links) { link.Files = known; Save(); } } // Also when it stops halfway: what was written came from GitHub.
         return done;
     }
 }
@@ -741,7 +794,7 @@ static partial class Menus
             foreach (string at in last.Kept.Take(100)) list.Children.Add(Draw.Text(at, theme.Dim, 11));
             all.Children.Add(Gap(Row(Draw.Text("Not updated, yours is different (" + last.Kept.Count + ")", theme.Text, 12), Small(state.Asked == "sync" ? "Sure? Click again" : "Use GitHub's", state.Asked == "sync" ? Draw.Of(Red) : Draw.Of(Blue), delegate
             {
-                if (state.Asked == "sync") { state.Asked = null; state.RunSync(true); } else { state.Asked = "sync"; state.Changed(); }
+                if (state.Asked == "sync") { state.Asked = null; state.RunSync(true, folder); } else { state.Asked = "sync"; state.Changed(); }
             })), 9));
             all.Children.Add(Gap(new Border { Child = Scroll(list, 110) }, 3));
         }
@@ -751,7 +804,7 @@ static partial class Menus
             if (typed.Trim() != "" && Sync.Parse(typed) == null) { state.SyncedFolder = folder; state.Synced = null; state.SyncWords = "That isn't a GitHub project link. It looks like github.com/name/project"; state.Changed(); return; }
             if (folder == null && typed.Trim() != "" && !Update.IsHome(typed)) { state.SyncedFolder = folder; state.Synced = null; state.SyncWords = "Open a Code chat first, so I know which folder it goes in."; state.Changed(); return; }
             keep();
-            state.RunSync(false);
+            state.RunSync(false, folder);
         }));
         all.Children.Add(Gap(Wrapped(isHome ? "Gets the latest version of the overlay. To sync this chat's project instead, paste its GitHub link here." : "Makes a save point first, and leaves files you changed alone. Public projects only. Empty the link to go back to the overlay.", theme.Dim), 7));
         return Frame(all, 340, theme);
