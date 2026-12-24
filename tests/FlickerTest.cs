@@ -78,7 +78,7 @@ static class FT
                     var order = new List<IntPtr>(); Win.EnumWindows((h, l) => { order.Add(h); return true; }, IntPtr.Zero); looks++;
                     int at = order.IndexOf(claude); bool isUnder = parts.Any(p => order.IndexOf(p) > at); if (isUnder) { under++; if (from < 0) from = clock.Elapsed.TotalMilliseconds; longest = Math.Max(longest, clock.Elapsed.TotalMilliseconds - from); } else from = -1;
                     if (!parts.All(Win.IsWindowVisible)) hidden++;
-                    where.Add(string.Join(" ", parts.Select(p => { Win.Rect r; Win.GetWindowRect(p, out r); return r.L + "-" + r.R; }))); Thread.Sleep(0);
+                    where.Add(string.Join(" ", parts.Select(p => { Win.Rect r; Win.GetWindowRect(p, out r); return r.L + "-" + r.R; }))); Thread.Sleep(1);
                 }
             }) { Priority = ThreadPriority.Highest };
             var spot = (Border)get(name); var fold = (Fold)get(folds[name]);
