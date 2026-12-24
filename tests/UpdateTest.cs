@@ -33,7 +33,6 @@ static class UT
         var before = Directory.GetDirectories(Path.GetTempPath(), "claude-overlay-*"); // The installed overlay may have left one of its own.
         string app = Path.Combine(a[1], "UsageButton", "app"), mod = Path.Combine(a[1], "UsageButton", "mod", "usage-button-feed");
         Directory.CreateDirectory(app); Directory.CreateDirectory(mod);
-        string temp = Path.Combine(a[1], "temp"); Directory.CreateDirectory(temp); Environment.SetEnvironmentVariable("TEMP", temp); Environment.SetEnvironmentVariable("TMP", temp); // Its own, as another test or the real overlay may be updating too.
         string exe = Path.Combine(app, "ClaudeUsage.exe"), settings = Path.Combine(app, "choices.json");
         File.WriteAllText(exe, "old"); File.WriteAllText(settings, "mine");
         string now = "const int Version = " + Update.Version + ";", next = "const int Version = " + (Update.Version + 1) + ";";
