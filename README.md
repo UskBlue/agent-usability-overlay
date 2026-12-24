@@ -12,7 +12,7 @@ A small overlay in the title bar of the Claude app on Windows: see your usage pe
 
 | Overlay button | What you get |
 |---|---|
-| **Usage** | Your 5-hour and weekly limits, and every Code chat from the last 24 hours with its tokens. Shows which chat is waiting for you. |
+| **Usage** | Your 5-hour and weekly limits, and the tokens of each project from the last 24 hours. Click a project to see each of its chats. Shows which chat is waiting for you. |
 | **Logistics** | Files that two chats both changed, and all files your chats made or changed in the last 24 hours. |
 | **GalleryWalk** | Asks Claude for a gallery of ideas about what you are working on. Choose how many, how thorough and which styles, or pick no style and be surprised. |
 | **Continue with New** | Writes a `HANDOFF.md` from the open chat and opens a new chat that reads it. It can also have `AGENTS.md` and `CLAUDE.md` set up. |
@@ -82,7 +82,7 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 
 ## Good to know
 
-- It lists Code chats on this PC, and on your other PCs if you use My PCs. It does not list normal Claude chats or cloud chats. Those still count toward your limits.
+- It lists Code chats on this PC, and on your other PCs if you use My PCs. It does not list normal Claude chats or cloud chats. A chat started from a Claude project is listed under that project, any other one under the name of its folder. Those still count toward your limits.
 - Tokens include what Claude reads again on every reply, so long chats grow fast.
 - The % beside a chat is an estimate: your used limit, split by tokens. Use outside the listed chats is spread over them.
 - Files made by a command can be missing in Logistics.
@@ -97,7 +97,7 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 - It has no account and no tracking.
 - It goes online by itself for one thing: shortly after it starts, and then once an hour, it looks at this project's version number on GitHub. It sends nothing about you. Like any website, GitHub sees your internet address.
 - Sync downloads from GitHub when you press it, and when you open Claude and there is a newer version, unless you turned off Auto sync.
-- My PCs is off until you turn on Tailscale there, or make or paste a code. Your PCs then swap their lists straight with each other: chat names, token counts, when each chat was last used and whether it is working or waiting, your limits and the PC's name. Nothing from inside your chats. By hand, that is encrypted with your code. With Tailscale, Tailscale encrypts it.
+- My PCs is off until you turn on Tailscale there, or make or paste a code. Your PCs then swap their lists straight with each other: chat and project names, token counts, when each chat was last used and whether it is working or waiting, your limits and the PC's name. Nothing from inside your chats. By hand, that is encrypted with your code. With Tailscale, Tailscale encrypts it.
 - It adds one small mod to Claude Code, which Claude Code then lists in its settings. The mod writes your limits and what each chat is doing right now to a file on your PC, for the overlay. None of Claude's program files are changed.
 
 ## What is in here

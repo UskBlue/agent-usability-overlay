@@ -13,6 +13,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows;
@@ -43,12 +44,40 @@ class Chat
     public string Pc;
     /// <summary>The chat's project folder and saved file; null on another PC.</summary>
     public string Folder, SavedAt;
+    /// <summary>The name of the project it is in: "" for none, null when an older version on another PC does not tell.</summary>
+    public string Project;
+    /// <summary>What tells two projects with one name apart.</summary>
+    public string ProjectId;
     /// <summary>True while a usage mod that takes prompts runs in it.</summary>
     public bool CanTakePrompts;
     /// <summary>True when that mod is new enough for the person's own buttons.</summary>
     public bool CanTakeOwn;
     public List<string> Doing = new List<string>();
-    public bool IsQuiet { get { return !IsOpen && !IsWaiting && !IsBusy && DateTime.UtcNow - LastAt > TimeSpan.FromMinutes(30); } }
+}
+
+/// <summary>The chats of one project on one PC, as a row of the usage list.</summary>
+class Project
+{
+    public string Key, Name, Pc;
+    /// <summary>Estimated percent of the 5-hour limit; null while that is not known.</summary>
+    public int? Percent;
+    public List<Chat> Chats;
+    public long Tokens { get { return Chats.Sum(c => c.Tokens); } }
+    public long WindowTokens { get { return Chats.Sum(c => c.WindowTokens); } }
+    public long TotalTokens { get { return Chats.Sum(c => c.TotalTokens); } }
+    public int Waiting { get { return Chats.Count(c => c.IsWaiting); } }
+    public int Busy { get { return Chats.Count(c => c.IsBusy && !c.IsWaiting); } }
+    public bool IsOpen { get { return Chats.Any(c => c.IsOpen); } }
+
+    /// <summary>The folder a chat belongs to: for a worktree, the project it was made from. "" for one the app made up for a chat without a folder.</summary>
+    public static string Home(string folder)
+    {
+        folder = (folder ?? "").Replace('/', '\\').TrimEnd('\\');
+        if (folder.IndexOf("\\scratch-workspaces\\", StringComparison.OrdinalIgnoreCase) >= 0) return "";
+        int tree = folder.IndexOf("\\.claude\\worktrees\\", StringComparison.OrdinalIgnoreCase);
+        return tree > 0 ? folder.Substring(0, tree) : folder;
+    }
+    public static string NameOf(string home) { return home.Substring(home.LastIndexOf('\\') + 1); }
 }
 
 class Snapshot
@@ -94,6 +123,19 @@ class Snapshot
     {
         Chats = Chats.OrderBy(c => c.Pc ?? "", StringComparer.Ordinal).ThenByDescending(c => c.IsWaiting).ThenByDescending(c => c.IsOpen).ThenByDescending(c => c.WindowTokens).ThenByDescending(c => c.Tokens).ToList();
     }
+    /// <summary>The chats by project, this PC's first. In each PC, one with a chat that waits or is on screen goes first, then the most used.</summary>
+    public List<Project> Projects()
+    {
+        long total = Chats.Sum(c => c.WindowTokens);
+        // From the tokens, not the chats' own percents: those are rounded, and many small ones would add up to nothing.
+        bool isKnown = Five != null && Chats.Any(c => c.Percent != null);
+        var all = Chats.GroupBy(c => (c.Pc ?? "") + "|" + (c.Project == null ? "?" : c.ProjectId ?? c.Project), StringComparer.OrdinalIgnoreCase).Select(g => new Project
+        {
+            Key = g.Key, Pc = g.First().Pc, Chats = g.ToList(), Name = g.First().Project == null ? "Chats" : g.First().Project == "" ? "No project" : g.First().Project,
+            Percent = !isKnown ? (int?)null : total == 0 ? 0 : (int)Math.Round(Five.Percent * g.Sum(c => c.WindowTokens) / total)
+        }).ToList();
+        return all.OrderBy(p => p.Pc ?? "", StringComparer.Ordinal).ThenByDescending(p => p.Waiting > 0).ThenByDescending(p => p.IsOpen).ThenByDescending(p => p.WindowTokens).ThenByDescending(p => p.Tokens).ToList();
+    }
     public int Waiting { get { return Chats.Count(c => c.IsWaiting && c.Pc == null); } }
     public bool IsBusy { get { return Chats.Any(c => c.IsBusy && c.Pc == null); } }
     /// <summary>True for the first minute after the 5-hour limit starts over.</summary>
@@ -124,10 +166,12 @@ class Reader
         /// <summary>When the person, or an app for them, last asked something.</summary>
         public DateTime AskedAt;
         public string Folder;
+        /// <summary>The Claude project it is a thread of; null for a chat of its own.</summary>
+        public string Project, ProjectId;
         /// <summary>Files made or changed: when last, and whether it was new.</summary>
         public Dictionary<string, KeyValuePair<DateTime, bool>> Files = new Dictionary<string, KeyValuePair<DateTime, bool>>(StringComparer.OrdinalIgnoreCase);
     }
-    class AppChat { public DateTime Stamp; public string Id, Title, AppId; public double FocusedAt; }
+    class AppChat { public DateTime Stamp; public string Id, Title, AppId, Folder; public double FocusedAt; }
 
     static readonly string[] Palette = { "#4C8DF6", "#E8833A", "#3FAF6C", "#A074E8", "#E0609B", "#2BA8A8", "#D1A12A", "#E05A4F" };
     static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -184,6 +228,16 @@ class Reader
         try { return new DirectoryInfo(path).GetFiles(pattern); } catch { return new FileInfo[0]; }
     }
 
+    // What Claude was told at a thread's start names its project. In words quoted in a chat, the key's own quotes would have a backslash.
+    static readonly Regex InProject = new Regex("Where you are\\\\n\\\\nProject: \\\\\"(.{1,400}?)\\\\\" \\(id: `(chan_[A-Za-z0-9]+)`\\)");
+    void FindProject(Tally tally, string line)
+    {
+        Match m = InProject.Match(line);
+        if (!m.Success) return;
+        try { tally.Project = OneLine(json.Deserialize<string>("\"" + m.Groups[1].Value + "\"")); } catch { return; }
+        tally.ProjectId = m.Groups[2].Value;
+    }
+
     // All tokens, also what Claude reads again on each reply. Claude's own usage page counts like this, and the
     // 5-hour limit was seen to move with it.
     void CountLine(Tally tally, string line)
@@ -191,7 +245,11 @@ class Reader
         bool isReply = line.Contains("\"type\":\"assistant\"") && line.Contains("\"usage\"");
         bool isAsk = !isReply && line.Contains("\"type\":\"user\"") && !line.Contains("\"type\":\"tool_result\"");
         bool isFile = !isReply && !isAsk && line.Contains("\"toolUseResult\":{") && line.Contains("\"structuredPatch\"");
-        if (!isReply && !isAsk && !isFile && !line.StartsWith("{\"type\":\"custom-title\"") && !line.StartsWith("{\"type\":\"ai-title\"")) return;
+        if (!isReply && !isAsk && !isFile && !line.StartsWith("{\"type\":\"custom-title\"") && !line.StartsWith("{\"type\":\"ai-title\""))
+        {
+            if (line.Contains("\"systemPrompt\":[")) FindProject(tally, line);
+            return;
+        }
         object row;
         try { row = json.DeserializeObject(line); } catch { return; }
         if (Str(row, "type") == "custom-title") { tally.Title = OneLine(Str(row, "customTitle")); return; }
@@ -270,6 +328,26 @@ class Reader
         return tally;
     }
 
+    /// <summary>Puts a chat under its Claude project, or else under the folder it was started in.</summary>
+    static void Place(Chat chat, AppChat app, Tally tally)
+    {
+        if (tally != null && !string.IsNullOrEmpty(tally.Project)) { chat.Project = tally.Project; chat.ProjectId = tally.ProjectId; return; }
+        string home = Project.Home(app != null && app.Folder != "" ? app.Folder : tally == null ? "" : tally.Folder);
+        chat.Project = Project.NameOf(home);
+        chat.ProjectId = home;
+    }
+
+    /// <summary>Two folders with one name get the folder they are in behind it.</summary>
+    static void TellApart(List<Chat> chats)
+    {
+        foreach (var same in chats.Where(c => c.Pc == null && !string.IsNullOrEmpty(c.Project)).GroupBy(c => c.Project, StringComparer.OrdinalIgnoreCase).Where(g => g.Select(c => c.ProjectId).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1).ToList())
+            foreach (Chat chat in same)
+            {
+                int end = chat.ProjectId.LastIndexOf('\\');
+                if (end > 0) chat.Project += " (" + Project.NameOf(chat.ProjectId.Substring(0, end)) + ")";
+            }
+    }
+
     List<string> chatFolders;
     DateTime foldersAt, zoneAt;
     int turn;
@@ -304,6 +382,7 @@ class Reader
                         Id = Str(row, "cliSessionId"),
                         AppId = Str(row, "sessionId"),
                         Title = OneLine(Str(row, "title")),
+                        Folder = Str(row, "originCwd") != "" ? Str(row, "originCwd") : Str(row, "cwd"),
                         FocusedAt = Num(row, "lastFocusedAt")
                     };
                 }
@@ -382,7 +461,7 @@ class Reader
     {
         return json.Serialize(new Dictionary<string, object> {
             { "chats", shot.Chats.Where(c => c.Pc == null).Select(c => (object)new Dictionary<string, object> {
-                { "id", c.Id }, { "title", c.Title }, { "tokens", c.Tokens }, { "windowTokens", c.WindowTokens }, { "totalTokens", c.TotalTokens },
+                { "id", c.Id }, { "title", c.Title }, { "project", c.Project }, { "tokens", c.Tokens }, { "windowTokens", c.WindowTokens }, { "totalTokens", c.TotalTokens },
                 { "lastAt", Ms(c.LastAt) }, { "status", c.IsWaiting ? "waiting" : c.IsBusy ? "busy" : "idle" } }).ToList() },
             { "counts", "all" }, { "limitsAt", Ms(shot.LimitsAt) },
             { "limits", shot.Limits.Select(l => (object)new Dictionary<string, object> { { "kind", l.Kind }, { "percentUsed", l.Percent },
@@ -463,6 +542,7 @@ class Reader
         if (isKnown) windowStart = five.ResetsAt.Value.AddHours(-5);
         else if (five != null && five.ResetsAt != null && five.ResetsAt > windowStart) windowStart = five.ResetsAt.Value;
 
+        var begun = new Dictionary<string, Tally>();
         var lastAsk = new Dictionary<string, KeyValuePair<DateTime, long>>();
         var files = new Dictionary<string, FileUse>(StringComparer.OrdinalIgnoreCase);
         // A copy of a chat holds the same replies again. They count for the oldest file.
@@ -474,6 +554,7 @@ class Reader
                 var parts = new List<Tally> { Count(file) };
                 foreach (FileInfo agent in Files(helpers, "*.jsonl")) parts.Add(Count(agent));
                 var all = parts.SelectMany(p => p.Replies).Where(r => r.Value.Key >= since).ToList();
+                begun[id] = parts[0];
                 if (all.Count == 0) continue;
                 var recent = all.Where(r => counted.Add(r.Key)).Select(r => r.Value).ToList();
                 AppChat app = appChats.Values.FirstOrDefault(c => c.Id == id);
@@ -481,6 +562,7 @@ class Reader
                 DateTime asked = parts[0].AskedAt;
                 if (asked != default(DateTime)) lastAsk[id] = new KeyValuePair<DateTime, long>(asked, recent.Where(r => r.Key >= asked).Sum(r => r.Value));
                 var chat = new Chat { Folder = parts[0].Folder, SavedAt = file.FullName, Id = id, AppId = app == null || app.AppId == "" ? null : app.AppId, LastAt = all.Max(r => r.Value.Key), Title = title == "" ? "Untitled chat" : title, Tokens = recent.Sum(r => r.Value), TotalTokens = parts.SelectMany(p => p.Replies).GroupBy(r => r.Key).Sum(g => g.First().Value.Value), WindowTokens = recent.Where(r => r.Key >= windowStart).Sum(r => r.Value) };
+                Place(chat, app, parts[0]);
                 shot.Chats.Add(chat);
                 foreach (var pair in parts.SelectMany(p => p.Files).Where(p => p.Value.Key >= since))
                     AddFile(shot, files, chat, pair.Key, pair.Value);
@@ -492,8 +574,13 @@ class Reader
             string id = Str(s, "id"), status = Str(s, "status");
             if (status == "idle" || Math.Abs(nowMs - Num(s, "at")) >= 70000 || shot.Chats.Any(c => c.Id == id)) continue;
             AppChat app = appChats.Values.FirstOrDefault(c => c.Id == id);
-            shot.Chats.Add(new Chat { Id = id, AppId = app == null || app.AppId == "" ? null : app.AppId, LastAt = now, Title = app == null || app.Title == "" ? "New chat" : app.Title });
+            Tally first;
+            begun.TryGetValue(id, out first);
+            var chat = new Chat { Id = id, AppId = app == null || app.AppId == "" ? null : app.AppId, LastAt = now, Title = app == null || app.Title == "" ? "New chat" : app.Title };
+            Place(chat, app, first);
+            shot.Chats.Add(chat);
         }
+        TellApart(shot.Chats);
         foreach (object pc in others)
         {
             DateTime at = Epoch.AddMilliseconds(Num(pc, "at"));
@@ -506,7 +593,7 @@ class Reader
                 bool isNew = (now - at).Duration() < TimeSpan.FromMinutes(1);
                 shot.Chats.Add(new Chat
                 {
-                    Id = Str(c, "id"), Pc = Str(pc, "pc"), Title = OneLine(Str(c, "title")), LastAt = last, Tokens = (long)Num(c, "tokens"),
+                    Id = Str(c, "id"), Pc = Str(pc, "pc"), Title = OneLine(Str(c, "title")), Project = Get(c, "project") is string ? OneLine(Str(c, "project")) : null, LastAt = last, Tokens = (long)Num(c, "tokens"),
                     TotalTokens = (long)Num(c, "totalTokens"), WindowTokens = at >= windowStart ? (long)Num(c, "windowTokens") : 0,
                     IsWaiting = isNew && Str(c, "status") == "waiting", IsBusy = isNew && Str(c, "status") == "busy"
                 });
@@ -962,8 +1049,9 @@ class Theme
 /// <summary>What the person has folded out, and what a click does.</summary>
 class PanelState
 {
+    /// <summary>The projects whose chats show.</summary>
     public HashSet<string> Unfolded = new HashSet<string>();
-    public bool ShowAll, IsOpening;
+    public bool IsOpening;
     /// <summary>How far the list of chats is scrolled, as it is drawn again every few seconds.</summary>
     public double Scrolled;
     public Action<Chat> Open = delegate { };
@@ -1093,7 +1181,7 @@ static class Draw
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100 - percent, GridUnitType.Star) });
         return grid;
     }
-    static string PercentText(Chat chat) { return chat.Percent == null ? "-" : "~" + chat.Percent + "%"; }
+    static string PercentText(int? percent) { return percent == null ? "-" : "~" + percent + "%"; }
 
     /// <summary>The figures of a row, lined up from the right edge.</summary>
     static void AddColumns(DockPanel row, params TextBlock[] fromRight)
@@ -1114,7 +1202,7 @@ static class Draw
         var ring = Ring(chat.Percent ?? 0, chat.Color, 14);
         DockPanel.SetDock(ring, Dock.Left);
         row.Children.Add(ring);
-        AddColumns(row, Text(Tokens(chat.TotalTokens), theme.Dim, 12), Text(Tokens(chat.Tokens), theme.Dim, 12), Text(Tokens(chat.WindowTokens), theme.Text, 12), Text(PercentText(chat), theme.Text, 12, true));
+        AddColumns(row, Text(Tokens(chat.TotalTokens), theme.Dim, 12), Text(Tokens(chat.Tokens), theme.Dim, 12), Text(Tokens(chat.WindowTokens), theme.Text, 12), Text(PercentText(chat.Percent), theme.Text, 12, true));
         var title = Text(chat.Title, Of(chat.Color), 12, chat.IsOpen);
         title.Margin = new Thickness(8, 0, 0, 0);
         row.Children.Add(title);
@@ -1125,7 +1213,7 @@ static class Draw
             doing.Margin = new Thickness(22, 1, 0, 0);
             all.Children.Add(doing);
         }
-        var frame = new Border { Child = all, Padding = new Thickness(7, 4, 7, 4), Margin = new Thickness(-7, 0, -7, 0), CornerRadius = new CornerRadius(6), Background = Brushes.Transparent };
+        var frame = new Border { Child = all, Padding = new Thickness(7, 4, 7, 4), Margin = new Thickness(9, 0, -7, 0), CornerRadius = new CornerRadius(6), Background = Brushes.Transparent };
         if (chat.AppId == null) return frame;
         frame.Cursor = Cursors.Hand;
         frame.ToolTip = "Open this chat";
@@ -1146,25 +1234,46 @@ static class Draw
         return link;
     }
 
-    /// <summary>Chats left alone for a while, as a line of small rings. A click brings one back.</summary>
-    static UIElement QuietRow(List<Chat> quiet, Theme theme, PanelState state)
+    /// <summary>A project's own figures, and under it, once clicked, its chats.</summary>
+    static UIElement ProjectRow(Project project, Theme theme, PanelState state)
     {
-        var row = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
-        var all = Link(quiet.Count + " quiet, show all", theme, delegate { state.ShowAll = true; state.Changed(); });
-        all.VerticalAlignment = VerticalAlignment.Top;
-        DockPanel.SetDock(all, Dock.Right);
-        row.Children.Add(all);
-        var rings = new WrapPanel();
-        foreach (Chat each in quiet)
+        bool isUnfolded = state.Unfolded.Contains(project.Key);
+        var all = new StackPanel();
+        var row = new DockPanel();
+        var arrow = new System.Windows.Shapes.Path
         {
-            Chat chat = each;
-            var spot = new Border { Child = Ring(chat.Percent ?? 0, chat.Color, 14), Padding = new Thickness(0, 1, 9, 5), Background = Brushes.Transparent, Cursor = Cursors.Hand };
-            spot.ToolTip = chat.Title + (chat.Pc == null ? "" : " on " + chat.Pc) + ", " + Tokens(chat.Tokens) + " in 24h";
-            spot.MouseLeftButtonUp += delegate { state.Unfolded.Add(chat.Id); state.Changed(); };
-            rings.Children.Add(spot);
+            Data = Geometry.Parse(isUnfolded ? "M0,0 L4,4 L8,0" : "M0,0 L4,4 L0,8"), Stroke = theme.Dim, StrokeThickness = 1.4, Width = 9, Height = 9,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(1, isUnfolded ? 4 : 2, 4, 0)
+        };
+        DockPanel.SetDock(arrow, Dock.Left);
+        row.Children.Add(arrow);
+        AddColumns(row, Text(Tokens(project.TotalTokens), theme.Dim, 12), Text(Tokens(project.Tokens), theme.Dim, 12), Text(Tokens(project.WindowTokens), theme.Text, 12), Text(PercentText(project.Percent), theme.Text, 12, true));
+        var count = Text(project.Chats.Count == 1 ? "1 chat" : project.Chats.Count + " chats", theme.Dim, 11);
+        count.Margin = new Thickness(7, 1, 0, 0);
+        DockPanel.SetDock(count, Dock.Right);
+        // The name gives way when both do not fit.
+        var words = new DockPanel { LastChildFill = true, HorizontalAlignment = HorizontalAlignment.Left };
+        words.Children.Add(count);
+        words.Children.Add(Text(project.Name, theme.Text, 12, true));
+        row.Children.Add(words);
+        all.Children.Add(row);
+        if (!isUnfolded && project.Waiting + project.Busy > 0)
+        {
+            string says = string.Join(", ", new[] { project.Waiting == 0 ? "" : project.Waiting + " waiting for you", project.Busy == 0 ? "" : project.Busy + " working" }.Where(w => w != ""));
+            var doing = Text(says, project.Waiting > 0 ? Of(Amber) : theme.Dim, 11);
+            doing.Margin = new Thickness(14, 1, 0, 0);
+            all.Children.Add(doing);
         }
-        row.Children.Add(rings);
-        return row;
+        var frame = new Border { Child = all, Padding = new Thickness(7, 4, 7, 4), Margin = new Thickness(-7, 0, -7, 0), CornerRadius = new CornerRadius(6), Background = Brushes.Transparent, Cursor = Cursors.Hand };
+        frame.ToolTip = isUnfolded ? "Hide its chats" : "Show its chats";
+        frame.MouseEnter += delegate { frame.Background = theme.Raised; };
+        frame.MouseLeave += delegate { frame.Background = Brushes.Transparent; };
+        frame.MouseLeftButtonUp += delegate { if (!state.Unfolded.Remove(project.Key)) state.Unfolded.Add(project.Key); state.Changed(); };
+        if (!isUnfolded) return frame;
+        var both = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
+        both.Children.Add(frame);
+        foreach (Chat chat in project.Chats) both.Children.Add(ChatRow(chat, theme, state));
+        return both;
     }
 
     public static UIElement Panel(Snapshot shot, Theme theme, PanelState state)
@@ -1189,37 +1298,28 @@ static class Draw
         all.Children.Add(new Border { Height = 1, Background = theme.Line, Margin = new Thickness(0, 10, 0, 8) });
         var head = new DockPanel();
         if (shot.Chats.Count > 0) AddColumns(head, Text("Total", theme.Dim, 11), Text("24h", theme.Dim, 11), Text("5h", theme.Dim, 11), Text("5h limit", theme.Dim, 11));
-        head.Children.Add(Text(shot.IsReading ? "Reading your chats..." : shot.Chats.Count == 0 ? "No Code chats in the last 24h" : "Code chats, tokens", theme.Dim, 11));
+        head.Children.Add(Text(shot.IsReading ? "Reading your chats..." : shot.Chats.Count == 0 ? "No Code chats in the last 24h" : "Projects, tokens", theme.Dim, 11));
         all.Children.Add(head);
         head.Margin = new Thickness(0, 0, 0, 3);
-        var folded = shot.Chats.Where(c => c.IsQuiet && !state.ShowAll && !state.Unfolded.Contains(c.Id)).ToList();
         string pc = null;
         var list = new StackPanel();
-        foreach (Chat chat in shot.Chats.Except(folded))
+        foreach (Project project in shot.Projects())
         {
-            if (chat.Pc != pc)
+            if (project.Pc != pc)
             {
-                pc = chat.Pc;
+                pc = project.Pc;
                 TimeSpan ago = DateTime.UtcNow - shot.Pcs[pc];
                 var name = Text(pc + (ago.TotalMinutes < 2 ? "" : ", seen " + Span(ago) + " ago") + (shot.OldPcs.Contains(pc) ? ", old version, counts too low" : ""), theme.Dim, 11);
                 name.Margin = new Thickness(0, 7, 0, 2);
                 list.Children.Add(name);
             }
-            list.Children.Add(ChatRow(chat, theme, state));
+            list.Children.Add(ProjectRow(project, theme, state));
         }
         // With very many chats the panel would go off the screen.
         ScrollViewer view = Menus.Scroll(list, 460);
         view.ScrollToVerticalOffset(state.Scrolled);
         view.ScrollChanged += delegate { state.Scrolled = view.VerticalOffset; };
         all.Children.Add(new Border { Child = view });
-        if (folded.Count > 0) all.Children.Add(QuietRow(folded, theme, state));
-        else if (shot.Chats.Any(c => c.IsQuiet))
-        {
-            var fold = Link("Fold quiet chats", theme, delegate { state.ShowAll = false; state.Unfolded.Clear(); state.Changed(); });
-            fold.Margin = new Thickness(0, 6, 0, 0);
-            fold.HorizontalAlignment = HorizontalAlignment.Right;
-            all.Children.Add(fold);
-        }
         return new Border
         {
             Width = 420, Background = theme.Back, BorderBrush = theme.Line, BorderThickness = new Thickness(1),
@@ -1270,7 +1370,7 @@ static class Draw
     public static Border Pill(Snapshot shot, Theme theme, bool isLit, bool isOpen)
     {
         Chat open = shot.Open;
-        string color = open == null ? "#4C8DF6" : open.Color, words = open == null || open.Percent == null ? "Usage" : PercentText(open);
+        string color = open == null ? "#4C8DF6" : open.Color, words = open == null || open.Percent == null ? "Usage" : PercentText(open.Percent);
         Brush ink = theme.Text, back = isLit ? theme.Raised : Of("#808080", 0.01); // Nearly clear, not clear: a fully clear window lets clicks through.
         var dial = new Grid { VerticalAlignment = VerticalAlignment.Center };
         if (shot.Waiting > 0)
@@ -2212,12 +2312,13 @@ static class Program
         shot.Limits.Add(new Limit { Kind = "five_hour", Percent = 62, ResetsAt = now.AddMinutes(150) });
         shot.Limits.Add(new Limit { Kind = "seven_day", Percent = 58, ResetsAt = now.AddDays(3.9) });
         shot.Pcs["OtherPC"] = now.AddMinutes(-4);
-        shot.Chats.Add(new Chat { Id = "a", AppId = "x", Title = "Essay help", Color = "#D1A12A", Percent = 9, WindowTokens = 7000000, Tokens = 7000000, TotalTokens = 21000000, IsWaiting = true, LastAt = now, Doing = { "Waiting for you: input" } });
-        shot.Chats.Add(new Chat { Id = "b", AppId = "x", Title = "Holiday plan", Color = "#4C8DF6", Percent = 22, WindowTokens = 18000000, Tokens = 24000000, TotalTokens = 64000000, IsOpen = true, IsBusy = true, LastAt = now, Doing = { "Editing plan.md" } });
-        shot.Chats.Add(new Chat { Id = "c", AppId = "x", Title = "Game save bug", Color = "#3FAF6C", Percent = 19, WindowTokens = 15000000, Tokens = 25000000, TotalTokens = 110000000, LastAt = now, Doing = { "Last request: 4.8M, about 6%" } });
-        shot.Chats.Add(new Chat { Id = "d", Pc = "OtherPC", Title = "Photo sorter", Color = "#E0609B", Percent = 12, WindowTokens = 9500000, Tokens = 9500000, TotalTokens = 9500000, IsBusy = true, LastAt = now, Doing = { "Working" } });
+        shot.Chats.Add(new Chat { Id = "a", AppId = "x", Project = "School", Title = "Essay help", Color = "#D1A12A", Percent = 9, WindowTokens = 7000000, Tokens = 7000000, TotalTokens = 21000000, IsWaiting = true, LastAt = now, Doing = { "Waiting for you: input" } });
+        shot.Chats.Add(new Chat { Id = "b", AppId = "x", Project = "Holiday", Title = "Holiday plan", Color = "#4C8DF6", Percent = 22, WindowTokens = 18000000, Tokens = 24000000, TotalTokens = 64000000, IsOpen = true, IsBusy = true, LastAt = now, Doing = { "Editing plan.md" } });
+        shot.Chats.Add(new Chat { Id = "c", AppId = "x", Project = "My game", Title = "Game save bug", Color = "#3FAF6C", Percent = 19, WindowTokens = 15000000, Tokens = 25000000, TotalTokens = 110000000, LastAt = now, Doing = { "Last request: 4.8M, about 6%" } });
+        shot.Chats.Add(new Chat { Id = "d", Pc = "OtherPC", Project = "Photos", Title = "Photo sorter", Color = "#E0609B", Percent = 12, WindowTokens = 9500000, Tokens = 9500000, TotalTokens = 9500000, IsBusy = true, LastAt = now, Doing = { "Working" } });
+        int older = 0;
         foreach (string color in new[] { "#A074E8", "#E8833A", "#2BA8A8" })
-            shot.Chats.Add(new Chat { Id = color, Title = "Older chat", Color = color, Tokens = 30000, TotalTokens = 30000, LastAt = now.AddHours(-6) });
+            shot.Chats.Add(new Chat { Id = color, Project = "Holiday", Title = new[] { "Packing list", "Find a hotel", "Train times" }[older], Color = color, Percent = 0, Tokens = 2400000 / ++older, TotalTokens = 5200000 / older, LastAt = now.AddHours(-6) });
         shot.Files.Add(new FileUse { Path = "C:\\Shop\\index.html", At = now.AddMinutes(-4), Chats = { shot.Chats[1], shot.Chats[2] } });
         int n = 0;
         foreach (string name in new[] { "plan.docx", "map.png", "save.js", "a file with quite a long name that has to be cut somewhere.txt" })
@@ -2246,7 +2347,7 @@ static class Program
             }
             pills.Children.Add(Draw.Pill(shot, theme, true, true));
             both.Children.Add(pills);
-            both.Children.Add(Draw.Panel(shot, theme, new PanelState()));
+            both.Children.Add(Draw.Panel(shot, theme, new PanelState { Unfolded = { "|Holiday" } }));
             // The new buttons and panels, beside the usage ones.
             var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) };
             row.Children.Add(Menus.MainPart(Menus.Frames(theme.Text), "GalleryWalk", theme, false));
