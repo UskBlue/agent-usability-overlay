@@ -8,6 +8,17 @@ A small overlay in the title bar of the Claude app on Windows: see your usage pe
 
 *The chats in the picture are made up.*
 
+## The new version, in Rust
+
+The overlay is being rewritten in Rust, in the `rust` folder. All work happens there now. It uses much less memory and has two things the C# version does not:
+
+- **Set a max**, in the Usage menu: how much of your 5-hour limit a chat or a project may use, with a slider or in tokens. At its max the chat is stopped until the limit resets.
+- **Usage** and **Logistics** can be dragged off their button and stay open where you drop them.
+
+It is not finished: there is no ready download yet, support for Google Antigravity is only partly tried, and it does not run on Linux yet. **Install below still gives you the C# version**, and Sync keeps that one up to date.
+
+To try it, install [Rust](https://rustup.rs) and run `cargo build --release -p overlay-app` in the `rust` folder. Only one overlay can run at a time. Stopping a chat needs the mod from `files/mod`, which Install puts in place.
+
 ## What it does
 
 | Overlay button | What you get |
@@ -107,11 +118,12 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 | Path | What it is |
 |---|---|
 | `Install.cmd`, `Uninstall.cmd` | Double-click these |
-| `files/app` | The overlay, written in C# |
+| `rust` | The new version, written in Rust. `PLAN.md` there says what is where |
+| `files/app` | The C# version, which Install builds |
 | `files/mod` | The Claude Code mod that reads your limits and sends the prompts you click |
 | `files/*.ps1` | What Install and Uninstall run |
 | `docs` | The picture above |
 
 ## Tests
 
-`powershell -ExecutionPolicy Bypass -File tests\run.ps1` builds the overlay and runs every test in about a minute. It shows nothing on the screen and leaves the installed overlay alone.
+`powershell -ExecutionPolicy Bypass -File tests\run.ps1` builds the overlay and runs every test in about a minute. It shows nothing on the screen and leaves the installed overlay alone. That is for the C# version. For the Rust one, run `cargo test --workspace` in the `rust` folder.
