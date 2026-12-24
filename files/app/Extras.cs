@@ -122,10 +122,13 @@ class SavePoint
 
     static IEnumerable<FileInfo> Walk(DirectoryInfo dir, List<string> odd, bool isTop = true)
     {
-        FileInfo[] files;
-        DirectoryInfo[] dirs;
-        try { files = dir.GetFiles(); dirs = dir.GetDirectories(); }
-        catch (DirectoryNotFoundException) { if (isTop) throw; yield break; } // Gone since its parent was read.
+        FileInfo[] files = null;
+        DirectoryInfo[] dirs = null;
+        for (int turn = 0; dirs == null; turn++)
+            try { files = dir.GetFiles(); dirs = dir.GetDirectories(); }
+            catch (DirectoryNotFoundException) { if (isTop) throw; break; } // Gone since its parent was read.
+            catch (UnauthorizedAccessException) { if (isTop || turn == 3) throw; System.Threading.Thread.Sleep(20); } // As Windows also says of a folder that is just being deleted.
+        if (dirs == null) yield break;
         foreach (string name in files.Select(f => f.Name).Concat(dirs.Select(d => d.Name)).Where(IsOdd)) odd.Add(Path.Combine(dir.FullName, "x").TrimEnd('x') + name);
         foreach (FileInfo f in files) if (!IsOdd(f.Name) && ((f.Attributes & FileAttributes.ReparsePoint) == 0 || !IsLink(f.FullName))) yield return f;
         foreach (DirectoryInfo d in dirs)
@@ -136,11 +139,41 @@ class SavePoint
     internal static byte[] Read(string path)
     {
         using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-        using (var m = new MemoryStream()) { f.CopyTo(m); return m.ToArray(); }
+        return Take(f, f.Length);
+    }
+
+    /// <summary>All of a stream, in one array of the size it is said to have: a growing one takes three times the memory.</summary>
+    static byte[] Take(Stream s, long size)
+    {
+        var data = new byte[size <= BiggestFile ? size : 0]; // What a download says of itself is not believed when it is huge.
+        int got = 0;
+        for (int n; got < data.Length && (n = s.Read(data, got, data.Length - got)) > 0;) got += n;
+        if (got < data.Length) { Array.Resize(ref data, got); return data; }
+        int more = s.ReadByte();
+        if (more < 0) return data;
+        using (var m = new MemoryStream()) { m.Write(data, 0, got); m.WriteByte((byte)more); s.CopyTo(m); return m.ToArray(); }
+    }
+
+    static bool IsSame(string path, byte[] data)
+    {
+        if (new FileInfo(path).Length != data.Length) return false;
+        byte[] mine = Read(path);
+        if (mine.Length != data.Length) return false;
+        for (int i = 0; i < mine.Length; i++) if (mine[i] != data[i]) return false;
+        return true;
     }
 
     /// <summary>Copies the project's files into a new zip. Files left out are listed beside it.</summary>
     public static SavePoint Save(string folder, string label, string keep = null)
+    {
+        long most;
+        SavePoint made = Make(folder, label, keep, out most);
+        if (most > 4 << 20) GC.Collect(); // The overlay is idle most of the time, so the memory of big files would stay taken.
+        return made;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static SavePoint Make(string folder, string label, string keep, out long most)
     {
         string root = Check(folder);
         lock (one)
@@ -152,6 +185,7 @@ class SavePoint
             catch (PathTooLongException) { throw new Trouble("A file path in this folder is too long to save"); }
             left = left.Select(f => f.Substring(root.Length).Replace('\\', '/')).ToList();
             if (files.Sum(f => f.Length > BiggestFile ? 0 : f.Length) > BiggestFolder) throw new Trouble("This folder is over 1 GB, too big to save");
+            most = files.Select(f => f.Length <= BiggestFile ? f.Length : 0).DefaultIfEmpty().Max();
             string place = Place(root);
             Directory.CreateDirectory(place);
             foreach (string half in Directory.GetFiles(place, "*.tmp")) Remove(half); // The overlay was closed while it saved.
@@ -162,13 +196,11 @@ class SavePoint
             {
                 using (var to = new FileStream(name + ".tmp", FileMode.Create))
                 using (var zip = new ZipArchive(to, ZipArchiveMode.Create, false, Encoding.UTF8))
-                foreach (FileInfo f in files)
+                foreach (Got g in Ahead(files))
                 {
-                    string at = f.FullName.Substring(root.Length).Replace('\\', '/');
-                    byte[] data = null;
-                    string stamp = "";
-                    try { f.Refresh(); stamp = Stamp(f); if (f.Length <= BiggestFile) data = Read(f.FullName); }
-                    catch (IOException) { } catch (UnauthorizedAccessException) { } catch (ArgumentException) { } catch (NotSupportedException) { } // The last two for a name like "nul".
+                    FileInfo f = g.File;
+                    string at = f.FullName.Substring(root.Length).Replace('\\', '/'), stamp = g.Stamp;
+                    byte[] data = g.Data;
                     if (data == null) { left.Add(at); continue; }
                     made.held[at] = stamp;
                     ZipArchiveEntry e = zip.CreateEntry(at, CompressionLevel.Fastest);
@@ -186,6 +218,24 @@ class SavePoint
                     Remove(Beside(old.File));
                 }
             return made;
+        }
+    }
+
+    class Got { public FileInfo File; public string Stamp = ""; public byte[] Data; }
+
+    /// <summary>The files in order, read a few at a time: the first look at a new file mostly waits, for the virus scanner. Data stays null when it can't be read.</summary>
+    static IEnumerable<Got> Ahead(List<FileInfo> files)
+    {
+        for (int from = 0; from < files.Count;)
+        {
+            var part = new List<Got>();
+            for (long size = 0; from < files.Count && part.Count < 64 && (part.Count == 0 || size + files[from].Length < 16 << 20); from++) { size += files[from].Length; part.Add(new Got { File = files[from] }); }
+            System.Threading.Tasks.Parallel.ForEach(part, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 4 }, g =>
+            {
+                try { g.File.Refresh(); g.Stamp = Stamp(g.File); if (g.File.Length <= BiggestFile) g.Data = Read(g.File.FullName); }
+                catch (IOException) { } catch (UnauthorizedAccessException) { } catch (ArgumentException) { } catch (NotSupportedException) { } // The last two for a name like "nul".
+            });
+            for (int i = 0; i < part.Count; i++) { yield return part[i]; part[i] = null; }
         }
     }
 
@@ -231,7 +281,7 @@ class SavePoint
     internal static byte[] Bytes(ZipArchiveEntry e)
     {
         byte[] data;
-        using (Stream s = e.Open()) using (var m = new MemoryStream()) { s.CopyTo(m); data = m.ToArray(); }
+        using (Stream s = e.Open()) data = Take(s, e.Length);
         object told = sum == null ? null : sum.GetValue(e);
         if (!(told is uint)) return data;
         uint c = 0xFFFFFFFF;
@@ -249,6 +299,12 @@ class SavePoint
 
     /// <summary>Makes the project's files as they were. What is there now is saved first. Returns how many files could not be put back.</summary>
     public static int Restore(string folder, string file)
+    {
+        try { return PutBack(folder, file); } finally { GC.Collect(); }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int PutBack(string folder, string file)
     {
         string root = Check(folder);
         SavePoint now = Save(folder, "before going back", file);
@@ -288,7 +344,7 @@ class SavePoint
                 {
                     byte[] data = Bytes(e);
                     bool isThere = System.IO.File.Exists(to);
-                    if (isThere && Read(to).SequenceEqual(data)) continue;
+                    if (isThere && IsSame(to, data)) continue;
                     // Not in the copy just made (over 100 MB, in use, or changed since): what is there is the only one.
                     if (isThere && !now.Holds(e.FullName, to)) { failed++; continue; }
                     Directory.CreateDirectory(Path.GetDirectoryName(to));
@@ -410,6 +466,12 @@ class Sync
 
     /// <summary>With takeAll, files the person changed are replaced too. A save point is made before anything is written.</summary>
     public Outcome Run(string folder, bool takeAll, Func<string[], byte[]> download)
+    {
+        try { return Take(folder, takeAll, download); } finally { GC.Collect(); } // The whole project was in memory.
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    Outcome Take(string folder, bool takeAll, Func<string[], byte[]> download)
     {
         string root = SavePoint.Check(folder);
         if (UsesGit(root)) throw new Trouble("This folder uses Git itself");

@@ -1367,7 +1367,7 @@ class Bar : Window
     int ownTurn;
     string middleParts = "", measuredParts = "";
     bool isTidied, isShown, isReading, isCompact, isRightCompact;
-    double fullWidth, fullRight;
+    double fullWidth, fullRight, fullUsage;
     int lastWide;
     uint heardPid;
     readonly List<IntPtr> hooks = new List<IntPtr>();
@@ -2013,8 +2013,9 @@ class Bar : Window
         List<Span> taken = look.TakenAt(wide);
 
         var row = (FrameworkElement)Content;
-        if (!isRightCompact && row.ActualWidth > 0) fullRight = row.ActualWidth;
-        bool isTight = Span.Fit(taken, from, to, px(fullRight), to, gap) == null;
+        if (!isRightCompact && row.ActualWidth > 0) { fullRight = row.ActualWidth; fullUsage = usageSpot.ActualWidth; }
+        // The usage button's own words change too, also while Logistics is without its word.
+        bool isTight = Span.Fit(taken, from, to, px(fullRight + usageSpot.ActualWidth - fullUsage), to, gap) == null;
         if (isTight != isRightCompact) { isRightCompact = isTight; Redraw(); UpdateLayout(); }
         // From the content and Claude's own scaling: out of sight, the window has the size of another screen.
         Func<double, int> up = v => (int)Math.Ceiling(Math.Round(v * scale, 2));
