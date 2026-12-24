@@ -185,7 +185,8 @@ static class WT
         Look seen = Aside(look); bool same = Aside(() => still(seen)); Win.SetWindowPos(top, IntPtr.Zero, 130, 120, 0, 0, 0x15); bool moved = Aside(() => still(seen));
         Win.SetWindowPos(late, IntPtr.Zero, 720, 6, 0, 0, 0x15); bool other = Aside(() => still(seen)); Win.SetWindowPos(late, IntPtr.Zero, 0, 0, 0, 0, 0x97); bool gone = Aside(() => still(seen)); seen = Aside(look); bool again = Aside(() => still(seen)); Win.SetWindowPos(late, IntPtr.Zero, 700, 6, 0, 0, 0x55); bool come = Aside(() => still(seen)); Win.SetWindowPos(late, IntPtr.Zero, 0, 0, 0, 0, 0x97);
         Say(same && moved && again && !other && !gone && !come && !new Look().IsStill(at, 1), "the small check: the same " + same + moved + again + ", changed " + !other + !gone + !come); Pump(4500);
-        // Moved, not resized.
+        // Moved, not resized. From where the small check left the window, the first step would be a jump of 25 px back.
+        Win.SetWindowPos(top, IntPtr.Zero, 100, 100, 0, 0, 0x15); Pump(300);
         Run(wins, "moved   ", i => Win.SetWindowPos(top, IntPtr.Zero, 100 + i * 5, 100 + i * 2, 0, 0, 0x15));
         for (int i = 0; i < 104 && !File.Exists("tried"); i++) Pump(500); // Meanwhile the overlay tries its own menus.
     }
