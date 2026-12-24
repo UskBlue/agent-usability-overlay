@@ -36,6 +36,15 @@ static class LT
     static int Main(string[] a)
     {
         if (a.Length == 0) { Thread.Sleep(20000); return 0; } // A stand-in for a running program.
+        if (a[0] == "--after") { Thread.Sleep(6000); return 0; } // A stand-in for the new version.
+        string next = Path.Combine(a[1], "next one"); Directory.CreateDirectory(next);
+        File.Copy(System.Reflection.Assembly.GetExecutingAssembly().Location, Path.Combine(next, "ClaudeUsage.exe"));
+        var ear = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0) { ExclusiveAddressUse = true }; ear.Start();
+        int port = ((System.Net.IPEndPoint)ear.LocalEndpoint).Port;
+        Update.StartNew(next); Thread.Sleep(1500); ear.Stop();
+        Process[] on = Process.GetProcessesByName("ClaudeUsage").Where(p => { try { return p.MainModule.FileName.StartsWith(next, StringComparison.OrdinalIgnoreCase); } catch (Exception) { return false; } }).ToArray();
+        string held = Try(() => { var again = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, port) { ExclusiveAddressUse = true }; again.Start(); again.Stop(); });
+        Is(on.Length == 1 && held == "", "a new version does not hold the old one's open port " + held);
         byte[] zip = Zip(a[0]);
         string app = App(a[1], "O'Brien & \u0416\u65E5 (x) 100%"), exe = Path.Combine(app, "ClaudeUsage.exe"), old = Path.Combine(app, "ClaudeUsage.old.exe");
         string temp = Path.Combine(a[1], "T'emp & \u0416\u65E5 (x) 100%"); Directory.CreateDirectory(temp);

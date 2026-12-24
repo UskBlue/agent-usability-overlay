@@ -36,6 +36,8 @@ static class T
         c.IsRemembering = true; c.WalkExtra = new string('x', 1500);
         Is(Ask.Walk(c).Contains("ideas.jsonl") && Ask.Walk(c).Length < 6000, "walk remembers, longest " + Ask.Walk(c).Length);
         Is(Ask.Words("<wake a=\"1\"><message trigger=\"true\" from=\"human\" id=\"1\">it&#34;s <b> ok</message></wake>") == "it\"s <b> ok", "words out of a thread message");
+        Is(Ask.Words("<date-picker> does not open, fix it") != "" && Ask.Words("Caveat: it is slow") != "" && Ask.Words("make a <wake up> page") != "" && Ask.Words("<command-name>/clear</command-name>") == "", "own words that look like the app's stay");
+        Is(Ask.Whole("a\uD83D b\uD83D\uDE00\uDE00") == "a b\uD83D\uDE00", "half an emoji goes, a whole one stays");
         Is(Ask.Words("<task-notification> x</task-notification>") == "" && Ask.Words("fix it<system-reminder>no</system-reminder>") == "fix it" && Ask.Words("<3 this") == "<3 this", "app text left out");
         foreach (string detail in Choices.Sizes)
         {

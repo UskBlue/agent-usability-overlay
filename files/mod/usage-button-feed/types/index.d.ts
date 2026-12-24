@@ -27,6 +27,8 @@ export type SessionEntry = {
   takesOwn: boolean
   /** The number of the last such prompt. */
   taken: string
+  /** The number of the last one that was taken but then refused. */
+  failed: string
   /** Last heartbeat. */
   at: number
 }

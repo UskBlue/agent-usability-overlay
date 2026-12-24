@@ -37,6 +37,8 @@ class Pcs
     readonly Dictionary<string, Dictionary<string, object>> lists = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
     TcpListener listener;
     int busy;
+    /// <summary>Open connections by address, so one device can't take all the places.</summary>
+    readonly Dictionary<string, int> callers = new Dictionary<string, int>();
     volatile string code = "";
     /// <summary>This PC's list as last read; empty until there is one.</summary>
     public volatile string Answer = "";
@@ -140,12 +142,23 @@ class Pcs
             TcpClient client;
             try { client = from.AcceptTcpClient(); }
             catch (Exception) { if (Interlocked.CompareExchange(ref listener, null, from) == from) from.Stop(); return; } // Stopped. If it broke, the next turn listens again.
-            if (Interlocked.Increment(ref busy) > 8) { Interlocked.Decrement(ref busy); client.Close(); continue; }
+            string who;
+            try { who = ((IPEndPoint)client.Client.RemoteEndPoint).Address.ToString(); }
+            catch (Exception) { client.Close(); continue; } // Gone already.
+            bool isIn;
+            lock (callers)
+            {
+                int n;
+                callers.TryGetValue(who, out n);
+                isIn = n < 3 && busy < 8;
+                if (isIn) { callers[who] = n + 1; busy++; }
+            }
+            if (!isIn) { client.Close(); continue; }
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try { using (client) using (Limit(client)) Reply(client.GetStream()); }
                 catch (Exception) { }
-                finally { Interlocked.Decrement(ref busy); }
+                finally { lock (callers) { busy--; if (--callers[who] == 0) callers.Remove(who); } }
             });
         }
     }
@@ -226,6 +239,7 @@ class Pcs
             }
             if (pc == null) return;
             isNew = pc.Name != from;
+            if (isNew && !pcs.Any(p => p != pc && p.Name == pc.Name)) lock (lists) lists.Remove(pc.Name); // Its list under the old name.
             pc.Name = from; pc.At = DateTime.UtcNow;
         }
         if (isNew) Save();
