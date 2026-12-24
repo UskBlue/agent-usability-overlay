@@ -57,6 +57,24 @@ static class UT
         Is(link(chat) == Update.Home && link(null) == Update.Home && sync.UrlFor(folder) == "", "the link is there by default, and in no chat's own settings");
         sync.SetUrl(folder, "https://github.com/me/shop");
         Is(link(chat) == "https://github.com/me/shop", "a project's own link still wins");
+
+        string auto = Path.Combine(a[1], "auto.json");
+        Func<Choices> open = () => new Choices(auto);
+        Func<Choices, Border> flip = c => All(Menus.SyncMenu(new MenuState { Choices = c, Changed = delegate { } }, chat, sync, Theme.Current())).OfType<Border>().First(b => "on".Equals(b.Tag) || "off".Equals(b.Tag));
+        Action<Choices> click = c => flip(c).RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+        Is(open().IsAutoSync && "on".Equals(flip(open()).Tag), "Auto sync is on for someone new, and its switch shows that");
+        var other = open(); other.Count = "75"; other.Save();
+        Is(open().Count == "75" && open().IsAutoSync && !File.ReadAllText(auto).Contains("autoSync"), "another setting changed: still on, and not saved as a choice");
+        click(open());
+        Is(!open().IsAutoSync && "off".Equals(flip(open()).Tag), "turned off with the switch: stays off after a restart");
+        other = open(); other.Count = "25"; other.Save();
+        Is(open().Count == "25" && !open().IsAutoSync, "and after another setting changed");
+        click(open());
+        Is(open().IsAutoSync && File.ReadAllText(auto).Contains("\"autoSync\":true"), "turned on again: on");
+        File.Delete(auto + ".old");
+        File.WriteAllText(auto, "{\"count\":\"50\",\"autoSync\":false}"); Is(!open().IsAutoSync, "off in the file of an earlier version: stays off");
+        File.WriteAllText(auto, "{\"count\":\"50\",\"autoSync\":true}"); Is(open().IsAutoSync, "on in the file of an earlier version: stays on");
+        File.WriteAllText(auto, "{\"count\":\"50\"}"); Is(open().IsAutoSync, "a file from before Auto sync: on");
         Console.WriteLine(bad == 0 ? "all ok" : bad + " failed");
         return bad;
     }
