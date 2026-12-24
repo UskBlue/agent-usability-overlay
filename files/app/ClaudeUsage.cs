@@ -823,27 +823,36 @@ static class Snap
     /// <summary>For the tests: they can't drag with a real mouse.</summary>
     internal static Func<bool> Pretend = null;
 
+    static bool isDragged, isAway, isHidden;
+    static Point start;
+
     public static bool IsNow(IntPtr claude, Win.Rect frame, double scale)
     {
         if (Pretend != null) return Pretend();
         uint pid;
         var info = new Info { Size = Marshal.SizeOf(typeof(Info)) };
-        if (!GetGUIThreadInfo(Win.GetWindowThreadProcessId(claude, out pid), ref info) || (info.Flags & 2) == 0) return false;
+        if (!GetGUIThreadInfo(Win.GetWindowThreadProcessId(claude, out pid), ref info) || (info.Flags & 2) == 0) return isDragged = isHidden = false;
         var screen = new Win.Screen { Size = Marshal.SizeOf(typeof(Win.Screen)) };
         Point p;
         IntPtr was = Win.RealPixels();
         bool isRead = GetCursorPos(out p) & Win.GetMonitorInfo(Win.MonitorFromWindow(claude, 2), ref screen);
         Win.SetThreadDpiAwarenessContext(was);
-        return isRead && Hides(p.X, p.Y, frame, screen.All.T, IsBarShown(), scale);
+        if (!isRead) return false;
+        if (!isDragged) { isDragged = true; isAway = false; start = p; }
+        if (Math.Abs(p.X - start.X) + Math.Abs(p.Y - start.Y) > 30 * scale) isAway = true;
+        return isHidden = isAway && IsBarShown() && Hides(p.X, p.Y, frame, screen.All.T, isHidden, scale);
     }
 
-    /// <summary>For a window that is being dragged or resized.</summary>
-    internal static bool Hides(int x, int y, Win.Rect frame, int screenTop, bool isBarShown, double scale)
+    /// <summary>
+    /// For a window that is being dragged or resized. Windows has the bar's window open during every drag, so that alone says nothing:
+    /// the bar comes down once the pointer is at the top, and stays until the pointer is below it.
+    /// </summary>
+    internal static bool Hides(int x, int y, Win.Rect frame, int screenTop, bool wasHidden, double scale)
     {
         // At an edge of the window it is resized, not moved.
         double edge = 8 * scale;
         if (x < frame.L + edge || x > frame.R - edge || y < frame.T + edge && frame.T > screenTop || y > frame.B - edge) return false;
-        return isBarShown || y < screenTop + 40 * scale;
+        return y < screenTop + (wasHidden ? 130 : 40) * scale;
     }
 
     static bool IsBarShown()
