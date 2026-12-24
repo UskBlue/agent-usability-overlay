@@ -129,7 +129,7 @@ fn is_name(n: &str) -> bool {
     (1..=100).contains(&n.len()) && !n.ends_with(['.', ' ']) && !n.starts_with('.') && !is_device && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"._- ".contains(&b))
 }
 fn is_safe(at: &str) -> bool {
-    match at.split_once('/') { Some(("app", name)) => is_name(name) && !name.eq_ignore_ascii_case(OLD) && !name.eq_ignore_ascii_case(FRESH), Some(("mod", path)) => path.split('/').all(is_name), _ => false }
+    match at.split_once('/') { Some(("app", name)) => is_name(name) && !name.eq_ignore_ascii_case(OLD) && !name.eq_ignore_ascii_case(FRESH), Some(("mod", path)) => path.split('/').all(|n| n == ".claude-plugin" || is_name(n)), _ => false }
 }
 
 fn delete(file: &Path) -> io::Result<()> { match fs::remove_file(file) { Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e), _ => Ok(()) } }

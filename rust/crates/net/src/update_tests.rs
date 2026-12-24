@@ -168,3 +168,10 @@ fn where_it_reads() {
     assert!(r("github.com/me/shop").download(&Seen(Default::default(), 404)).unwrap_err().0.contains("private"));
     assert_eq!(r("github.com/me/shop").download(&Seen(Default::default(), 500)).unwrap_err().0, "Couldn't reach GitHub");
 }
+
+/// The mod keeps its own description in .claude-plugin; no other hidden name is let in.
+#[test]
+fn the_mods_own_folder() {
+    for good in ["mod/.claude-plugin/marketplace.json", "mod/usage-button-feed/.claude-plugin/plugin.json", "app/ClaudeUsage.exe"] { assert!(is_safe(good), "{good}"); }
+    for bad in ["mod/.git/config", "mod/../x", "mod/.claude-plugin/../../x", "mod/.claude-plugin./x", "app/.claude-plugin", "mod/.claude/settings.json", ".claude-plugin/x"] { assert!(!is_safe(bad), "{bad}"); }
+}
