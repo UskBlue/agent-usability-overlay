@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 // The overlay writes down which chats have used the max the person set for them. Such a chat is stopped
 // here: its turn ends, its helpers get no more tools, and new prompts are refused. A turn that was cut
 // off goes on by itself after the reset, or as soon as the max is raised.
-type Stop = { chat: string; until: number; what: string; max: number; limit: string }
+type Stop = { chat: string; until: number; what: string; max: number; limit: string; amount?: string }
 type Cut = { until: number }
 
 const CUT = 'stopped:'
@@ -24,7 +24,7 @@ export const isHeld = (now: number): boolean => held !== undefined && held.until
 const words = (s: Stop): string => {
   const at = new Date(s.until)
   const two = (n: number): string => String(n).padStart(2, '0')
-  return `This ${s.what === 'project' ? 'project' : 'chat'} has used its max of ${s.max}% of the ${s.limit} limit, so it is stopped until ${two(at.getHours())}:${two(at.getMinutes())}. To go on now, raise the max or turn it off in the overlay's Usage menu.`
+  return `This ${s.what === 'project' ? 'project' : 'chat'} has used its max of ${s.amount ?? `${s.max}% of the ${s.limit} limit`}, so it is stopped until ${two(at.getHours())}:${two(at.getMinutes())}. To go on now, raise the max or turn it off in the overlay's Usage menu.`
 }
 
 /** Why a prompt or a tool is refused now, or undefined. */

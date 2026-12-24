@@ -1,7 +1,7 @@
 //! The usage list and the Logistics list.
 use crate::{bar::percent_text, clock::Clock, el::*, maxes::*, paint::*};
-use overlay_model::{time::{span, DAY, MINUTE}, tokens, App, Cap, Chat, FileUse, FullAt, Limit, Project, Snapshot, Stop};
-use std::collections::HashSet;
+use overlay_model::{parse_tokens, time::{span, DAY, MINUTE}, tokens, App, Cap, Chat, FileUse, FullAt, Limit, Project, Snapshot, Stop};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ListAction {
@@ -12,7 +12,11 @@ pub enum ListAction {
     /// Show a file in its folder, never open it: a file a chat made may be a program.
     Reveal(String),
     MoreShared, MoreFiles,
-    /// The most a chat or project may use. 0 takes it off.
+    /// The knob of a max is dragged there, for the open chat or its project; and is let go.
+    Slide(bool, u8), SlideTo(bool, u8),
+    /// A max in tokens is typed, and is set.
+    TypeTokens(bool, String), SetTokens(bool),
+    /// The most a chat or project may use. One without an amount takes it off.
     SetMax(Cap),
     /// Closes a list that was dragged off its button.
     PutAway,
@@ -20,10 +24,12 @@ pub enum ListAction {
 
 /// What the person has folded out. Lives as long as the overlay.
 #[derive(Debug, Clone, Default)]
-pub struct Lists { pub unfolded: HashSet<String>, /** Rows more than at first. */ more_shared: usize, more_files: usize, pub caps: Vec<Cap>, pub stops: Vec<Stop>, /** Dragged off their buttons. */ pub is_usage_torn: bool, pub is_logistics_torn: bool }
+pub struct Lists { pub unfolded: HashSet<String>, /** Rows more than at first. */ more_shared: usize, more_files: usize, pub caps: Vec<Cap>, pub stops: Vec<Stop>, pub(crate) sliding: Option<(bool, u8)>, /** By whether it is a project, and its id. */ pub(crate) typed: HashMap<(bool, String), String>, /** Dragged off their buttons. */ pub is_usage_torn: bool, pub is_logistics_torn: bool }
 impl Lists {
     /// Before the Logistics menu opens: it starts short.
     pub fn opened(&mut self) { self.more_shared = 0; self.more_files = 0; }
+    /// Before the Usage menu opens: what was only half set is forgotten.
+    pub fn usage_opened(&mut self) { self.sliding = None; self.typed.clear(); }
     /// Does what concerns only the lists, and hands back what the app must do.
     pub fn act(&mut self, action: ListAction, shot: &Snapshot) -> Option<ListAction> {
         let turn = |more: &mut usize, first: usize, step: usize, all: usize| *more = if first + *more >= all { 0 } else { (*more + step).min(all - first) };
@@ -31,6 +37,26 @@ impl Lists {
             ListAction::Fold(key) => { if !self.unfolded.remove(&key) { self.unfolded.insert(key); } None }
             ListAction::MoreShared => { turn(&mut self.more_shared, SHARED.0, SHARED.1, shot.files.iter().filter(|f| f.chats.len() > 1).count()); None }
             ListAction::MoreFiles => { turn(&mut self.more_files, FILES.0, FILES.1, shot.files.len()); None }
+            ListAction::Slide(is_project, to) => { self.sliding = Some((is_project, to)); None }
+            ListAction::SlideTo(is_project, max) => {
+                self.sliding = None;
+                let cap = targets(shot).into_iter().find(|c| c.is_project == is_project)?;
+                // Taken and let go in its place, it changes nothing: also not a max in tokens.
+                if self.caps.iter().find(|c| c.is_same(&cap)).map_or(0, |c| c.max) == max { return None; }
+                self.typed.remove(&(is_project, cap.id.clone()));
+                Some(ListAction::SetMax(Cap { max, ..cap }))
+            }
+            ListAction::TypeTokens(is_project, words) => { if let Some(c) = targets(shot).into_iter().find(|c| c.is_project == is_project) { self.typed.insert((is_project, c.id), words); } None }
+            ListAction::SetTokens(is_project) => {
+                let cap = targets(shot).into_iter().find(|c| c.is_project == is_project)?;
+                let key = (is_project, cap.id.clone());
+                let words = self.typed.get(&key)?.clone();
+                // Emptied, and then Enter: a max in tokens is taken off.
+                if words.trim().is_empty() { self.typed.remove(&key); return self.caps.iter().any(|c| c.is_same(&cap) && c.tokens > 0).then_some(ListAction::SetMax(cap)); }
+                let tokens = parse_tokens(&words)?;
+                self.typed.remove(&key);
+                Some(ListAction::SetMax(Cap { tokens, ..cap }))
+            }
             other => Some(other),
         }
     }

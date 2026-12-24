@@ -242,7 +242,7 @@ impl Provider for AntigravityReader {
 
         // Without a 5-hour limit a max counts from the weekly one, and then all chats of the week count, also those that rest since.
         let week = if five.is_none() { shot.limits.iter().find(|l| l.kind == "seven_day").and_then(|l| l.resets_at).filter(|r| *r > now).map(|r| r - 7 * DAY) } else { None };
-        let mut week_costs: HashMap<String, f64> = HashMap::new();
+        let mut week_costs: HashMap<String, (f64, i64)> = HashMap::new();
         if let Some(week) = week {
             let mut all: Vec<(SystemTime, String)> = self.saved.iter().filter(|(_, s)| time::of(s.stamp) >= week).map(|(id, s)| (s.made, id.clone())).collect();
             all.sort();
@@ -251,10 +251,11 @@ impl Provider for AntigravityReader {
                 let s = &self.saved[&id];
                 let t = self.tallies.entry(id.clone()).or_default();
                 let _ = t.follow(&s.path, s.size, Some(s.stamp));
-                let cost: f64 = t.replies.values().filter(|r| r.at >= week && seen.insert(r.print)).map(|r| r.cost).sum();
-                *week_costs.entry(self.root(&id)).or_default() += cost;
+                let new = t.replies.values().filter(|r| r.at >= week && seen.insert(r.print)).fold((0.0, 0), |n, r| (n.0 + r.cost, n.1 + r.tokens));
+                let sum = week_costs.entry(self.root(&id)).or_default();
+                *sum = (sum.0 + new.0, sum.1 + new.1);
             }
-            shot.week_cost = week_costs.values().sum();
+            shot.week_cost = week_costs.values().map(|w| w.0).sum();
         }
         let can_stop = has_hook(&self.gemini);
         let helpers: HashMap<String, Vec<String>> = groups.iter().map(|(_, root, parts)| (root.clone(), parts.iter().filter(|p| *p != root).cloned().collect())).collect();
@@ -323,7 +324,7 @@ impl Provider for AntigravityReader {
             chat.percent = used.map(|u| if total == 0.0 { 0 } else { (u * chat.window_cost / total).round_ties_even() as i32 });
             chat.can_take_prompts = takes_prompts;
             chat.can_stop = can_stop;
-            chat.week_cost = week_costs.get(&chat.id).copied().unwrap_or(0.0);
+            (chat.week_cost, chat.week_tokens) = week_costs.get(&chat.id).copied().unwrap_or_default();
             chat.helpers = helpers.get(&chat.id).cloned().unwrap_or_default();
             chat.is_busy = is_live && known.as_ref().is_some_and(|k| k.1);
             let ask = asks.get(&chat.id);

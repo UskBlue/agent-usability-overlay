@@ -278,8 +278,9 @@ impl Overlay {
                 if self.hover != Some((h, on)) { self.leave(); self.hover = Some((h, on)); }
                 self.out.push_back(Event::Mouse { on, what });
             }
-            Raw::Key(h, key, held) => if let Some(menu) = menu(self, h) { self.out.push_back(Event::Key { menu, key, held }); },
-            Raw::Text(h, text) => if let Some(menu) = menu(self, h) { self.out.push_back(Event::Text { menu, text }); },
+            Raw::Key(h, key, held) => if let Some(menu) = menu(self, h).or(self.torn_of(h)) { self.out.push_back(Event::Key { menu, key, held }); },
+            Raw::Text(h, text) => if let Some(menu) = menu(self, h).or(self.torn_of(h)) { self.out.push_back(Event::Text { menu, text }); },
+            Raw::Active(h, false) if self.torn_of(h).is_some() => if let Some(menu) = self.torn_of(h) { self.out.push_back(Event::TornLeft { menu }); },
             Raw::Active(h, is_active) => if menu(self, h).is_some() { if is_active { if let Some(m) = &mut self.menu { m.is_active = true; } } else { self.close_open_menu(); } },
             Raw::Close(h) => if menu(self, h).is_some() { self.close_open_menu(); },
             Raw::Shortcut(n) => if n < self.combos.len() { self.out.push_back(Event::Shortcut(n)); },
@@ -320,6 +321,7 @@ impl Overlay {
         if let Some(b) = before { self.end_menu(b); } // One that never had the keyboard does not hear that it lost it.
         self.turned();
     }
+    fn torn_of(&self, h: isize) -> Option<MenuId> { self.torn.iter().find(|t| t.h.0 as isize == h).map(|t| t.id) }
     fn to_front(&self, h: HWND) { testing::FRONTS.fetch_add(1, Relaxed); unsafe { _ = SetForegroundWindow(h); } }
     fn take_keyboard(&mut self) {
         self.front_at = None;
@@ -504,6 +506,7 @@ impl Desk for Overlay {
         let (x, y) = (x.clamp(work.l - r.wide() + some, (work.r - some).max(work.l)), y.clamp(work.t, (work.b - 40).max(work.t)));
         unsafe { _ = SetWindowPos(t.h, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
     }
+    fn type_torn(&mut self, torn: MenuId) { if let Some(t) = self.torn.iter().find(|t| t.id == torn && t.h != unsafe { GetForegroundWindow() }) { self.to_front(t.h); } }
     fn drop_torn(&mut self, torn: MenuId) {
         if self.torn.iter().any(|t| t.id == torn && t.h == unsafe { GetForegroundWindow() }) && !self.app.is_invalid() { self.to_front(self.app); }
     }

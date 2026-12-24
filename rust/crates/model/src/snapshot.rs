@@ -19,7 +19,7 @@ pub struct Chat {
     /// What the tokens in the current 5-hour window weigh for the limit: see Price.
     pub window_cost: f64,
     /// The same since the week began, only for an app without a 5-hour limit.
-    pub week_cost: f64,
+    pub week_cost: f64, pub week_tokens: i64,
     /// Estimated percent of the 5-hour limit; None while that is not known.
     pub percent: Option<i32>,
     pub is_open: bool,
@@ -100,6 +100,13 @@ impl Snapshot {
         let is_five = limit.kind == "five_hour";
         let (mine, all): (f64, f64) = if is_five { (chats.map(|c| c.window_cost).sum(), self.chats.iter().map(|c| c.window_cost).sum()) } else { (chats.map(|c| c.week_cost).sum(), self.week_cost) };
         Some(if all <= 0.0 { 0.0 } else { limit.percent * mine / all })
+    }
+    /// The tokens these chats have used since that limit last reset.
+    pub fn spent<'a>(&self, chats: impl Iterator<Item = &'a Chat>, now: Ms) -> i64 {
+        let Some(limit) = self.main_limit() else { return 0 };
+        if limit.resets_at.is_some_and(|r| r <= now) { return 0; }
+        let is_five = limit.kind == "five_hour";
+        chats.map(|c| if is_five { c.window_tokens } else { c.week_tokens }).sum()
     }
     /// The chat the buttons are about: the one on screen, or else the last one that was.
     pub fn open(&self) -> Option<&Chat> { self.chats.iter().find(|c| c.is_open).or(self.shown.as_ref()).or_else(|| self.chats.iter().find(|c| c.pc.is_none())) }

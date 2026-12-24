@@ -1,11 +1,11 @@
 //! Every button of the joined overlay, on a pretend desk with made-up chats and folders. Nothing real is read, opened or sent.
 use super::*;
 use overlay_model::{Limit, Provider};
-use overlay_platform::{Button, Combo, Cursor, Face, Rect};
+use overlay_platform::{Button, Combo, Cursor, Face, Held, Key, Rect};
 use std::{cell::RefCell, collections::VecDeque, fs, io::Write, rc::Rc, sync::{atomic::{AtomicU32, Ordering::SeqCst}, Mutex}, time::Instant};
 
 #[derive(Default)]
-struct Pretend { faces: [Face; 3], out: VecDeque<Event>, open: Option<MenuId>, torn: Vec<(MenuId, i32, i32)>, picture: Size, timers: HashMap<TimerId, u64>, copied: String, combos: Vec<Option<Combo>>, is_paused: bool, is_over: bool, is_held: bool, tip: bool, is_tight: bool, is_hidden: bool }
+struct Pretend { faces: [Face; 3], out: VecDeque<Event>, open: Option<MenuId>, torn: Vec<(MenuId, i32, i32)>, is_typed: bool, picture: Size, timers: HashMap<TimerId, u64>, copied: String, combos: Vec<Option<Combo>>, is_paused: bool, is_over: bool, is_held: bool, tip: bool, is_tight: bool, is_hidden: bool }
 impl Desk for Pretend {
     fn scale(&self) -> f64 { 1.0 }
     fn is_shown(&self) -> bool { !self.is_hidden }
@@ -19,7 +19,8 @@ impl Desk for Pretend {
     fn move_menu(&mut self, _: MenuId, _: Anchor) {}
     fn tear_menu(&mut self, m: MenuId, t: MenuId) -> bool { if self.open != Some(m) { return false; } self.open = None; self.torn.push((t, 0, 0)); true }
     fn move_torn(&mut self, m: MenuId, dx: i32, dy: i32) { let t = self.torn.iter_mut().find(|t| t.0 == m).unwrap(); (t.1, t.2) = (t.1 + dx, t.2 + dy); }
-    fn drop_torn(&mut self, _: MenuId) {}
+    fn type_torn(&mut self, _: MenuId) { self.is_typed = true; }
+    fn drop_torn(&mut self, _: MenuId) { self.is_typed = false; }
     fn close_menu(&mut self, m: MenuId) { self.torn.retain(|t| t.0 != m); if self.open == Some(m) { self.open = None; self.out.push_back(Event::MenuClosed { menu: m }); } }
     fn is_open(&self, m: MenuId) -> bool { self.open == Some(m) }
     fn set_caret(&mut self, _: MenuId, _: Rect) {}
@@ -477,29 +478,78 @@ fn a_list_is_dragged_off_and_stays() {
 fn a_max_stops_the_chat_until_it_is_raised() {
     for app in [App::Claude, App::Antigravity] {
         let mut r = rig_for(app, None);
-        r.chats(|c| { c.window_cost = 5.0; c.project_id = Some("p1".into()); });
+        r.chats(|c| { c.window_cost = 5.0; c.window_tokens = 400_000; c.project_id = Some("p1".into()); });
         r.read();
         let file = actions::caps::stops_file(&actions::Paths::below(&r.dir), app);
         r.press(Menu::Usage);
         assert!(r.all().contains("Set a max") && !r.all().contains("No max"));
-        let pick = |r: &mut Rig, words: &str, n: usize| {
-            let Some(Body::List(d)) = r.core.sheet.as_ref().map(|s| &s.body) else { panic!() };
-            let a = d.view.tree().unwrap().all().into_iter().filter(|e| e.on.is_some() && e.all().iter().any(|c| c.words().is_some_and(|w| w.starts_with(words)))).filter_map(|e| e.on.clone()).nth(n).unwrap_or_else(|| panic!("no {words}"));
-            match r.core.lists.act(a, &r.core.shot) { Some(a) => r.core.list_action(a, &mut r.desk), None => r.core.redraw_sheet() }
-        };
-        pick(&mut r, "Set a max", 0);
-        assert!(r.all().contains("used ~20%"), "{}", r.all());
-        pick(&mut r, "25%", 0);
-        assert!(r.core.caps.stops.is_empty() && !file.exists(), "20% of the limit is under 25%");
+        let Some(Body::List(d)) = r.core.sheet.as_ref().map(|s| &s.body) else { panic!() };
+        let fold = d.view.tree().unwrap().click("Set a max").unwrap();
+        r.core.lists.act(fold, &r.core.shot);
+        r.core.redraw_sheet();
+        assert!(r.all().contains("used ~20%, 400k"), "{}", r.all());
+        let id = id_of(Menu::Usage);
+        let told = |file: &Path| actions::caps::read_stops(file).into_iter().map(|s| (s.chat, s.is_project)).collect::<Vec<_>>();
+        let at = |r: &Rig, name: &'static str, n: u32| { let Some(Body::List(d)) = r.core.sheet.as_ref().map(|s| &s.body) else { panic!() }; d.view.rect_of(ui::Id(name, n)).unwrap() };
+        // Where the knob is at a value: it stays 8 from both ends.
+        let knob = |r: &Rig, n: u32, to: i32| { let p = at(r, "max slider", n); let k = 8.0 * r.core.scale; (p.l + (k + (p.w() as f32 - 2.0 * k) * to as f32 / 100.0).round() as i32, (p.t + p.b) / 2) };
+        let go = |r: &mut Rig, what| r.tell(Event::Mouse { on: Place::Menu(id), what });
+        let down = |r: &mut Rig, p: (i32, i32)| { go(r, Mouse::Move { x: p.0, y: p.1 }); go(r, Mouse::Down { x: p.0, y: p.1, button: Button::Left, at: 1 }); };
+        let up = |r: &mut Rig, p: (i32, i32)| go(r, Mouse::Up { x: p.0, y: p.1, button: Button::Left, at: 2 });
+
+        // Dragged over 5% on its way to 40: nothing happens until it is let go.
+        let (from, low, high) = (knob(&r, 0, 0), knob(&r, 0, 5), knob(&r, 0, 40));
+        down(&mut r, from);
+        go(&mut r, Mouse::Move { x: low.0, y: low.1 });
+        assert!(r.all().contains("5%") && r.all().contains("as soon as you let go") && r.core.caps.all.is_empty() && !file.exists(), "{}", r.all());
+        go(&mut r, Mouse::Move { x: high.0, y: high.1 });
+        up(&mut r, high);
+        assert_eq!((r.core.caps.all[0].max, r.core.caps.stops.len(), file.exists(), r.menu()), (40, 0, false, Some(Menu::Usage)));
         assert!(r.all().contains("can't be stopped yet"), "nothing in this chat can stop it");
-        pick(&mut r, "10%", 0);
-        assert_eq!(actions::caps::read_stops(&file).iter().map(|s| s.chat.as_str()).collect::<Vec<_>>(), ["abc"]);
+        // A click beside the knob brings it there.
+        let low = knob(&r, 0, 10);
+        down(&mut r, low); up(&mut r, low);
+        assert_eq!((told(&file), r.core.caps.all[0].max), (vec![("abc".into(), false)], 10));
         assert!(r.all().contains("stopped until"), "{}", r.all());
-        pick(&mut r, "+5", 0);
-        assert_eq!(r.core.caps.all[0].max, 15);
-        pick(&mut r, "No max", 0);
-        assert!(actions::caps::read_stops(&file).is_empty() && !r.all().contains("stopped until"));
-        pick(&mut r, "10%", 1);
-        assert!(r.core.caps.stops[0].is_project, "the second row is the project's");
+        let none = knob(&r, 0, 0);
+        down(&mut r, none); up(&mut r, none);
+        assert!(told(&file).is_empty() && r.core.caps.all.is_empty() && !r.all().contains("stopped until"));
+
+        // In tokens: typed for the project, and only set by Enter or the button.
+        let p = at(&r, "max tokens", 1);
+        let p = ((p.l + p.r) / 2, (p.t + p.b) / 2);
+        down(&mut r, p); up(&mut r, p);
+        for c in "300".chars() { r.tell(Event::Text { menu: id, text: c.into() }); }
+        assert!(r.core.caps.all.is_empty() && r.all().contains("Set") && r.all().contains("as soon as you set it"), "{}", r.all());
+        r.tell(Event::Text { menu: id, text: "kk".into() });
+        r.tell(Event::Key { menu: id, key: Key::Enter, held: Held::default() });
+        assert!(r.core.caps.all.is_empty() && r.all().contains("Write it like"), "{}", r.all());
+        r.tell(Event::Key { menu: id, key: Key::Backspace, held: Held::default() });
+        r.tell(Event::Key { menu: id, key: Key::Enter, held: Held::default() });
+        assert_eq!((r.core.caps.all[0].tokens, r.core.caps.all[0].is_project, told(&file)), (300_000, true, vec![("abc".into(), true)]));
+        assert!(r.all().contains("max 300k tokens") || r.all().contains("max of 300k tokens"), "{}", r.all());
+        // Its knob taken and let go where it was leaves the tokens.
+        let same = knob(&r, 1, 0);
+        down(&mut r, same); up(&mut r, same);
+        assert_eq!(r.core.caps.all[0].tokens, 300_000);
+        let half = knob(&r, 1, 50);
+        down(&mut r, half); up(&mut r, half);
+        assert_eq!((r.core.caps.all.len(), r.core.caps.all[0].max, r.core.caps.all[0].tokens), (1, 50, 0), "one or the other");
+        assert!(told(&file).is_empty());
+
+        // Torn off, it has the keyboard only while something is typed.
+        down(&mut r, (150, 6));
+        go(&mut r, Mouse::Move { x: 200, y: 40 });
+        let on = Place::Menu(id + TORN);
+        r.tell(Event::Mouse { on, what: Mouse::Up { x: 150, y: 6, button: Button::Left, at: 3 } });
+        let Body::List(d) = &r.core.torn[0].body else { panic!() };
+        let p = d.view.rect_of(ui::Id("max tokens", 0)).unwrap();
+        let (x, y) = ((p.l + p.r) / 2, (p.t + p.b) / 2);
+        r.tell(Event::Mouse { on, what: Mouse::Down { x, y, button: Button::Left, at: 5000 } });
+        r.tell(Event::Mouse { on, what: Mouse::Up { x, y, button: Button::Left, at: 5001 } });
+        assert!(r.desk.is_typed);
+        r.tell(Event::Text { menu: id + TORN, text: "2M".into() });
+        r.tell(Event::Key { menu: id + TORN, key: Key::Enter, held: Held::default() });
+        assert!(!r.desk.is_typed && r.core.caps.all.iter().any(|c| c.tokens == 2_000_000 && !c.is_project));
     }
 }

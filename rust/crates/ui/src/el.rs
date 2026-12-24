@@ -90,7 +90,13 @@ pub enum Takes<A> { Text(Told<A>), Keys(Keyed<A>) }
 
 /// A text field. While it has the keyboard, what the person typed stands; it is replaced only when the caller's text changes to something else than what was typed.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Field<A> { pub id: Id, pub text: String, pub hint: &'static str, pub most: usize, pub has_lines: bool, pub is_centered: bool, pub digits_only: bool, pub look: Look, pub theme: Theme, pub takes: Takes<A> }
+pub struct Field<A> { pub id: Id, pub text: String, pub hint: &'static str, pub most: usize, pub has_lines: bool, pub is_centered: bool, pub digits_only: bool, pub look: Look, pub theme: Theme, pub takes: Takes<A>, /** What Enter gives, in a field of one line. */ pub enter: Option<A> }
+
+/// A bar with a knob, from 0 to 100. `moved` comes while it is dragged, `set` once it is let go.
+#[derive(Debug, Clone)]
+pub struct Slider<A> { pub id: Id, pub value: u8, /** A small line on the bar. */ pub mark: Option<f32>, pub theme: Theme, pub moved: fn(Id, u8) -> A, pub set: fn(Id, u8) -> A }
+/// The same functions each time, by contract.
+impl<A> PartialEq for Slider<A> { fn eq(&self, o: &Self) -> bool { (self.id, self.value, self.mark, self.theme) == (o.id, o.value, o.mark, o.theme) } }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind<A> {
@@ -110,6 +116,7 @@ pub enum Kind<A> {
     Shares(Vec<(f32, El<A>)>),
     Scroll { id: Id, most: f32, pad: Edges, child: Vec<El<A>> },
     Field(Field<A>),
+    Slider(Slider<A>),
 }
 
 /// One element. Make it with the functions below, and finish it with its methods.
@@ -167,6 +174,7 @@ impl<A> El<A> {
             Kind::Text { spans, wraps, align } => Kind::Text { spans, wraps, align }, Kind::Shape(s) => Kind::Shape(s), Kind::Icon(i, c) => Kind::Icon(i, c),
             Kind::Box(s, c) => Kind::Box(s, all(c)), Kind::Column(c) => Kind::Column(all(c)), Kind::Row(c) => Kind::Row(all(c)), Kind::Layers(c) => Kind::Layers(all(c)), Kind::Wrap(c) => Kind::Wrap(all(c)), Kind::Dock(c) => Kind::Dock(all(c)),
             Kind::Shares(c) => Kind::Shares(c.into_iter().map(|(n, c)| (n, c.map(f))).collect()), Kind::Scroll { id, most, pad, child } => Kind::Scroll { id, most, pad, child: all(child) },
+            Kind::Slider(s) => return ring(s.value as f32, PICKED, 14.0),
             Kind::Field(x) => { let s = x.look == Look::Chip; let on = s && !x.text.is_empty(); let e = x.edges(); let is_hint = x.text.is_empty(); let mut t = text(if is_hint { x.hint.into() } else { x.text }, if on { Color::WHITE } else if is_hint { x.theme.dim } else { x.theme.text }, 12.0).down(Align::Start); if x.is_centered { t = t.across(Align::Middle); } if let Kind::Text { wraps, .. } = &mut t.kind { *wraps = x.has_lines; }
                 let edge = if s { 0.0 } else { 1.0 };
                 Kind::Box(Skin { back: if on { PICKED } else { x.theme.raised }, line: x.theme.line, edge: Edges::all(edge), round: [if s { 12.0 } else { 0.0 }; 4], pad: Edges::new(e.l - edge, e.t - edge, e.r - edge, e.b - edge), ..Skin::default() }, vec![t]) }
@@ -266,7 +274,7 @@ pub fn line_box<A>(id: impl Into<Id>, label: &str, words: &str, most: usize, the
 fn labelled<A>(label: &str, field: El<A>, theme: &Theme) -> El<A> { column(vec![text(label, theme.dim, 11.0), field.margin(0.0, 4.0, 0.0, 0.0)]).gap(11.0) }
 /// The field alone.
 pub fn field<A>(id: impl Into<Id>, words: &str, theme: &Theme, told: Told<A>) -> El<A> {
-    let mut e = El::new(Kind::Field(Field { id: id.into(), text: words.into(), hint: "", most: 1500, has_lines: false, is_centered: false, digits_only: false, look: Look::Box, theme: *theme, takes: Takes::Text(told) }));
+    let mut e = El::new(Kind::Field(Field { id: id.into(), text: words.into(), hint: "", most: 1500, has_lines: false, is_centered: false, digits_only: false, look: Look::Box, theme: *theme, takes: Takes::Text(told), enter: None }));
     e.cursor = Cursor::Beam;
     e
 }
@@ -276,9 +284,16 @@ pub fn number_chip<A>(id: impl Into<Id>, digits: &str, hint: &'static str, most:
     if let Kind::Field(f) = &mut e.kind { f.hint = hint; f.most = most; f.is_centered = true; f.digits_only = true; f.look = Look::Chip; }
     e.wide(66.0).margin(0.0, 0.0, 6.0, 6.0)
 }
+/// As wide as there is room.
+pub fn slider<A>(id: impl Into<Id>, value: u8, mark: Option<f32>, theme: &Theme, moved: fn(Id, u8) -> A, set: fn(Id, u8) -> A) -> El<A> {
+    let id = id.into();
+    let mut e = El::new(Kind::Slider(Slider { id, value: value.min(100), mark, theme: *theme, moved, set })).high(22.0).id(id);
+    e.cursor = Cursor::Hand;
+    e
+}
 /// Shows a key combination. Once clicked it says "press keys" and takes the next one; Backspace turns it off, Esc leaves it as it was.
 pub fn key_box<A>(id: impl Into<Id>, shown: &str, theme: &Theme, keyed: Keyed<A>) -> El<A> {
-    let mut e = El::new(Kind::Field(Field { id: id.into(), text: shown.into(), hint: "", most: 40, has_lines: false, is_centered: true, digits_only: false, look: Look::Box, theme: *theme, takes: Takes::Keys(keyed) })).wide(118.0);
+    let mut e = El::new(Kind::Field(Field { id: id.into(), text: shown.into(), hint: "", most: 40, has_lines: false, is_centered: true, digits_only: false, look: Look::Box, theme: *theme, takes: Takes::Keys(keyed), enter: None })).wide(118.0);
     e.cursor = Cursor::Hand;
     e
 }

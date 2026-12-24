@@ -117,6 +117,7 @@ impl Core {
             Event::Key { menu, key, held } => if let Some(input) = key_input(key, held) { self.type_in(menu, input, desk); },
             Event::Text { menu, text } => self.type_in(menu, Input::Text(text), desk),
             Event::MenuOpening { menu, most, is_quick } => self.opening(menu, most, is_quick, desk),
+            Event::TornLeft { menu } => self.type_in(menu, Input::Unfocus, desk),
             Event::MenuClosed { menu } => if menu < TORN && self.sheet_id() == Some(menu) { self.closed(desk); },
             Event::Shortcut(n) => self.press(n, desk),
             Event::ShortcutsRefused { taken, typing } => {
@@ -397,7 +398,7 @@ impl Core {
         self.sheet = Some(Sheet { menu, body: Body::Bar(Drawn::new(scale)), facts: Facts::default() });
         let (body, facts) = match menu {
             None => { let mut d = Drawn::new(scale); open!(d, ui::context_menu(&self.theme, self.caps().pcs), &[]); (Body::Bar(d), Facts::default()) }
-            Some(Menu::Usage) => { let mut d = self.usage_view.take().unwrap_or_else(|| Drawn::new(scale)); open!(d, ui::usage(&self.shot, &self.lists, &self.theme, &Clock::system()), &[ui::USAGE_LIST]); (Body::List(d), Facts::default()) }
+            Some(Menu::Usage) => { self.lists.usage_opened(); let mut d = self.usage_view.take().unwrap_or_else(|| Drawn::new(scale)); open!(d, ui::usage(&self.shot, &self.lists, &self.theme, &Clock::system()), &[ui::USAGE_LIST]); (Body::List(d), Facts::default()) }
             Some(Menu::Logistics) => { self.lists.opened(); let mut d = Drawn::new(scale); open!(d, ui::logistics(&self.shot, &self.lists, &self.theme, &Clock::system()), &[]); (Body::List(d), Facts::default()) }
             Some(menu) => {
                 self.state.opened(menu);
@@ -481,7 +482,12 @@ impl Core {
         match on {
             Place::Menu(id) => {
                 let taken = match input { Input::Down { x, y, .. } => Some((id, x, y)), _ => None };
-                self.type_in(id, input, desk);
+                self.type_in(id, input.clone(), desk);
+                if id >= TORN {
+                    // It takes the keyboard only for as long as something is typed in it.
+                    let types = sheet_of(&mut self.sheet, &mut self.torn, id).is_some_and(|s| s.caret().is_some());
+                    match input { Input::Down { .. } if types => desk.type_torn(id), Input::Up { .. } if !types => desk.drop_torn(id), _ => {} }
+                }
                 self.grab = taken.filter(|_| sheet_of(&mut self.sheet, &mut self.torn, id).is_some_and(|s| s.is_free())).or(self.grab);
             }
             Place::Part(part, shape) => {
@@ -495,6 +501,7 @@ impl Core {
 
     fn type_in(&mut self, id: MenuId, input: Input, desk: &mut dyn Desk) {
         let Some(sheet) = sheet_of(&mut self.sheet, &mut self.torn, id) else { return };
+        let is_done = id >= TORN && matches!(input, Input::Key(ui::Key::Enter | ui::Key::Esc, _)) && sheet.caret().is_some();
         let (did, close) = sheet.input(&self.text, &mut DeskHost(desk), input, time::now());
         for action in did {
             match action {
@@ -509,6 +516,10 @@ impl Core {
             }
         }
         if close && id < TORN { desk.close_menu(id); }
+        if is_done {
+            if let Some(Sheet { body: Body::List(d), .. }) = sheet_of(&mut self.sheet, &mut self.torn, id) { d.view.leave_field(&self.text); }
+            desk.drop_torn(id);
+        }
     }
 
     fn bar_action(&mut self, action: BarAction, desk: &mut dyn Desk) {

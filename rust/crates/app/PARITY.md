@@ -149,11 +149,12 @@ Files without a folder are in `src`.
 
 | Feature | Status | Where |
 |---|---|---|
-| A max for a chat or a project, in percent of the 5-hour limit | in the Usage menu, "Set a max". Antigravity: of the weekly limit when there is no 5-hour one | `ui/src/maxes.rs`; `model/src/cap.rs`; `actions/src/caps.rs` |
+| A max for a chat or a project, in percent of the 5-hour limit or in tokens | in the Usage menu, "Set a max": a slider that counts once it is let go, and a field that counts with Enter or "Set". Antigravity: of the weekly limit when there is no 5-hour one | `ui/src/maxes.rs`; `model/src/cap.rs`; `actions/src/caps.rs` |
 | Stops the chat at its max: its turn, helpers, tools, new prompts | the mod does it, from version 1.2.0. Passes with made-up chats; **never tried in a real chat**. Chats have to be opened again after the mod is updated | `files/mod/usage-button-feed/hooks/stop.ts` |
 | Goes on by itself after the reset, or once the max is raised | Claude only, when a turn was cut off, up to 6 hours late. Same | `stop.ts` |
 | The same in Antigravity | a hook of its plugin system ends the turn before the next call of the model. The command answers in about 30 ms; **never tried in the app, and nothing installs the plugin yet**. It does not go on by itself | `main.rs` `--antigravity-hook`; `antigravity/src/lib.rs` `hook_files` |
 | Only while the overlay runs is the use looked at | a chat that is stopped stays so until the reset, also without the overlay | `core.rs` `look_caps` |
+| Typing in a list that was torn off | it takes the keyboard while its field is used, and gives it back; not tried on a real window | `platform/src/windows/mod.rs` `type_torn` |
 | Chats of other PCs | are not stopped, and a max does not count them | `model/src/cap.rs` |
 | Usage and Logistics can be dragged off their button | they stay on top, also while the app is minimized, until the cross or the button. Where they stood is forgotten when the overlay closes. The other menus belong to the open chat and stay with their button | `core.rs` `pull`; `platform/src/windows/mod.rs` `tear_menu` |
 

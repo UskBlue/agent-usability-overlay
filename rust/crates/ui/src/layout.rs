@@ -35,7 +35,7 @@ impl<A> El<A> {
         let tall = &mut self.laid.tall;
         let (w, h) = match &mut self.kind {
             Kind::Text { spans, wraps, .. } => { let b = t.lay(spans, a, *wraps, true); let size = (b.width.min(a), b.height); *block = Some(b); size }
-            Kind::Shape(_) | Kind::Icon(..) => (0.0, 0.0),
+            Kind::Shape(_) | Kind::Icon(..) | Kind::Slider(_) => (0.0, 0.0),
             Kind::Box(s, c) => {
                 let (x, y) = (s.edge.l + s.edge.r + s.pad.l + s.pad.r, s.edge.t + s.edge.b + s.pad.t + s.pad.b);
                 let (w, h) = c.iter_mut().fold((0f32, 0f32), |n, c| { let s = c.measure(t, (a - x).max(0.0)); (n.0.max(s.0), n.1.max(s.1)) });
@@ -131,6 +131,12 @@ fn shares<A>(c: &[(f32, El<A>)], room: f32) -> Vec<f32> {
     let left = if room.is_finite() { (room - fixed).max(0.0) } else { 0.0 };
     c.iter().map(|c| if c.0 < 0.0 { -c.0 } else if parts > 0.0 { left * c.0 / parts } else { 0.0 }).collect()
 }
+
+/// Half the knob of a slider.
+pub(crate) const KNOB: f32 = 8.0;
+/// Where the middle of the knob is at a value, and which value is at a place.
+pub(crate) fn knob_at(at: Rect, value: f32) -> f32 { at.x + KNOB + (at.w - 2.0 * KNOB).max(1.0) * value.clamp(0.0, 100.0) / 100.0 }
+pub(crate) fn value_at(at: Rect, x: f32) -> u8 { ((x - at.x - KNOB) * 100.0 / (at.w - 2.0 * KNOB).max(1.0)).round().clamp(0.0, 100.0) as u8 }
 
 /// The scroll bar of a list: where it runs, and its thumb. None while all fits.
 pub(crate) fn bar(at: Rect, tall: f32, by: f32) -> Option<(Rect, Rect)> {

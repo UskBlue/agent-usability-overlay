@@ -41,14 +41,14 @@ test('at its max a chat is stopped, refuses prompts and tools, and goes on after
   await begin($)
   await clock.advance(7_000)
   expect(seen.aborted).toEqual([])
-  stop()
+  stop({ until: NOW + HOUR / 6 })
   await clock.advance(7_000)
   expect(seen.aborted).toEqual(['t1'])
   const said = await $.prompt.submit({ text: 'More' } as any)
   expect(String(said.drop).includes('25% of the 5-hour limit')).toBe(true)
   const tool = await $.tool.call({ tool: 'Bash', command: 'ls', tool_use_id: 'x' } as any)
   expect([typeof tool.deny, seen.ran, seen.sent.length]).toEqual(['string', 0, 0])
-  await clock.advance(HOUR)
+  await clock.advance(HOUR / 6)
   expect(seen.sent.length).toBe(1)
   expect(seen.sent[0]!.startsWith('Go on where you stopped')).toBe(true)
   await clock.advance(60_000)
@@ -58,9 +58,17 @@ test('at its max a chat is stopped, refuses prompts and tools, and goes on after
 test('a chat that rested when it was stopped does not start by itself', async ($, on) => {
   const { clock, seen, stop } = engine(on)
   await $.session.start(own)
-  stop()
-  await clock.advance(2 * HOUR)
+  stop({ until: NOW + HOUR / 6 })
+  await clock.advance(HOUR / 4)
   expect([seen.sent, seen.aborted]).toEqual([[], []])
+})
+
+test('a max in tokens is told as such', async ($, on) => {
+  const { clock, stop } = engine(on)
+  await $.session.start(own)
+  stop({ max: 0, tokens: 500_000, amount: '500k tokens' })
+  await clock.advance(4_000)
+  expect(String((await $.prompt.submit({ text: 'a' } as any)).drop).includes('its max of 500k tokens, so')).toBe(true)
 })
 
 test('raising the max lets it go on at once', async ($, on) => {

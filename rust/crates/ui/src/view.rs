@@ -46,7 +46,7 @@ const BLINK: Ms = 530;
 /// One notch of the wheel.
 const NOTCH: f32 = 48.0;
 
-enum Drag { Thumb { id: Id, grab: f32 }, FieldThumb { id: Id, grab: f32 }, Marking }
+enum Drag { Thumb { id: Id, grab: f32 }, FieldThumb { id: Id, grab: f32 }, Marking, Slide { id: Id, grab: f32, value: u8 } }
 
 pub struct View<A> {
     /// False when Windows has animations turned off.
@@ -150,7 +150,7 @@ impl<A: Clone + PartialEq> View<A> {
         self.drag.is_none() && self.bar_at(x, y).is_none() && self.root.as_ref().is_some_and(|r| under(r, x, y, &|e| e.on.is_some() || e.cursor != Cursor::Arrow).is_none())
     }
     pub fn cursor(&self) -> Cursor {
-        if let Some(d) = &self.drag { return if matches!(d, Drag::Marking) { Cursor::Beam } else { Cursor::Arrow }; }
+        if let Some(d) = &self.drag { return match d { Drag::Marking => Cursor::Beam, Drag::Slide { .. } => Cursor::Hand, _ => Cursor::Arrow }; }
         let Some((x, y)) = self.mouse else { return Cursor::Arrow };
         if self.bar_at(x, y).is_some() { return Cursor::Arrow; }
         self.root.as_ref().and_then(|r| under(r, x, y, &|e| e.cursor != Cursor::Arrow)).map_or(Cursor::Arrow, |e| e.cursor)
@@ -166,13 +166,14 @@ impl<A: Clone + PartialEq> View<A> {
         let s = self.scale;
         let at = |x: i32, y: i32| ((x as f32 + 0.5) / s, (y as f32 + 0.5) / s);
         match input {
-            Input::Move { x, y } => { let p = at(x, y); self.mouse = Some(p); self.dragged(text, p); if self.drag.is_none() { self.hover(now); } }
+            Input::Move { x, y } => { let p = at(x, y); self.mouse = Some(p); self.dragged(text, p, &mut out.actions); if self.drag.is_none() { self.hover(now); } }
             Input::Leave => { self.mouse = None; self.hover(now); }
             Input::Down { x, y, clicks, shift } => { let p = at(x, y); self.mouse = Some(p); self.hover(now); self.quiet = self.tip_at(p); self.tip_since = None; self.down(text, p, clicks, shift, now, &mut out.actions); }
             Input::Up { x, y } => {
                 let p = at(x, y);
                 self.mouse = Some(p);
-                self.drag = None;
+                if let Some(Drag::Slide { .. }) = self.drag { self.dragged(text, p, &mut out.actions); }
+                if let Some(Drag::Slide { id, value, .. }) = self.drag.take() { if let Some((s, _)) = self.slider(id) { out.actions.push((s.set)(id, value)); } self.hover(now); return out; }
                 let pressed = self.pressed.take();
                 self.press(None);
                 self.hover(now);
@@ -228,7 +229,17 @@ impl<A: Clone + PartialEq> View<A> {
             return;
         }
         let Some(root) = &self.root else { return };
-        let hit = under(root, p.0, p.1, &|e| e.on.is_some() || matches!(e.kind, Kind::Field(_)));
+        let hit = under(root, p.0, p.1, &|e| e.on.is_some() || matches!(e.kind, Kind::Field(_) | Kind::Slider(_)));
+        if let Some(El { kind: Kind::Slider(s), laid, .. }) = hit {
+            let (id, moved, x) = (s.id, s.moved, knob_at(laid.at, s.value as f32));
+            // Taken by the knob it stays under the pointer as it is; a click beside it brings it there.
+            let grab = if (p.0 - x).abs() <= KNOB { p.0 - x } else { 0.0 };
+            let value = if grab != 0.0 { s.value } else { value_at(laid.at, p.0) };
+            self.blur(out);
+            out.push(moved(id, value));
+            self.drag = Some(Drag::Slide { id, grab, value });
+            return;
+        }
         let field = hit.and_then(|e| match &e.kind { Kind::Field(f) => Some((f.id, matches!(f.takes, Takes::Text(_)))), _ => None });
         let on = hit.and_then(|e| e.on.clone());
         if let Some((id, is_text)) = field {
@@ -267,7 +278,8 @@ impl<A: Clone + PartialEq> View<A> {
 
     fn tip_at(&self, p: (f32, f32)) -> Option<Tip> { under(self.root.as_ref()?, p.0, p.1, &|e| e.tip.is_some()).and_then(|e| e.tip.clone()) }
 
-    fn dragged(&mut self, text: &Text, p: (f32, f32)) {
+    fn slider(&self, id: Id) -> Option<(&Slider<A>, Rect)> { self.root.as_ref()?.all().into_iter().find_map(|e| match &e.kind { Kind::Slider(s) if s.id == id => Some((s, e.laid.at)), _ => None }) }
+    fn dragged(&mut self, text: &Text, p: (f32, f32), out: &mut Vec<A>) {
         match self.drag {
             Some(Drag::Thumb { id, grab }) => {
                 let Some(e) = self.scroller(id) else { return };
@@ -284,6 +296,11 @@ impl<A: Clone + PartialEq> View<A> {
             Some(Drag::Marking) => {
                 let Some(id) = self.focus else { return };
                 if let (Some(to), Some(e)) = (self.byte_at(id, p), self.fields.get_mut(&id)) { if to != e.caret { e.go(to, true); let now = self.blink; self.touched(text, id, now); } }
+            }
+            Some(Drag::Slide { id, grab, value }) => {
+                let Some((s, r)) = self.slider(id) else { return };
+                let to = value_at(r, p.0 - grab);
+                if to != value { out.push((s.moved)(id, to)); self.drag = Some(Drag::Slide { id, grab, value: to }); }
             }
             None => {}
         }
@@ -365,6 +382,7 @@ impl<A: Clone + PartialEq> View<A> {
             Key::Char('Z') if m.ctrl && !m.alt => is_changed = e.undo(m.shift),
             Key::Char('Y') if m.ctrl && !m.alt => is_changed = e.undo(true),
             Key::Back => is_changed = e.delete(true, m.ctrl), Key::Delete => is_changed = e.delete(false, m.ctrl),
+            Key::Enter if !has_lines => { out.actions.extend(self.field(id).and_then(|f| f.enter.clone())); return; }
             Key::Enter => if has_lines { is_changed = e.insert("\n", rule, false); },
             Key::Left | Key::Right => { let is_on = k == Key::Right; let to = if has_mark && !m.shift { if is_on { b } else { a } } else if m.ctrl { e.word(e.caret, is_on) } else { e.step(e.caret, is_on) }; e.go(to, m.shift); }
             Key::Home | Key::End | Key::Up | Key::Down | Key::PageUp | Key::PageDown => {

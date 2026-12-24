@@ -129,6 +129,8 @@ pub enum Event {
     /// A menu is wanted: answer with `Desk::show_menu` before returning, or it stays closed. `is_quick`: one of a row of quick clicks, so without motion.
     MenuOpening { menu: MenuId, most: Size, is_quick: bool },
     MenuClosed { menu: MenuId },
+    /// One that was torn off no longer has the keyboard.
+    TornLeft { menu: MenuId },
     /// One of the shortcuts given with `Desk::set_shortcuts`, by its place in the list.
     Shortcut(usize),
     /// Which of the shortcuts can't be used, by place: another program has it, or it types a letter on this keyboard.
@@ -164,7 +166,9 @@ pub trait Desk {
     fn tear_menu(&mut self, menu: MenuId, torn: MenuId) -> bool;
     /// Moves one that was torn off. A part of it always stays on a screen.
     fn move_torn(&mut self, torn: MenuId, dx: i32, dy: i32);
-    /// The drag is over: the app gets the keyboard back, if the menu still had it.
+    /// A field in it was clicked: it takes the keyboard, until `drop_torn` or something else is clicked.
+    fn type_torn(&mut self, torn: MenuId);
+    /// The drag or the typing is over: the app gets the keyboard back, if the menu still had it.
     fn drop_torn(&mut self, torn: MenuId);
     /// Where text is typed in a menu, in its pixels, for input methods.
     fn set_caret(&mut self, menu: MenuId, caret: Rect);

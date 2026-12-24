@@ -77,6 +77,19 @@ impl Brush<'_, '_> {
                 self.to.clip = was;
             }
             Kind::Field(f) => self.field(f, e.laid.at, at),
+            Kind::Slider(s) => {
+                let r = e.laid.at;
+                let (mid, x) = (r.y + r.h / 2.0, knob_at(r, s.value as f32));
+                let one = |a: f32, b: f32, high: f32| Rect::new(a, mid - high / 2.0, b - a, high);
+                let round = [3.0 * self.scale; 4];
+                let (all, part) = (self.px(one(r.x + 2.0, r.x + r.w - 2.0, 6.0), None, None), self.px(one(r.x + 2.0, x, 6.0), None, None));
+                self.to.round(all, round, s.theme.line);
+                if s.value > 0 { self.to.round(part, round, PICKED); }
+                if let Some(m) = s.mark { let m = knob_at(r, m); let m = self.px(one(m - 1.0, m + 1.0, 14.0), None, None); self.to.fill(m, s.theme.text); }
+                let at = (x * self.scale, mid * self.scale + self.dy as f32);
+                self.to.circle(at.0, at.1, KNOB * self.scale, 0.0, if s.value > 0 { PICKED } else { s.theme.dim });
+                self.to.circle(at.0, at.1, (KNOB - 2.5) * self.scale, 0.0, Color::WHITE);
+            }
             _ => for c in e.children() { self.el(c); },
         }
         if e.has_keys && e.id.is_some() && e.id == self.focus { let r = at.grow(self.n(2.0)); let one = self.thin(1.0); self.to.ring_of(r, [3.0 * self.scale; 4], r.grow(-one), [2.0 * self.scale; 4], BLUE); }
