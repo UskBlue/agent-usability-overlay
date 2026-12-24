@@ -256,35 +256,44 @@ class Reader
         return tally;
     }
 
-    void ReadAppChats(DateTime since)
+    List<string> chatFolders;
+    DateTime foldersAt;
+
+    /// <summary>The app's own folders with a file for each chat. Looked up again each minute: another account has another one.</summary>
+    List<string> ChatFolders()
     {
+        if (chatFolders != null && Math.Abs((DateTime.UtcNow - foldersAt).TotalSeconds) < 60) return chatFolders;
         // Where the app keeps these differs with how it was installed.
         var apps = Dirs(Path.Combine(local, "Claude-Data")).ToList();
         apps.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Claude"));
         foreach (string package in Dirs(Path.Combine(local, "Packages")))
             if (Path.GetFileName(package).StartsWith("Claude_")) apps.Add(Path.Combine(package, "LocalCache", "Roaming", "Claude"));
-        foreach (string app in apps)
-            foreach (string a in Dirs(Path.Combine(app, "claude-code-sessions")))
-                foreach (string b in Dirs(a))
-                    foreach (FileInfo file in Files(b, "local_*.json"))
+        foldersAt = DateTime.UtcNow;
+        return chatFolders = apps.SelectMany(app => Dirs(Path.Combine(app, "claude-code-sessions"))).SelectMany(a => Dirs(a)).ToList();
+    }
+
+    void ReadAppChats(DateTime since)
+    {
+        foreach (string folder in ChatFolders())
+            foreach (FileInfo file in Files(folder, "local_*.json"))
+            {
+                AppChat known;
+                if (file.LastWriteTimeUtc < since) continue;
+                if (appChats.TryGetValue(file.FullName, out known) && known.Stamp == file.LastWriteTimeUtc) continue;
+                try
+                {
+                    object row = json.DeserializeObject(ReadText(file.FullName));
+                    appChats[file.FullName] = new AppChat
                     {
-                        AppChat known;
-                        if (file.LastWriteTimeUtc < since) continue;
-                        if (appChats.TryGetValue(file.FullName, out known) && known.Stamp == file.LastWriteTimeUtc) continue;
-                        try
-                        {
-                            object row = json.DeserializeObject(ReadText(file.FullName));
-                            appChats[file.FullName] = new AppChat
-                            {
-                                Stamp = file.LastWriteTimeUtc,
-                                Id = Str(row, "cliSessionId"),
-                                AppId = Str(row, "sessionId"),
-                                Title = OneLine(Str(row, "title")),
-                                FocusedAt = Num(row, "lastFocusedAt")
-                            };
-                        }
-                        catch { } // Caught mid-write: read again next time.
-                    }
+                        Stamp = file.LastWriteTimeUtc,
+                        Id = Str(row, "cliSessionId"),
+                        AppId = Str(row, "sessionId"),
+                        Title = OneLine(Str(row, "title")),
+                        FocusedAt = Num(row, "lastFocusedAt")
+                    };
+                }
+                catch { } // Caught mid-write: read again next time.
+            }
     }
 
     static Dictionary<string, string> Colors(IEnumerable<string> ids)
@@ -1494,17 +1503,18 @@ class Bar : Window
             Redraw();
             usage.Redraw();
         }));
-        // 0x800C: the window got another name, as it does when another chat is opened.
+        // 0x800C: the window got another name, as it does when another chat is opened. 0x0009: a click in Claude ended. 0x8005: something else in it has the keyboard.
         onEvent = (hook, ev, h, obj, child, thread, time) =>
         {
+            if (ev == 0x8005) { watch.Soon(); return; }
             if (obj != 0 || (ev == 0x800B || ev == 0x800C) && h != claude) return;
             // Windows calls this itself, outside the net in Main: a mistake here would end the program.
             try
             {
-                if (ev == 0x800C || ev == 0x0003) watch.Soon();
+                if (ev == 0x800C || ev == 0x0003 || ev == 0x0009) watch.Soon();
                 if (ev == 0x0003) ListenKeys(); // Before anything else can be typed in another app.
                 if (ev == 0x0003 && !IsInFront() && Win.GetForegroundWindow() != IntPtr.Zero) CloseMenus();
-                if (ev != 0x800C) Place();
+                if (ev != 0x800C && ev != 0x0009) Place();
             }
             catch (Exception) { } // The timer below does the same within half a second, inside the net.
         };
@@ -1542,7 +1552,7 @@ class Bar : Window
         heardPid = pid;
         foreach (IntPtr hook in hooks) Win.UnhookWinEvent(hook);
         hooks.Clear();
-        if (pid != 0) hooks.Add(Win.SetWinEventHook(0x800B, 0x800C, IntPtr.Zero, onEvent, pid, 0, 0));
+        if (pid != 0) foreach (uint ev in new uint[] { 0x0009, 0x8005, 0x800B, 0x800C }) hooks.Add(Win.SetWinEventHook(ev, ev, IntPtr.Zero, onEvent, pid, 0, 0));
     }
 
     /// <summary>Never takes the keyboard, and stays out of Alt+Tab.</summary>

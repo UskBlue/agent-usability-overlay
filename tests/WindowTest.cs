@@ -35,13 +35,13 @@ static class WT
             string fake = Path.Combine(dir, "fake\\claude.exe"), o = Path.Combine(dir, "follow.txt"); Directory.CreateDirectory(Path.GetDirectoryName(fake)); File.Copy(exe, fake, true); File.WriteAllText(o, "");
             File.WriteAllText(Path.Combine(dir, "linking-off"), "");
             Process f, b; Start(exe, "bar", dir, out b); Start(fake, "claude " + b.Id + " \"" + o + "\"", dir, out f);
-            try { if (!f.WaitForExit(74000)) Console.WriteLine("took too long"); } finally { if (!f.HasExited) f.Kill(); if (!b.HasExited) { b.Kill(); } else Console.WriteLine("overlay ended by itself " + b.ExitCode); }
+            try { if (!f.WaitForExit(88000)) Console.WriteLine("took too long"); } finally { if (!f.HasExited) f.Kill(); if (!b.HasExited) { b.Kill(); } else Console.WriteLine("overlay ended by itself " + b.ExitCode); }
             string all = File.ReadAllText(o) + File.ReadAllText(Path.Combine(dir, "speed.txt")); Console.Write(all);
             return all.Contains("FAIL") || !all.Contains("ok   end") || !all.Contains("moved") ? 1 : 0;
         }
         if (a[0] == "bar") {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; var bar = new Bar(); string o = Path.Combine(dir, "speed.txt"); File.WriteAllText(o, "");
-            var t0 = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(24) };
+            var t0 = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(34) };
             t0.Tick += delegate { t0.Stop(); Speed(bar, o); File.WriteAllText(Path.Combine(dir, "tried"), ""); }; t0.Start(); app.Run(); return 0; }
         log = new StreamWriter(a[2]) { AutoFlush = true };
         try { Claude(int.Parse(a[1])); } catch (Exception e) { log.WriteLine(e); }
@@ -52,7 +52,7 @@ static class WT
     static void Speed(Bar bar, string o)
     {
         var me = Process.GetCurrentProcess(); var frames = new List<double>(); var clock = Stopwatch.StartNew(); EventHandler tick = delegate { frames.Add(clock.Elapsed.TotalMilliseconds); };
-        double idle = me.TotalProcessorTime.TotalMilliseconds; Wait(4000); me.Refresh(); idle = (me.TotalProcessorTime.TotalMilliseconds - idle) / 40;
+        int looks = Watch.Looks; double idle = me.TotalProcessorTime.TotalMilliseconds; Wait(4000); me.Refresh(); idle = (me.TotalProcessorTime.TotalMilliseconds - idle) / 40;
         foreach (string name in new[] { "usage", "walk", "fresh", "my", "syncMenu", "logistics", "settings" })
         {
             var fold = (Fold)typeof(Bar).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(bar);
@@ -68,6 +68,8 @@ static class WT
             double later = open.Skip(1).Min();
             File.AppendAllText(o, (open[0] < 600 && later < 150 && view.Content == null ? "ok   " : "FAIL ") + name + " opens in " + open[0].ToString("0") + " ms, later " + later.ToString("0") + " ms, " + n / 4 + " frames, and keeps nothing once closed\n");
         }
+        // Nothing touches the icons here: the small check does, but for a whole look each 12 seconds.
+        double quiet = clock.Elapsed.TotalSeconds; looks = Watch.Looks - looks; File.AppendAllText(o, (looks <= quiet / 12 + 1 ? "ok   " : "FAIL ") + looks + " whole looks in " + quiet.ToString("0") + " quiet seconds\n");
         // Everything hidden: the dots stay, the menus hang there, and all comes back as it was.
         Func<string, object> get = n => typeof(Bar).GetField(n, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(bar);
         var menu = (MenuState)get("menu"); Func<string, Win.Rect> at = n => { Win.Rect r; Win.GetWindowRect((IntPtr)get(n), out r); return r; };
@@ -108,6 +110,8 @@ static class WT
     static void Say(bool ok, string words) { log.WriteLine((ok ? "ok   " : "FAIL ") + words); }
 
     static void Pump(double ms) { var w = Stopwatch.StartNew(); do { Msg m; while (PeekMessage(out m, IntPtr.Zero, 0, 0, 1)) DispatchMessage(ref m); Thread.Sleep(1); } while (w.Elapsed.TotalMilliseconds < ms); }
+    /// <summary>Beside this thread, which has to answer meanwhile, as Claude does.</summary>
+    static T Aside<T>(Func<T> act) { T got = default(T); Exception bad = null; var t = new Thread(() => { Win.RealPixels(); try { got = act(); } catch (Exception e) { bad = e; } }); t.Start(); while (t.IsAlive) Pump(5); if (bad != null) throw bad; return got; }
     static void Icons(int wide) { for (int i = 0; i < 2; i++) if (right[i] != IntPtr.Zero) Win.SetWindowPos(right[i], IntPtr.Zero, wide - 138 - 44 * (i + 1), 6, 32, 26, 0x14); }
 
     static void Claude(int bar)
@@ -118,6 +122,7 @@ static class WT
         top = CreateWindowEx(0, "Chrome_WidgetWin_1", "Test - Claude", 0x90060000, 100, 100, 1500, 700, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
         CreateWindowEx(0, "BUTTON", "Chat", 0x50000000, 60, 6, 60, 26, top, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
         for (int i = 0; i < 2; i++) right[i] = CreateWindowEx(0, "BUTTON", "Icon" + i, 0x50000000, 1500 - 138 - 44 * (i + 1), 6, 32, 26, top, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        IntPtr late = CreateWindowEx(0, "BUTTON", "Late", 0x40000000, 700, 6, 100, 26, top, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero); // Not shown yet.
         Pump(5000);
         var wins = new List<IntPtr>();
         Win.EnumWindows((h, l) => { uint pid; Win.GetWindowThreadProcessId(h, out pid); Win.Rect r; Win.GetWindowRect(h, out r); if (pid == bar && Win.IsWindowVisible(h) && r.R - r.L > 20 && r.T > -3000) wins.Add(h); return true; }, IntPtr.Zero);
@@ -132,6 +137,15 @@ static class WT
             bool isFine = true; for (int i = 0; i < parts.Count; i++) if (parts[i].L < f.L + 120 || parts[i].R > f.R - 138 || parts[i].R > f.R - 138 - 88 && parts[i].L < f.R - 138 - 12 || i > 0 && parts[i].L < parts[i - 1].R) isFine = false;
             Say(isFine && (wide < 1500 || parts.Count == 3), "window " + wide + " wide: " + string.Join(" ", parts.Select(r => (r.L - f.L) + "-" + (r.R - f.L))) + ", nothing over anything");
         }
+        // An icon that comes by itself, without a click or another name: the overlay makes room.
+        Win.Rect at; Win.GetWindowRect(late, out at); Func<bool> isCovered = () => wins.Any(h => { Win.Rect r; Win.GetWindowRect(h, out r); return r.T > -3000 && r.L < at.R && r.R > at.L; });
+        bool wasCovered = isCovered(); var since = Stopwatch.StartNew(); Win.SetWindowPos(late, IntPtr.Zero, 0, 0, 0, 0, 0x57); while (isCovered() && since.ElapsedMilliseconds < 6000) Pump(20);
+        Say(wasCovered && !isCovered(), "an icon that comes by itself is free after " + since.ElapsedMilliseconds + " ms");
+        // The small check tells every change of the icons, and nothing else.
+        Func<Look> look = () => { Win.Rect f; Win.GetWindowRect(top, out f); return Look.At(top, f, 1); }; Func<Look, bool> still = l => { Win.Rect f; Win.GetWindowRect(top, out f); return l.IsStill(f, 1); };
+        Look seen = Aside(look); bool same = Aside(() => still(seen)); Win.SetWindowPos(top, IntPtr.Zero, 130, 120, 0, 0, 0x15); bool moved = Aside(() => still(seen));
+        Win.SetWindowPos(late, IntPtr.Zero, 720, 6, 0, 0, 0x15); bool other = Aside(() => still(seen)); Win.SetWindowPos(late, IntPtr.Zero, 0, 0, 0, 0, 0x97); bool gone = Aside(() => still(seen)); seen = Aside(look); bool again = Aside(() => still(seen)); Win.SetWindowPos(late, IntPtr.Zero, 700, 6, 0, 0, 0x55); bool come = Aside(() => still(seen)); Win.SetWindowPos(late, IntPtr.Zero, 0, 0, 0, 0, 0x97);
+        Say(same && moved && again && !other && !gone && !come && !new Look().IsStill(at, 1), "the small check: the same " + same + moved + again + ", changed " + !other + !gone + !come); Pump(4500);
         // Moved, not resized.
         Run(wins, "moved   ", i => Win.SetWindowPos(top, IntPtr.Zero, 100 + i * 5, 100 + i * 2, 0, 0, 0x15));
         for (int i = 0; i < 90 && !File.Exists("tried"); i++) Pump(500); // Meanwhile the overlay tries its own menus.
