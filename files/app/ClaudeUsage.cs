@@ -209,6 +209,41 @@ class Reader
         tally.Replies[id] = new KeyValuePair<DateTime, long>(at.Value, tokens);
     }
 
+    /// <summary>A word to look for in bytes, and how far to move on when a byte is not its last one.</summary>
+    internal class Word
+    {
+        readonly byte[] word;
+        readonly int[] skips = new int[256];
+        public Word(string s)
+        {
+            word = Encoding.ASCII.GetBytes(s);
+            for (int i = 0; i < 256; i++) skips[i] = word.Length;
+            for (int i = 0; i < word.Length - 1; i++) skips[word[i]] = word.Length - 1 - i;
+        }
+        public int Length { get { return word.Length; } }
+        public bool IsIn(byte[] bytes, int from, int to)
+        {
+            int last = word.Length - 1;
+            for (int at = from + last; at < to; at += skips[bytes[at]])
+            {
+                int i = last;
+                while (i >= 0 && bytes[at - last + i] == word[i]) i--;
+                if (i < 0) return true;
+            }
+            return false;
+        }
+    }
+    static readonly Word Assistant = new Word("\"type\":\"assistant\""), Usage = new Word("\"usage\""), User = new Word("\"type\":\"user\""), ToolResult = new Word("\"type\":\"tool_result\""),
+        UseResult = new Word("\"toolUseResult\":{"), Patch = new Word("\"structuredPatch\""), Named = new Word("{\"type\":\"custom-title\"");
+
+    /// <summary>Whether CountLine has a use for a line, told from its bytes. Most lines are long and hold nothing to count: made into text first, they would take hundreds of MB.</summary>
+    static bool IsNeeded(byte[] bytes, int from, int to)
+    {
+        if (Named.IsIn(bytes, from, Math.Min(to, from + Named.Length)) || Assistant.IsIn(bytes, from, to) && Usage.IsIn(bytes, from, to)) return true;
+        if (User.IsIn(bytes, from, to) && !ToolResult.IsIn(bytes, from, to)) return true;
+        return UseResult.IsIn(bytes, from, to) && Patch.IsIn(bytes, from, to);
+    }
+
     /// <summary>A file that can't be read now keeps its last count, and does not stop the others.</summary>
     Tally Count(FileInfo file)
     {
@@ -247,10 +282,9 @@ class Reader
                 for (int from = 0, to; from <= end; from = to + 1)
                 {
                     to = Array.IndexOf(bytes, (byte)'\n', from);
-                    if (to > from) CountLine(tally, Encoding.UTF8.GetString(bytes, from, to - from));
+                    if (to > from && IsNeeded(bytes, from, to)) CountLine(tally, Encoding.UTF8.GetString(bytes, from, to - from));
                 }
                 tally.Offset += end + 1;
-                bytes = piece;
             }
         }
         return tally;
@@ -1421,6 +1455,8 @@ class Bar : Window
     {
         // Without the graphics card: for these few small windows it would take some 80 MB of memory, and it is no faster.
         RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+        // Clearing memory beside the program's own work takes 3 MB more, and with this little to clear nobody notices it.
+        System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.Batch;
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false; ShowActivated = false; SizeToContent = SizeToContent.WidthAndHeight; Left = -4000; Top = -4000;
         WindowStartupLocation = WindowStartupLocation.Manual; UseLayoutRounding = true; Title = "Claude usage";
@@ -1605,8 +1641,9 @@ class Bar : Window
         {
             Snapshot next = null;
             try { next = reader.Read(); } catch (Exception) { } // Tried again in a few seconds.
-            // The first read goes through every chat. What that took is given back once.
-            if (!isTidied) { isTidied = true; GC.Collect(2, GCCollectionMode.Forced, true, true); }
+            // The first read goes through every chat, and what that took is given back at once. A later one leaves half a MB,
+            // which .NET by itself would let pile up to many MB. Clearing that takes under a millisecond.
+            if (!isTidied) { isTidied = true; GC.Collect(2, GCCollectionMode.Forced, true, true); } else GC.Collect(1);
             Dispatcher.BeginInvoke((Action)delegate
             {
                 isReading = false;
