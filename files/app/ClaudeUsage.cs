@@ -1482,7 +1482,6 @@ class Fold
         win.Content = view;
         win.Deactivated += delegate { Close(); };
         front.Tick += delegate { TakeKeyboard(); };
-        settle.Tick += delegate { settle.Stop(); if (IsOpen != isWanted) Toggle(); };
         win.KeyDown += (s, e) => { if (e.Key == Key.Escape) Close(); };
     }
 
@@ -1494,32 +1493,31 @@ class Fold
     /// <summary>Goes along when its button moves.</summary>
     public void Follow() { if (win.IsVisible) Place(); }
     public IntPtr Handle { get { return new WindowInteropHelper(win).Handle; } }
-    public void Close() { settle.Stop(); if (!win.IsVisible) return; front.Stop(); Keyboard.ClearFocus(); win.Hide(); view.Content = null; onChange(); } // Drawn anew when it opens, so nothing is kept.
+    public void Close() { isPending = false; if (!win.IsVisible) return; front.Stop(); Keyboard.ClearFocus(); win.Hide(); view.Content = null; onChange(); } // Drawn anew when it opens, so nothing is kept.
     public void Redraw() { if (win.IsVisible) { view.Content = draw(); Place(); } }
     /// <summary>When the mouse button was let go, as Windows tells it: a click that had to wait is known by it.</summary>
     internal static int ClickedAt;
-    const int Quick = 200;
-    static Fold settling;
-    readonly DispatcherTimer settle = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(Quick) };
+    static Fold clicked;
     int? lastClick;
-    bool isWanted;
+    bool isWanted, isPending, isQuick;
 
     /// <summary>
-    /// A click on its button. The first one counts at once. Quick ones after it, and ones that had to wait, only turn what is wanted, and that is
-    /// done once they stop: each opening takes time, and they would pile up and go on long after the last click.
+    /// A click on its button. Each one counts at once, also quick ones. Where opening takes longer than the time between clicks, they have to wait:
+    /// those only turn what is wanted, and that is done once for all of them. Else they would go on long after the last click.
     /// </summary>
     public void Click()
     {
         int at = ClickedAt;
-        bool isQuick = lastClick != null && unchecked(at - lastClick.Value) < Quick || unchecked(Environment.TickCount - at) > Quick;
+        isQuick = lastClick != null && unchecked(at - lastClick.Value) < 400;
         lastClick = at;
-        if (settling != null && settling != this) settling.settle.Stop();
-        settling = this;
-        if (!isQuick && !settle.IsEnabled) { Toggle(); return; }
-        if (!settle.IsEnabled) isWanted = IsOpen;
-        isWanted = !isWanted;
-        settle.Stop(); settle.Start();
-        if (front.IsEnabled) { front.Stop(); front.Start(); }
+        if (clicked != null && clicked != this) clicked.isPending = false;
+        clicked = this;
+        if (isPending) { isWanted = !isWanted; return; }
+        if (unchecked(Environment.TickCount - at) < 60) { Toggle(); return; }
+        isWanted = !IsOpen;
+        isPending = true;
+        // After all clicks that are waiting now.
+        win.Dispatcher.BeginInvoke((Action)delegate { if (!isPending) return; isPending = false; if (IsOpen != isWanted) Toggle(); }, DispatcherPriority.Background);
     }
 
     /// <summary>
@@ -1541,7 +1539,8 @@ class Fold
         win.ShowActivated = isNow;
         win.Show();
         Place();
-        Draw.Unfold(content);
+        if (!isQuick) Draw.Unfold(content); // In quick clicks the motion would only take time from the next one.
+        isQuick = false;
         if (isNow) Front(win); else if (isAsked) front.Start();
         if (before != null) before.Close(); // One that never had the keyboard does not hear that it lost it.
         onChange();
