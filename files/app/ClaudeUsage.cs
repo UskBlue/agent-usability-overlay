@@ -233,6 +233,21 @@ class Reader
             return false;
         }
     }
+    const int Big = 85000; // From this many bytes on, .NET keeps a block among the big ones.
+    /// <summary>About how many bytes of big blocks were used and let go of since the last tidying.</summary>
+    long loose = long.MaxValue / 2;
+    /// <summary>
+    /// Clears up after a read, or .NET would let it pile up to many MB: the small things each time, which takes under a millisecond.
+    /// The big blocks go when there are enough: after the first read, which goes through every chat, and later after long lines and files.
+    /// </summary>
+    public void Tidy()
+    {
+        if (loose < 1024 * 1024) { GC.Collect(1); return; }
+        loose = 0;
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(2, GCCollectionMode.Forced, true, true);
+    }
+
     static readonly Word Assistant = new Word("\"type\":\"assistant\""), Usage = new Word("\"usage\""), User = new Word("\"type\":\"user\""), ToolResult = new Word("\"type\":\"tool_result\""),
         UseResult = new Word("\"toolUseResult\":{"), Patch = new Word("\"structuredPatch\""), Named = new Word("{\"type\":\"custom-title\"");
 
@@ -275,14 +290,14 @@ class Reader
                 if (end < 0)
                 {
                     if (got < bytes.Length) break; // A line still being written.
-                    if (got < Chunk) bytes = new byte[got * 2]; // A line longer than the piece.
+                    if (got < Chunk) { bytes = new byte[got * 2]; loose += got * 2; } // A line longer than the piece.
                     else tally.Offset += got;
                     continue;
                 }
                 for (int from = 0, to; from <= end; from = to + 1)
                 {
                     to = Array.IndexOf(bytes, (byte)'\n', from);
-                    if (to > from && IsNeeded(bytes, from, to)) CountLine(tally, Encoding.UTF8.GetString(bytes, from, to - from));
+                    if (to > from && IsNeeded(bytes, from, to)) { if ((to - from) * 2 >= Big) loose += (to - from) * 2; CountLine(tally, Encoding.UTF8.GetString(bytes, from, to - from)); }
                 }
                 tally.Offset += end + 1;
             }
@@ -316,6 +331,7 @@ class Reader
                 if (appChats.TryGetValue(file.FullName, out known) && known.Stamp == file.LastWriteTimeUtc) continue;
                 try
                 {
+                    if (file.Length * 2 >= Big) loose += file.Length * 4; // As it is read, and as one text.
                     object row = json.DeserializeObject(ReadText(file.FullName));
                     appChats[file.FullName] = new AppChat
                     {
@@ -1419,7 +1435,7 @@ class Bar : Window
     /// <summary>The program it closes with. Another name is only for checking.</summary>
     public static string With = "claude";
     bool isSending;
-    bool isTidied, isShown, isReading, isCompact, isRightCompact;
+    bool isShown, isReading, isCompact, isRightCompact;
     double fullWidth, fullRight;
     int lastWide;
     uint heardPid;
@@ -1455,8 +1471,6 @@ class Bar : Window
     {
         // Without the graphics card: for these few small windows it would take some 80 MB of memory, and it is no faster.
         RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
-        // Clearing memory beside the program's own work takes 3 MB more, and with this little to clear nobody notices it.
-        System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.Batch;
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false; ShowActivated = false; SizeToContent = SizeToContent.WidthAndHeight; Left = -4000; Top = -4000;
         WindowStartupLocation = WindowStartupLocation.Manual; UseLayoutRounding = true; Title = "Claude usage";
@@ -1641,9 +1655,7 @@ class Bar : Window
         {
             Snapshot next = null;
             try { next = reader.Read(); } catch (Exception) { } // Tried again in a few seconds.
-            // The first read goes through every chat, and what that took is given back at once. A later one leaves half a MB,
-            // which .NET by itself would let pile up to many MB. Clearing that takes under a millisecond.
-            if (!isTidied) { isTidied = true; GC.Collect(2, GCCollectionMode.Forced, true, true); } else GC.Collect(1);
+            reader.Tidy();
             Dispatcher.BeginInvoke((Action)delegate
             {
                 isReading = false;
