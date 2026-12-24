@@ -101,6 +101,19 @@ static class WT
         hands.Editing = new OwnButton(); hands.Draft = new OwnButton { Name = "half" }; ((Fold)get("walk")).Close(); Wait(1200);
         isKept &= (string)get("syncSays") == "Updating..."; hands.Editing = null; Wait(1300);
         say(isKept && (string)get("syncSays") == "Close and open me", "an update waits for an open menu and a half made button, then goes on"); put("syncSays", "");
+        // Words of a second press are not wiped by the first one's clock.
+        var sayOwn = typeof(Bar).GetMethod("SayOwn", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        sayOwn.Invoke(bar, new object[] { "Sent to Claude", true }); Wait(2500); sayOwn.Invoke(bar, new object[] { "Sending...", false }); Wait(2000);
+        say((string)get("ownSays") == "Sending...", "a second press keeps its words"); sayOwn.Invoke(bar, new object[] { "", false });
+        put("newSays", "Writing..."); bool isHeld = bar.HoldsUp; put("newSays", ""); say(isHeld && !bar.HoldsUp, "holds up a log off only while files are written");
+        // Too narrow for all words. Two buttons hidden while something is said: the words of the others come back after it.
+        Func<bool> bare = () => (bool)get("isCompact");
+        for (int i = 0; i < 3; i++) hands.Choices.Own.Add(new OwnButton { Name = "A rather long name " + i, Text = "x" }); hands.Changed(); Wait(900); bool isNarrow = bare();
+        hands.Choices.Own.Clear(); hands.Changed(); Wait(900); say(isNarrow && !bare(), "own buttons taken away: the words of the others come back");
+        hands.Choices.Own.Add(new OwnButton { Name = "A rather long name", Text = "x" }); for (int i = 0; i < 2; i++) hands.Choices.Own.Add(new OwnButton { Name = "Another long name " + i, Text = "x" }); hands.Changed(); Wait(900);
+        isNarrow = bare(); sayOwn.Invoke(bar, new object[] { "Sending...", false }); hands.Choices.Own.Clear(); hands.Changed(); Wait(900); sayOwn.Invoke(bar, new object[] { "", false }); Wait(900);
+        say(isNarrow && !bare(), "the same while something was said");
+        say(((System.Windows.Controls.ContextMenu)((Window)get("left")).ContextMenu) != null, "the dots can close the overlay too");
         // A real drag, in and out of the bar again and again: milliseconds, the pointer's place, and 1 where Windows was seen to draw the window small.
         int[] drag = { 0,100,0, 83,330,0, 174,300,0, 248,155,0, 329,70,0, 403,25,0, 642,20,0, 730,0,0, 797,0,0, 855,0,0, 920,0,0, 980,5,0, 1047,20,0, 1123,55,1, 1179,70,1, 1246,75,1, 1372,70,1, 1430,70,1, 1497,70,1, 1570,65,1, 1628,65,1, 1880,70,1, 1964,105,1, 2040,215,0, 2097,245,0, 2162,250,0, 2220,255,0, 2597,250,0, 2678,240,0, 2753,100,0, 2830,30,0, 2916,10,0, 2982,0,0, 3041,0,0, 3170,0,0, 3248,5,0, 3314,50,1, 3373,70,1, 3438,80,1, 3522,85,1, 3645,80,1, 4479,85,1, 4550,110,1, 4615,140,0, 4688,170,0, 4754,185,0, 5188,180,0, 5255,175,0, 5313,155,0, 5382,25,0, 5440,0,0, 5509,0,0, 5572,0,0, 5629,0,0, 5697,0,0, 5755,15,0, 5824,95,1, 5882,135,0, 5946,135,0, 6071,130,0, 6143,115,0, 6215,95,1, 6273,90,1, 6340,90,0, 6654,95,0, 6713,100,0, 9331,120,1, 9399,140,0, 9470,140,0, 9537,135,0, 9596,120,0, 9722,125,0, 9846,130,0, 9911,135,0, 10047,110,0, 10113,50,1, 10181,35,1, 10313,35,0, 10379,40,0, 10437,45,0, 10505,55,0, 10578,60,0, 10704,65,0, 10763,70,0, 10820,80,0, 10887,85,0, 10946,90,0, 11071,95,0, 11140,170,0, 11207,215,0, 11337,200,0, 11404,155,0, 11462,120,0, 11531,100,1, 11607,95,1, 11746,100,1, 11823,110,1, 11882,115,0, 12003,120,0, 12129,115,0, 12198,100,1, 12256,85,1, 12323,80,1, 12379,85,1, 12446,90,1, 12504,95,1, 12571,100,1, 12629,105,1, 12699,120,0, 12771,130,0, 12895,125,0, 12964,95,1, 13040,80,1, 13228,85,1, 14236,90,1, 15862,95,1 };
         var snap = new SnapBar(); int small = 0, missed = 0, normal = 0, gone = 0;

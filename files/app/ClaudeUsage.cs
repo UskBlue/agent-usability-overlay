@@ -1294,7 +1294,7 @@ class Fold
 
     /// <summary>Where it hangs while its own button is hidden.</summary>
     public FrameworkElement Other;
-    FrameworkElement At { get { return Other == null || anchor.Visibility == Visibility.Visible ? anchor : Other; } }
+    public FrameworkElement At { get { return Other == null || anchor.Visibility == Visibility.Visible ? anchor : Other; } }
 
     public bool IsOpen { get { return win.IsVisible; } }
     /// <summary>Goes along when its button moves.</summary>
@@ -1363,7 +1363,9 @@ class Bar : Window
     string pillKey, walkSays = "", newSays = "", saveSays = "", ownSays = "", syncSays = "";
     /// <summary>The program it closes with. Another name is only for checking.</summary>
     public static string With = "claude";
-    bool isSending, isAlone, isQuitting;
+    bool isSending, isAlone, isQuitting, isLeftBare, isReplaced;
+    int ownTurn;
+    string middleParts = "", measuredParts = "";
     bool isTidied, isShown, isReading, isCompact, isRightCompact;
     double fullWidth, fullRight;
     int lastWide;
@@ -1484,7 +1486,7 @@ class Bar : Window
         quit.Click += delegate { Quit(); };
         var share = new MenuItem { Header = "My PCs" };
         share.Click += delegate { ShowPcs(); };
-        ContextMenu = new ContextMenu { Items = { share, quit } };
+        left.ContextMenu = ContextMenu = new ContextMenu { Items = { share, quit } }; // Also at the dots, as all the others can be hidden.
         reader.Link = new Link(Link.FromTailscale, Link.Port, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "linking-off"));
         reader.Link.Start();
         reader.Pcs = new Pcs(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "pcs.json"));
@@ -1611,7 +1613,9 @@ class Bar : Window
         Theme theme = Theme.Current();
         bool isLit = usageSpot.IsMouseOver || usage.IsOpen;
         int shared = shot.Files.Count(f => f.Chats.Count > 1);
-        string key = string.Join("|", Draw.PillKey(shot, isLit, usage.IsOpen), theme.Text, shared, logisticsSpot.IsMouseOver, logistics.IsOpen, walkSpot.IsMouseOver, walkArrow.IsMouseOver,
+        if (says == "" && syncSays == "") isLeftBare = false;
+        middleParts = string.Join("/", bar.Hidden) + "|" + string.Join("/", bar.Own.Take(ownSpots.Length).Select(o => o.Name));
+        string key = string.Join("|", isLeftBare, Draw.PillKey(shot, isLit, usage.IsOpen), theme.Text, shared, logisticsSpot.IsMouseOver, logistics.IsOpen, walkSpot.IsMouseOver, walkArrow.IsMouseOver,
             walk.IsOpen, newSpot.IsMouseOver, newArrow.IsMouseOver, fresh.IsOpen, walkSays, newSays, isCompact, isRightCompact, menu.Choices.Count, Here == null ? "" : Here.Title + Here.CanTakePrompts,
             saveSays, ownSays, syncSays, saveSpot.IsMouseOver, saveArrow.IsMouseOver, saves.IsOpen, moreSpot.IsMouseOver, my.IsOpen, syncSpot.IsMouseOver, syncArrow.IsMouseOver, syncMenu.IsOpen, menu.HasNew, dotSpot.IsMouseOver, settings.IsOpen, string.Join("/", bar.Hidden), says,
             string.Join("/", ownSpots.Select(o => o.IsMouseOver)), string.Join("/", menu.Choices.Own.Take(ownSpots.Length).Select(o => o.Icon + o.Name + o.Text)));
@@ -1644,10 +1648,10 @@ class Bar : Window
         }
         moreSpot.Child = Menus.Whole(Menus.Glyph("\uE710", theme.Text, 12), isCompact ? "" : ownSays, theme, moreSpot.IsMouseOver || my.IsOpen);
         moreSpot.ToolTip = my.IsOpen ? null : "My overlay buttons and keys";
-        syncSpot.Child = Menus.MainPart(Menus.SyncIcon(menu.HasNew, theme), syncSays, theme, syncSpot.IsMouseOver);
+        syncSpot.Child = Menus.MainPart(Menus.SyncIcon(menu.HasNew, theme), isLeftBare ? "" : syncSays, theme, syncSpot.IsMouseOver);
         syncArrow.Child = Menus.ArrowPart(theme, syncArrow.IsMouseOver, syncMenu.IsOpen);
-        dotSpot.Child = Menus.Whole(Menus.SettingsIcon(menu.HasNew && !bar.Shows("Sync"), theme), says, theme, dotSpot.IsMouseOver || settings.IsOpen);
-        dotSpot.ToolTip = settings.IsOpen ? null : "Overlay settings";
+        dotSpot.Child = Menus.Whole(Menus.SettingsIcon(menu.HasNew && !bar.Shows("Sync"), theme), isLeftBare ? "" : says, theme, dotSpot.IsMouseOver || settings.IsOpen);
+        dotSpot.ToolTip = settings.IsOpen ? null : isLeftBare && says != "" ? says : "Overlay settings";
         syncSpot.ToolTip = Here == null || Sync.Parse(sync.UrlFor(Here.Folder)) == null ? menu.HasNew ? "The latest version of the overlay is ready. Click to update" : "Get the latest version of the overlay" : "Get the newest version of this project from GitHub";
     }
 
@@ -1662,7 +1666,7 @@ class Bar : Window
     void SayNew(string words, bool isLast) { newSays = words; Redraw(); if (isLast) After(4, delegate { newSays = ""; Redraw(); }); }
 
     void SaySave(string words, bool isLast) { saveSays = words; Redraw(); if (isLast) After(5, delegate { saveSays = ""; Redraw(); }); }
-    void SayOwn(string words, bool isLast) { ownSays = words; Redraw(); if (isLast) After(4, delegate { ownSays = ""; Redraw(); }); }
+    void SayOwn(string words, bool isLast) { int turn = ++ownTurn; ownSays = words; Redraw(); if (isLast) After(4, delegate { if (turn != ownTurn) return; ownSays = ""; Redraw(); }); } // Another button can be pressed while the last words still show.
     public void SaySync(string words, bool isLast) { syncSays = words; Redraw(); if (isLast) After(5, delegate { syncSays = ""; Redraw(); }); }
 
     IntPtr OnMessage(IntPtr h, int message, IntPtr w, IntPtr l, ref bool isDone)
@@ -1731,7 +1735,7 @@ class Bar : Window
 
     void StartSave()
     {
-        if (saveSays != "") return;
+        if (saveSays != "" || IsBusy) return; // Not in the middle of a Sync, or the copy would be half old and half new.
         Chat here = Here;
         if (here == null || string.IsNullOrEmpty(here.Folder)) { SaySave("Open a Code chat first", true); return; }
         SaySave("Saving...", false);
@@ -1844,18 +1848,21 @@ class Bar : Window
     /// <summary>Files are being written: a save point, a note, a project from GitHub or a new version.</summary>
     bool IsWriting { get { return saveSays != "" || newSays != "" || syncSays != ""; } }
 
+    /// <summary>Windows wants to log off or shut down: it waits only while files are really being written.</summary>
+    public bool HoldsUp { get { return saveSays != "" || newSays != "" || syncSays != "" && !isReplaced; } }
+
     /// <summary>Closes, once no file can be left half written.</summary>
-    void Quit() { isQuitting = true; if (IsWriting) After(1, Quit); else Application.Current.Shutdown(); }
+    void Quit() { isQuitting = true; if (IsWriting || isSending) After(1, Quit); else Application.Current.Shutdown(); }
 
     /// <summary>Starts the new version once nothing is being saved or sent, and no menu is open. A half made button is waited for at most ten minutes.</summary>
-    void Restart() { Restart(0); }
+    void Restart() { isReplaced = true; Restart(0); }
     void Restart(int waited)
     {
         bool isEnding = isQuitting || isAlone;
         if (saveSays != "" || newSays != "" || isSending || !isEnding && IsInHand(false) && !(waited > 600 && !my.IsOpen)) { After(1, () => Restart(waited + 1)); return; }
         if (isEnding) { Application.Current.Shutdown(); return; } // The new version is in place, and starts the next time.
         try { Update.StartNew(AppFolder); }
-        catch (System.ComponentModel.Win32Exception) { SaySync(Update.PutBack(AppFolder) ? "Didn't work" : "Close and open me", true); return; }
+        catch (System.ComponentModel.Win32Exception) { isReplaced = false; SaySync(Update.PutBack(AppFolder) ? "Didn't work" : "Close and open me", true); return; }
         Application.Current.Shutdown();
     }
 
@@ -2009,7 +2016,7 @@ class Bar : Window
         bool isEmpty = !menu.Choices.Shows("Logistics") && !menu.Choices.Shows("Usage");
         int? at = isEmpty ? null : Span.Fit(taken, from, to, width, to - width, gap);
         // No room at all: out of sight, as it must not cover the app's own buttons.
-        if (at == null && !isEmpty) { logistics.Close(); usage.Close(); }
+        if (at == null && !isEmpty) foreach (Fold f in new[] { logistics, usage }) if (f.At != dotSpot) f.Close(); // One whose button is hidden hangs at the dots.
         if (Put(handle, claude, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - (mine.B - mine.T) / 2)) { logistics.Follow(); usage.Follow(); }
 
         if (at != null) taken.Add(new Span(at.Value - gap, at.Value + width + gap));
@@ -2019,12 +2026,25 @@ class Bar : Window
         mine = Win.RealRect(leftHandle);
         width = mine.R - mine.L;
         at = Span.Fit(taken, px(286), to, width, px(286), gap);
-        if (at == null) { syncMenu.Close(); settings.Close(); }
+        if (at == null && !isLeftBare && dotSpot.IsVisible)
+        {
+            // Without its words it may still fit. With no words shown this changes nothing.
+            isLeftBare = true; Redraw(); left.UpdateLayout();
+            mine = Win.RealRect(leftHandle);
+            width = mine.R - mine.L;
+            at = Span.Fit(taken, px(286), to, width, px(286), gap);
+        }
+        if (at == null) { foreach (Fold f in new[] { logistics, usage, walk, fresh, saves, my, syncMenu, settings }) if (f == syncMenu || f == settings || f.At == dotSpot) f.Close(); }
         else taken.Add(new Span(at.Value - gap, at.Value + width + gap));
         if (Put(leftHandle, middle.IsVisible ? middleHandle : handle, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - (mine.B - mine.T) / 2)) foreach (Fold f in new[] { logistics, usage, walk, fresh, saves, my, syncMenu, settings }) f.Follow();
 
         row = (FrameworkElement)middle.Content;
         bool isSaying = walkSays != "" || newSays != "" || saveSays != "" || ownSays != "";
+        if (measuredParts != middleParts && !isSaying)
+        {
+            measuredParts = middleParts; // Other buttons than before: measured with their words again.
+            if (isCompact) { isCompact = false; Redraw(); middle.UpdateLayout(); }
+        }
         if (!isCompact && !isSaying && row.ActualWidth > 0) fullWidth = row.ActualWidth;
         isTight = Span.Fit(taken, from, to, px(fullWidth), (wide - px(fullWidth)) / 2, gap) == null
             || isSaying && (isCompact || Span.Fit(taken, from, to, px(row.ActualWidth), (wide - px(row.ActualWidth)) / 2, gap) == null); // Longer words may not push all the buttons away.
@@ -2149,6 +2169,7 @@ static class Program
             };
             var bar = new Bar();
             new WindowInteropHelper(bar).EnsureHandle();
+            app.SessionEnding += (from, e) => { e.Cancel = bar.HoldsUp; };
             if (isUpdated) bar.SaySync("Updated", true);
             // For checking: opens each panel by itself, one after the other.
             if (args.Length == 1 && args[0] == "--try")

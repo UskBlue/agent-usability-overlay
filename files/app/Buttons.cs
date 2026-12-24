@@ -35,7 +35,7 @@ static class Settings
     public static object Read(string file)
     {
         foreach (string each in new[] { file, file + ".old" })
-            for (int turn = 0; turn < 5; turn++)
+            for (int turn = 0; turn < (each == file ? 30 : 5); turn++) // Waits rather long for the first: the one before it would lose what was changed last.
                 try
                 {
                     var map = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.DeserializeObject(File.ReadAllText(each)) as Dictionary<string, object>;
