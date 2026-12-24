@@ -109,7 +109,7 @@ static class WT
         // Sync with another project's link: the choice shows in the open menu, nothing is written before it, and only what is on after it.
         string shop = Path.Combine(Path.GetDirectoryName(o), "Shop"); Directory.CreateDirectory(shop); int fetched = 0;
         Bar.Fetch = q => { fetched++; var m = new MemoryStream(); using (var z = new System.IO.Compression.ZipArchive(m, System.IO.Compression.ZipArchiveMode.Create, true)) foreach (string f in new[] { "x/index.html", "x/.claude/skills/deploy/SKILL.md" }) using (var s = z.CreateEntry(f).Open()) s.WriteByte(65); return m.ToArray(); };
-        Action here = () => put("shot", new Snapshot { Chats = { new Chat { Title = "Shop", Folder = shop, IsOpen = true } } }); Func<string[]> came = () => Directory.GetFiles(shop, "*", SearchOption.AllDirectories);
+        Action here = () => put("shot", new Snapshot { Chats = { new Chat { Title = "Shop", Color = "#4C8DF6", Folder = shop, IsOpen = true } } }); Func<string[]> came = () => Directory.GetFiles(shop, "*", SearchOption.AllDirectories);
         var sync = (Sync)get("sync"); var sheet = (Fold)get("syncMenu"); hands.IsOnPcs = false; put("syncSays", ""); here(); sync.SetUrl(shop, "https://github.com/someone/shop");
         sheet.Toggle(false); hands.RunSync(false, shop); Wait(700); here();
         say(sheet.IsOpen && hands.HasChoice(shop, "https://github.com/someone/shop") && came().Length == 0 && (string)get("syncSays") == "", "another project's link: Sync asks what to take and writes nothing");
