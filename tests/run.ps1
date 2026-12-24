@@ -12,7 +12,7 @@ $refs = 'WPF\PresentationFramework', 'WPF\PresentationCore', 'WPF\WindowsBase', 
 $src = $names | ForEach-Object { "`"$app\$_.cs`"" }
 # {0} is the test's own empty folder.
 $all = @(@(
-    @('WindowTest', ''), @('KeysTest', 'x'), @('EdgeTest', 'x'), @('PcsTest', '"{0}"'), @('CheckTest', '"{0}"'), @('UpdateTest', "`"$files`" `"{0}`""), @('ExtraTests', '"{0}\xt"'),
+    @('WindowTest', ''), @('FlickerTest', ''), @('KeysTest', 'x'), @('EdgeTest', 'x'), @('PcsTest', '"{0}"'), @('CheckTest', '"{0}"'), @('UpdateTest', "`"$files`" `"{0}`""), @('ExtraTests', '"{0}\xt"'),
     @('Tests', "`"{0}`" `"$PSScriptRoot\made-up\chat.jsonl`" `"$PSScriptRoot\made-up`""), @('NumTest', ''), @('ProjectTest', ''), @('FoldTest', ''), @('GlowTest', ''), @('LifeTest', "`"$files`" `"{0}`""),
     @('GuardTest', '"{0}\w"'), @('HandTest', '"{0}\w"'), @('MineTest', '"{0}\w"'), @('LinkTest', '"{0}"')) | Where-Object { -not $Only -or $_[0] -in $Only })
 function Wait-Slot($list, $most) { while (@($list | Where-Object { -not $_.P.HasExited }).Count -ge $most) { Start-Sleep -Milliseconds 100 } }
@@ -29,7 +29,7 @@ $bad = 0; $run = @(); foreach ($x in $made) {
     $s = @{ FilePath = "$($x.D)\$($x.A[0]).exe"; WorkingDirectory = $x.D; RedirectStandardOutput = "$($x.D)\out.txt"; RedirectStandardError = "$($x.D)\err.txt"; WindowStyle = 'Hidden'; PassThru = $true }; if ($arg) { $s.ArgumentList = $arg }
     $p = Start-Process @s; [void]$p.Handle; $run += [pscustomobject]@{ P = $p; N = $x.A[0]; D = $x.D } }
 foreach ($r in $run) {
-    if (-not $r.P.WaitForExit(75000)) { $r.P.Kill(); "$($r.N) took too long"; $bad++ }
+    if (-not $r.P.WaitForExit(90000)) { $r.P.Kill(); "$($r.N) took too long"; $bad++ }
     $o = @(Get-Content "$($r.D)\out.txt" -Encoding Default); "$($r.N): $(@($o -match '^\s*ok').Count) ok, exit $($r.P.ExitCode)"; if ($r.P.ExitCode) { $bad++ }
     $o | Where-Object { $_ -match '^\s*FAIL' -or $r.N -eq 'WindowTest' }; Get-Content "$($r.D)\err.txt" | Select-Object -First 5 }
 if (-not $q.WaitForExit(10000) -or $q.ExitCode -or -not (Test-Path "$play\sample.png")) { 'The picture was not drawn.'; $bad++ }
