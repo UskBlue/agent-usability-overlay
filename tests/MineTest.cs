@@ -26,7 +26,7 @@ static class MineT {
   Is(Keys.IsTyping(new uint[]{3,0x45},sv)&&Keys.IsTyping(new uint[]{3,0x32},sv)&&!Keys.IsTyping(new uint[]{3,0x47},sv)&&!Keys.IsTyping(new uint[]{6,0x45},sv),"Swedish: AltGr+E and 2 type signs, G does not, Ctrl+Shift+E does not");
   Is(Keys.Actions.All(k=>!Keys.IsTyping(Keys.Parse(new Keys(null).Chosen[k]),sv)),"Swedish: all first keys are free");
   var many=new Snapshot();for(int i=0;i<40;i++)many.Chats.Add(new Chat{Id=""+i,Title="Chat "+i,Color="#4C8DF6"});
-  var st=new PanelState{ShowAll=true}; Func<ScrollViewer> draw=()=>{var u=Draw.Panel(many,Th(true),st);u.Measure(new Size(9999,9999));u.Arrange(new Rect(u.DesiredSize));u.UpdateLayout();return Find(u);};
+  var st=new PanelState{Unfolded={"|?"}}; Func<ScrollViewer> draw=()=>{var u=Draw.Panel(many,Th(true),st);u.Measure(new Size(9999,9999));u.Arrange(new Rect(u.DesiredSize));u.UpdateLayout();return Find(u);};
   var v=draw();v.ScrollToVerticalOffset(120);v.UpdateLayout();v.Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,(Action)delegate{});v=draw();v.Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,(Action)delegate{});
   Is(v.VerticalOffset==120&&st.Scrolled==120,"usage list stays where it was scrolled: "+v.VerticalOffset);
   return Pics(a,dir);
@@ -51,10 +51,10 @@ static class MineT {
    add(Menus.MyPcs(new MenuState{IsOnPcs=true,Choices=c,PcWords=L},new Pcs("",W+W,System.Net.IPAddress.Loopback,0,0),null,"192.168.111.200 or 192.168.222.200",th));
    var shot=new Snapshot{LimitsAt=DateTime.UtcNow}; shot.Limits.Add(new Limit{Kind="five_hour",Percent=62,ResetsAt=DateTime.UtcNow.AddHours(2)});shot.Limits.Add(new Limit{Kind="seven_day",Percent=92,ResetsAt=DateTime.UtcNow.AddDays(3)});
    foreach(string col in new[]{"#D1A12A","#4C8DF6","#3FAF6C","#E0609B"})shot.Chats.Add(new Chat{Id=col,AppId="x",Title=L,Color=col,Percent=100,Tokens=999400000,TotalTokens=99999000000,WindowTokens=1,Doing={L},IsWaiting=col=="#D1A12A"});
-   add(Draw.Panel(shot,th,new PanelState()));
+   add(Draw.Panel(shot,th,new PanelState{Unfolded={"|?"}}));
    Pic(wrap,Path.Combine(dir,dark?"dark.png":"light.png"),dark?"#1B1B1B":"#F0F0EC");
    var many=new Snapshot();for(int i=0;i<40;i++)many.Chats.Add(new Chat{Id=""+i,Title="Chat "+i,Color="#4C8DF6",Doing={"x"}});
-   var pan=Draw.Panel(many,th,new PanelState{ShowAll=true});pan.Measure(new Size(9999,99999));Console.WriteLine("     usage panel with 40 chats, all shown: "+pan.DesiredSize.Height+" high");
+   var pan=Draw.Panel(many,th,new PanelState{Unfolded={"|?"}});pan.Measure(new Size(9999,99999));Console.WriteLine("     usage panel with 40 chats, all shown: "+pan.DesiredSize.Height+" high");
   }
   Console.WriteLine(bad==0?"all ok":bad+" failed");return bad;}
 }
