@@ -45,7 +45,7 @@
 
 `crates/setup/release/publish.ps1 -Version N` does all of it, on any PC with the key. It raises `VERSION` on main last, once the files are there and right.
 
-Overlays up to version 24, in C#, look at `files/app/Update.cs` and run `files/app/build.ps1`. Those two now bring them the Rust program.
+Overlays of version 25 and older don't take a release: `files/get.ps1` installs over them.
 
 ## Also open
 

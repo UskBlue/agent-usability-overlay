@@ -42,17 +42,11 @@ try {
     $files = "$out\made\assets"
     & $sign sign $Key "$files\overlay-release.json"; if ($LASTEXITCODE) { throw 'It could not be signed.' }
     & $sign check "$files\overlay-release.json"; if ($LASTEXITCODE) { throw 'The signature is not good.' }
-    $exe = (Get-FileHash "$files\ClaudeUsage-windows-x86_64.exe").Hash
     Copy-Item "$out\made\agent-usability-overlay.zip" $files
-
-    # For overlays up to version 24, which look there.
-    Set-Text 'files\app\Update.cs' 'const int Version = \d+;' "const int Version = $Version;"
-    Set-Text 'files\app\build.ps1' '\$version = \d+' "`$version = $Version"
-    Set-Text 'files\app\build.ps1' "\`$sum = '[^']*'" "`$sum = '$exe'"
-    if ($Try) { $to = Join-Path $rust "target\try-v$Version"; if (Test-Path -LiteralPath $to) { Remove-Item -LiteralPath $to -Recurse -Force }; New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null; Copy-Item $files $to -Recurse; Copy-Item "$project\files\app" "$to\for-24" -Recurse; "Only tried. The files are in $to"; return }
+    if ($Try) { $to = Join-Path $rust "target\try-v$Version"; if (Test-Path -LiteralPath $to) { Remove-Item -LiteralPath $to -Recurse -Force }; New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null; Copy-Item $files $to -Recurse; "Only tried. The files are in $to"; return }
 
     # ---- Put it on GitHub ----
-    Invoke-Git add VERSION rust/crates/net/src/update.rs files/app | Out-Null
+    Invoke-Git add VERSION rust/crates/net/src/update.rs | Out-Null
     Invoke-Git commit -q -m "Version $Version"
     $is_done = $true
     Invoke-Git tag -a "v$Version" -m "Version $Version"
@@ -90,6 +84,6 @@ try {
 }
 finally {
     $env:RUSTFLAGS = ''; Remove-Item Env:GIT_INDEX_FILE -ErrorAction SilentlyContinue
-    if (-not $is_done) { & git -C $project checkout -q -- VERSION rust/crates/net/src/update.rs files/app }
+    if (-not $is_done) { & git -C $project checkout -q -- VERSION rust/crates/net/src/update.rs }
     Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue
 }

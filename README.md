@@ -46,7 +46,11 @@ The overlay starts when the Claude app starts and closes when it closes. Nothing
 
 To remove everything, double-click **Uninstall**. Your save points are kept.
 
-**Do you have an older version?** Up to version 24 it moves to this one by itself with Sync or Auto sync, and keeps your settings. Only version 25 can't: run **Install** once.
+**Do you have version 25 or older?** Those can't get this one with Sync. Open the Start menu, type `cmd`, press Enter, and paste this line once. It installs the newest version over the one you have and keeps your settings. After that, Sync works.
+
+```
+powershell -c "irm https://raw.githubusercontent.com/UskBlue/agent-usability-overlay/main/files/get.ps1 | iex"
+```
 
 ## Update
 
@@ -116,7 +120,7 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 | `Install.cmd`, `Uninstall.cmd` | Double-click these |
 | `rust` | The overlay, written in Rust. `PLAN.md` there says what is where |
 | `VERSION` | The number of the newest version |
-| `files/app` | How versions up to 24 move to this one |
+| `files/get.ps1` | What the line under Install runs |
 | `files/mod` | The Claude Code mod that reads your limits and sends the prompts you click |
 | `files/setup.ps1` | What Install and Uninstall run |
 | `docs` | The picture above |
