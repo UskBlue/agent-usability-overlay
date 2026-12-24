@@ -93,6 +93,14 @@ static class WT
         var place = typeof(Bar).GetMethod("Place", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance); double[] took = { 0, 0 };
         for (int i = 0; i < 20; i++) { bool isIn = i % 2 == 0; Snap.Pretend = () => isIn; double from = clock.Elapsed.TotalMilliseconds; place.Invoke(bar, null); bar.Dispatcher.Invoke((Action)delegate { }, System.Windows.Threading.DispatcherPriority.Loaded); took[i % 2] += (clock.Elapsed.TotalMilliseconds - from) / 10; if (seen() != (isIn ? 0 : 3)) took[i % 2] += 1000; Wait(40); }
         say(took[0] < 8 && took[1] < 8, "in and out of the bar 10 times: gone in " + took[0].ToString("0.0") + " ms, back in " + took[1].ToString("0.0") + " ms"); Snap.Pretend = null;
+        // There is no new version to start here, so an update that goes on says so in Sync.
+        Action<string, object> put = (n, v) => typeof(Bar).GetField(n, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(bar, v);
+        var hands = (MenuState)get("menu"); put("syncSays", "Updating..."); ((Fold)get("walk")).Toggle(false); Wait(100);
+        typeof(Bar).GetMethod("Restart", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, Type.EmptyTypes, null).Invoke(bar, null); Wait(1200);
+        bool isKept = (string)get("syncSays") == "Updating..." && ((Fold)get("walk")).IsOpen;
+        hands.Editing = new OwnButton(); hands.Draft = new OwnButton { Name = "half" }; ((Fold)get("walk")).Close(); Wait(1200);
+        isKept &= (string)get("syncSays") == "Updating..."; hands.Editing = null; Wait(1300);
+        say(isKept && (string)get("syncSays") == "Close and open me", "an update waits for an open menu and a half made button, then goes on"); put("syncSays", "");
         // A real drag, in and out of the bar again and again: milliseconds, the pointer's place, and 1 where Windows was seen to draw the window small.
         int[] drag = { 0,100,0, 83,330,0, 174,300,0, 248,155,0, 329,70,0, 403,25,0, 642,20,0, 730,0,0, 797,0,0, 855,0,0, 920,0,0, 980,5,0, 1047,20,0, 1123,55,1, 1179,70,1, 1246,75,1, 1372,70,1, 1430,70,1, 1497,70,1, 1570,65,1, 1628,65,1, 1880,70,1, 1964,105,1, 2040,215,0, 2097,245,0, 2162,250,0, 2220,255,0, 2597,250,0, 2678,240,0, 2753,100,0, 2830,30,0, 2916,10,0, 2982,0,0, 3041,0,0, 3170,0,0, 3248,5,0, 3314,50,1, 3373,70,1, 3438,80,1, 3522,85,1, 3645,80,1, 4479,85,1, 4550,110,1, 4615,140,0, 4688,170,0, 4754,185,0, 5188,180,0, 5255,175,0, 5313,155,0, 5382,25,0, 5440,0,0, 5509,0,0, 5572,0,0, 5629,0,0, 5697,0,0, 5755,15,0, 5824,95,1, 5882,135,0, 5946,135,0, 6071,130,0, 6143,115,0, 6215,95,1, 6273,90,1, 6340,90,0, 6654,95,0, 6713,100,0, 9331,120,1, 9399,140,0, 9470,140,0, 9537,135,0, 9596,120,0, 9722,125,0, 9846,130,0, 9911,135,0, 10047,110,0, 10113,50,1, 10181,35,1, 10313,35,0, 10379,40,0, 10437,45,0, 10505,55,0, 10578,60,0, 10704,65,0, 10763,70,0, 10820,80,0, 10887,85,0, 10946,90,0, 11071,95,0, 11140,170,0, 11207,215,0, 11337,200,0, 11404,155,0, 11462,120,0, 11531,100,1, 11607,95,1, 11746,100,1, 11823,110,1, 11882,115,0, 12003,120,0, 12129,115,0, 12198,100,1, 12256,85,1, 12323,80,1, 12379,85,1, 12446,90,1, 12504,95,1, 12571,100,1, 12629,105,1, 12699,120,0, 12771,130,0, 12895,125,0, 12964,95,1, 13040,80,1, 13228,85,1, 14236,90,1, 15862,95,1 };
         var snap = new SnapBar(); int small = 0, missed = 0, normal = 0, gone = 0;
@@ -101,6 +109,15 @@ static class WT
         snap = new SnapBar(); say(!snap.Hides(30, 0) && !snap.Hides(100, 100) && snap.Hides(3, 200) && snap.Hides(100, 300) && !snap.Hides(200, 400) && snap.Hides(100, 700) && !snap.Hides(200, 800) && !snap.Hides(210, 1500) && !snap.Hides(100, 1600), "stays for a normal drag, and once the bar has gone up again");
         var low = new Win.Rect { L = 200, T = 300, R = 1400, B = 1100 };
         say(Snap.IsAtEdge(203, 400, low, 0, 1) && Snap.IsAtEdge(700, 303, low, 0, 1) && !Snap.IsAtEdge(700, 320, low, 0, 1) && !Snap.IsAtEdge(700, 2, new Win.Rect { L = 0, T = 0, R = 1400, B = 800 }, 0, 1), "tells a resize from a drag");
+        // Where the pointer goes, on screens one above the other; 1 where the overlay must be gone.
+        Func<int, int[], string> moved = (grab, ys) =>
+        {
+            Snap.LetGo(); string got = "";
+            for (int i = 0; i < ys.Length; i++) got += Snap.Step(new Snap.Point { X = 700, Y = ys[i] }, new IntPtr(ys[i] < 0 ? 1 : 2), ys[i] < 0 ? -1080 : 0, new Win.Rect { L = 200, R = 1400, T = ys[i] - grab, B = ys[i] - grab + 800 }, 1, i * 60) ? "1" : "0";
+            Snap.LetGo(); return got;
+        };
+        say(moved(22, new[] { 500, 200, 50, -50, -200, -370, -450 }) == "0000000" && moved(22, new[] { -600, -300, -100, -30, 130, 300 }) == "000000", "stays while Claude is moved between screens above each other");
+        say(moved(22, new[] { 22, 10, 0, 0, 30, 55, 80, 100, 130 }) == "000001110" && moved(22, new[] { 5, 5, 5 }) == "000", "grabbed near the top of the screen and moved up: gone on the snap bar, not at a click");
         me.Refresh(); long mb = me.PrivateMemorySize64 / 1048576;
         File.AppendAllText(o, (mb < 100 ? "ok   " : "FAIL ") + "uses " + mb + " MB of memory after all menus were open, " + idle.ToString("0.0") + "% of a core when idle\nok   end\n");
     }

@@ -158,7 +158,8 @@ static class Update
         }
     }
 
-    public static void StartNew(string appFolder) { Process.Start(new ProcessStartInfo(Path.Combine(appFolder, Exe), "--after " + Process.GetCurrentProcess().Id) { UseShellExecute = false }); }
+    /// <summary>Through the shell, as a program started directly inherits this one's open ports, and My PCs could then never listen again.</summary>
+    public static void StartNew(string appFolder) { Process.Start(new ProcessStartInfo(Path.Combine(appFolder, Exe), "--after " + Process.GetCurrentProcess().Id) { UseShellExecute = true, WorkingDirectory = appFolder }); }
 
     /// <summary>The new version waits here for the old one to end, then clears it away.</summary>
     public static void After(string id, string appFolder)

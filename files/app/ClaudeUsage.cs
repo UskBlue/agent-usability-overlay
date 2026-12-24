@@ -814,10 +814,11 @@ static class Win
 /// </summary>
 static class Snap
 {
-    struct Point { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] internal struct Point { public int X, Y; }
     struct Info { public int Size, Flags; public IntPtr Active, Focus, Capture, Menu, Moved, Caret; public Win.Rect Place; }
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref Info info);
     [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Point p, uint f);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title);
 
     /// <summary>For the tests: they can't drag with a real mouse.</summary>
@@ -825,6 +826,7 @@ static class Snap
 
     static bool isDragged, isResized, isAway;
     static Point start;
+    static IntPtr monitor;
     static readonly SnapBar bar = new SnapBar();
 
     public static bool IsNow(IntPtr claude, Win.Rect frame, double scale)
@@ -832,21 +834,33 @@ static class Snap
         if (Pretend != null) return Pretend();
         uint pid;
         var info = new Info { Size = Marshal.SizeOf(typeof(Info)) };
-        if (!GetGUIThreadInfo(Win.GetWindowThreadProcessId(claude, out pid), ref info) || (info.Flags & 2) == 0) return isDragged = false;
+        if (!GetGUIThreadInfo(Win.GetWindowThreadProcessId(claude, out pid), ref info) || (info.Flags & 2) == 0) { LetGo(); return false; }
         var screen = new Win.Screen { Size = Marshal.SizeOf(typeof(Win.Screen)) };
         Point p;
         IntPtr was = Win.RealPixels();
-        bool isRead = GetCursorPos(out p) & Win.GetMonitorInfo(Win.MonitorFromWindow(claude, 2), ref screen);
+        bool isRead = GetCursorPos(out p);
+        // The bar is on the screen the pointer is on, which can be another one than most of the window is on.
+        IntPtr on = MonitorFromPoint(p, 2);
+        isRead &= Win.GetMonitorInfo(on, ref screen);
         Win.SetThreadDpiAwarenessContext(was);
-        if (!isRead) return false;
+        return isRead && Step(p, on, screen.All.T, frame, scale, Environment.TickCount) && IsBarShown();
+    }
+
+    internal static void LetGo() { isDragged = false; }
+
+    /// <summary>One look at a drag. Every look must come here, or a short visit to the top of the screen is missed.</summary>
+    internal static bool Step(Point p, IntPtr on, int screenTop, Win.Rect frame, double scale, int now)
+    {
         if (!isDragged)
         {
-            isDragged = true; isAway = false; start = p; bar.Close();
+            isDragged = true; isAway = false; start = p; monitor = on; bar.Close();
             // Only asked at the start: in a fast move the pointer is ahead of the window.
-            isResized = IsAtEdge(p.X, p.Y, frame, screen.All.T, scale);
+            isResized = IsAtEdge(p.X, p.Y, frame, screenTop, scale);
         }
+        if (on != monitor) { monitor = on; bar.Close(); }
         if (Math.Abs(p.X - start.X) + Math.Abs(p.Y - start.Y) > 30 * scale) isAway = true;
-        return !isResized && isAway && IsBarShown() && bar.Hides((p.Y - screen.All.T) / scale, Environment.TickCount);
+        bool hides = bar.Hides((p.Y - screenTop) / scale, now);
+        return !isResized && isAway && hides;
     }
 
     internal static bool IsAtEdge(int x, int y, Win.Rect frame, int screenTop, double scale)
@@ -1349,7 +1363,7 @@ class Bar : Window
     string pillKey, walkSays = "", newSays = "", saveSays = "", ownSays = "", syncSays = "";
     /// <summary>The program it closes with. Another name is only for checking.</summary>
     public static string With = "claude";
-    bool isSending;
+    bool isSending, isAlone, isQuitting;
     bool isTidied, isShown, isReading, isCompact, isRightCompact;
     double fullWidth, fullRight;
     int lastWide;
@@ -1412,8 +1426,7 @@ class Bar : Window
         moreSpot = Spot(centre, 8, () =>
         {
             // A button half made is still there after a look at something else.
-            OwnButton was = menu.Editing, draft = menu.Draft;
-            if (was != null && was.Name == draft.Name && was.Text == draft.Text) menu.Editing = null;
+            if (!HasDraft) menu.Editing = null;
             my.Toggle();
         });
         middle.Content = centre;
@@ -1508,8 +1521,8 @@ class Bar : Window
             }
             catch (Exception) { } // The timer below does the same within half a second, inside the net.
         };
-        // 0x000B: a window was let go after a drag.
-        foreach (uint ev in new uint[] { 0x0003, 0x000B, 0x0016, 0x0017 })
+        // 0x000A and 0x000B: a drag of a window starts, and ends. Heard at the start, a drag is told from a resize before the pointer gets ahead of the window.
+        foreach (uint ev in new uint[] { 0x0003, 0x000A, 0x000B, 0x0016, 0x0017 })
             Win.SetWinEventHook(ev, ev, IntPtr.Zero, onEvent, 0, 0, 0);
         var follow = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         follow.Tick += delegate { claude = Win.FindClaude(); HearClaude(); Place(); ListenKeys(); };
@@ -1519,8 +1532,9 @@ class Bar : Window
         var leave = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         leave.Tick += delegate
         {
-            if (With == "claude" && claude != IntPtr.Zero || Win.IsOn(With)) { misses = 0; return; }
-            if (++misses >= 2 && !IsWriting && !isSending) Application.Current.Shutdown();
+            if (With == "claude" && claude != IntPtr.Zero || Win.IsOn(With)) { misses = 0; isAlone = false; return; }
+            isAlone = ++misses >= 2;
+            if (isAlone && !IsWriting && !isSending) Application.Current.Shutdown();
         };
         After(20, leave.Start);
         After(8, () => LookForNew(true));
@@ -1771,7 +1785,7 @@ class Bar : Window
     /// <summary>Looks for a newer version beside the buttons, for the red dot. It is installed when Sync is pressed, or at the start if Auto sync is on.</summary>
     void LookForNew(bool isStart, int turn = 0)
     {
-        bool isNew = false;
+        bool isNew = false, isFirst = isStart || !Update.HasAnswer; // Without a network at the start, the first answer counts as the start.
         Work(delegate { isNew = Update.IsNewer(Update.ReadPublished); return ""; }, words =>
         {
             // The PC may just have woken up, without a network yet.
@@ -1779,7 +1793,7 @@ class Bar : Window
             if (isNew == menu.HasNew || !isNew) return; // A failed look takes no dot away.
             menu.HasNew = true;
             Redraw();
-            if (isStart) AutoSync();
+            if (isFirst) AutoSync();
         });
     }
 
@@ -1787,9 +1801,17 @@ class Bar : Window
     void AutoSync()
     {
         if (!menu.Choices.IsAutoSync || !menu.HasNew) return;
-        if (syncSays != "" || new[] { usage, logistics, walk, fresh, saves, my, syncMenu, settings }.Any(f => f.IsOpen)) { After(5, AutoSync); return; }
+        if (syncSays != "" || IsInHand(true)) { After(5, AutoSync); return; }
         StartUpdate(Here == null ? null : Here.Folder, true);
     }
+
+    /// <summary>A menu is open, or an overlay button is half made. The Sync menu itself does not count while it only tells how the update goes.</summary>
+    bool IsInHand(bool withSync)
+    {
+        return new[] { usage, logistics, walk, fresh, saves, my, settings }.Any(f => f.IsOpen) || syncMenu.IsOpen && (withSync || menu.IsOnPcs) || HasDraft;
+    }
+
+    bool HasDraft { get { OwnButton was = menu.Editing, draft = menu.Draft; return was != null && draft != null && (was.Name != draft.Name || was.Text != draft.Text); } }
 
     void AddPc(string address)
     {
@@ -1823,12 +1845,15 @@ class Bar : Window
     bool IsWriting { get { return saveSays != "" || newSays != "" || syncSays != ""; } }
 
     /// <summary>Closes, once no file can be left half written.</summary>
-    void Quit() { if (IsWriting) After(1, Quit); else Application.Current.Shutdown(); }
+    void Quit() { isQuitting = true; if (IsWriting) After(1, Quit); else Application.Current.Shutdown(); }
 
-    /// <summary>Starts the new version once nothing is being saved or sent.</summary>
-    void Restart()
+    /// <summary>Starts the new version once nothing is being saved or sent, and no menu is open. A half made button is waited for at most ten minutes.</summary>
+    void Restart() { Restart(0); }
+    void Restart(int waited)
     {
-        if (saveSays != "" || newSays != "" || isSending) { After(1, Restart); return; }
+        bool isEnding = isQuitting || isAlone;
+        if (saveSays != "" || newSays != "" || isSending || !isEnding && IsInHand(false) && !(waited > 600 && !my.IsOpen)) { After(1, () => Restart(waited + 1)); return; }
+        if (isEnding) { Application.Current.Shutdown(); return; } // The new version is in place, and starts the next time.
         try { Update.StartNew(AppFolder); }
         catch (System.ComponentModel.Win32Exception) { SaySync(Update.PutBack(AppFolder) ? "Didn't work" : "Close and open me", true); return; }
         Application.Current.Shutdown();
