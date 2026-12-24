@@ -1449,7 +1449,7 @@ static class Draw
         if (shot.Chats.Count > 0 && !shot.IsReading)
         {
             // Claude's own usage page counts these too, so its total for a project is higher.
-            var missing = Text("Code chats used in the last 24h. Cloud chats, such as a project's chat, are not included.", theme.Dim, 11);
+            var missing = Text("Code chats from the last 24h. Cloud chats are not included.", theme.Dim, 11);
             missing.TextWrapping = TextWrapping.Wrap;
             missing.Margin = new Thickness(0, 8, 0, 0);
             all.Children.Add(missing);
@@ -2478,6 +2478,7 @@ static class Program
         int older = 0;
         foreach (string color in new[] { "#A074E8", "#E8833A", "#2BA8A8" })
             shot.Chats.Add(new Chat { Id = color, Project = "Holiday", Title = new[] { "Packing list", "Find a hotel", "Train times" }[older], Color = color, Percent = 0, Tokens = 2400000 / ++older, TotalTokens = 5200000 / older, LastAt = now.AddHours(-6) });
+        foreach (Chat chat in shot.Chats) chat.WindowCost = chat.Percent ?? 0; // So each project's % is the sum of its chats'.
         shot.Files.Add(new FileUse { Path = "C:\\Shop\\index.html", At = now.AddMinutes(-4), Chats = { shot.Chats[1], shot.Chats[2] } });
         int n = 0;
         foreach (string name in new[] { "plan.docx", "map.png", "save.js", "a file with quite a long name that has to be cut somewhere.txt" })
