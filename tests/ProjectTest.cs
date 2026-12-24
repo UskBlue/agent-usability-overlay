@@ -57,6 +57,8 @@ static class ProjectT
         Is(many.Projects()[0].Percent == 40, "a hundred chats of 0.4% each make 40%: " + many.Projects()[0].Percent);
         Is(new Snapshot().Projects().Count == 0 && Words(new Snapshot(), new PanelState()).Contains("No Code chats in the last 24h"), "no chats");
 
+        Is(Words(many, new PanelState()).Contains("Cloud chats, such as a project's chat, are not included") && !Words(new Snapshot(), new PanelState()).Contains("Cloud chats"), "says that cloud chats are missing");
+
         // Other PCs: an older version tells no project. The same project on two PCs stays apart.
         var pcs = new Snapshot(); pcs.Pcs["B"] = pcs.Pcs["C"] = DateTime.UtcNow;
         pcs.Chats.Add(new Chat { Id = "1", Title = "one", Color = "#4C8DF6", Project = "Site", ProjectId = "C:\\Site", WindowTokens = 1 });

@@ -1446,6 +1446,14 @@ static class Draw
         view.ScrollToVerticalOffset(state.Scrolled);
         view.ScrollChanged += delegate { state.Scrolled = view.VerticalOffset; };
         all.Children.Add(new Border { Child = view });
+        if (shot.Chats.Count > 0 && !shot.IsReading)
+        {
+            // Claude's own usage page counts these too, so its total for a project is higher.
+            var missing = Text("Code chats used in the last 24h. Cloud chats, such as a project's chat, are not included.", theme.Dim, 11);
+            missing.TextWrapping = TextWrapping.Wrap;
+            missing.Margin = new Thickness(0, 8, 0, 0);
+            all.Children.Add(missing);
+        }
         return new Border
         {
             Width = 420, Background = theme.Back, BorderBrush = theme.Line, BorderThickness = new Thickness(1),
