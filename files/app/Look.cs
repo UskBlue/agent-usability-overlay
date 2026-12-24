@@ -46,6 +46,10 @@ class Look
         return Taken.Select(s => Wide == 0 || s.L + s.R < Wide ? s : new Span(s.L + wide - Wide, s.R + wide - Wide)).ToList();
     }
 
+    /// <summary>What holds the title bar's icons, and how these lay in it: enough to tell cheaply that nothing changed.</summary>
+    struct Holder { public AutomationElement Of; public string Key; }
+    readonly List<Holder> holders = new List<Holder>();
+
     const double BarHeight = 44, NamesHeight = 90, Caption = 3 * 46;
     static readonly ControlType[] Solid =
     {
@@ -74,9 +78,48 @@ class Look
         AutomationElement window = AutomationElement.FromHandle(claude);
         look.Name(window.Current.Name);
         int left = 400; // Never a long walk, whatever the app shows.
-        look.Walk(window, ask, frame, scale, ref left);
+        look.Walk(window, ask, frame, scale, false, ref left);
         look.Taken = look.Taken.OrderBy(s => s.L).ThenBy(s => s.R).ToList();
         return look;
+    }
+
+    /// <summary>Whether the icons still lie as they did. False if that can't be told: only a whole look does then.</summary>
+    public bool IsStill(Win.Rect frame, double scale)
+    {
+        if (holders.Count == 0 || Taken.Count == 0) return false;
+        var ask = new CacheRequest();
+        ask.Add(AutomationElement.BoundingRectangleProperty);
+        ask.Add(AutomationElement.ControlTypeProperty);
+        try
+        {
+            using (ask.Activate())
+                return holders.All(h => Lay(h.Of.FindAll(TreeScope.Children, Condition.TrueCondition), frame, scale) == h.Key);
+        }
+        catch (Exception) { return false; } // Gone, or Claude is busy.
+    }
+
+    /// <summary>Whether something lies in the title bar like an icon or a few of them, and not under Windows' own buttons.</summary>
+    static bool IsInBar(System.Windows.Rect r, Win.Rect frame, double scale)
+    {
+        return IsSized(r) && (r.Top + r.Bottom) / 2 < frame.T + BarHeight * scale && r.Height <= (BarHeight + 4) * scale && r.Width < (frame.R - frame.L) / 2.0
+            && r.Left < frame.R - (Caption + 2) * scale && r.Right > frame.L;
+    }
+
+    static bool IsSized(System.Windows.Rect r) { return !r.IsEmpty && r.Width > 3 && r.Height > 3; }
+
+    /// <summary>How everything in a holder lies that reaches into the title bar.</summary>
+    static string Lay(AutomationElementCollection kids, Win.Rect frame, double scale)
+    {
+        var key = new System.Text.StringBuilder();
+        int unsized = 0;
+        foreach (AutomationElement kid in kids)
+        {
+            var r = kid.Cached.BoundingRectangle;
+            if (!IsSized(r)) { unsized++; continue; }
+            if (r.Top < frame.T + BarHeight * scale && r.Bottom > frame.T)
+                key.Append(kid.Cached.ControlType.Id).Append(':').Append((int)r.Left - frame.L).Append(',').Append((int)r.Top - frame.T).Append(',').Append((int)r.Width).Append(',').Append((int)r.Height).Append(' ');
+        }
+        return key.Append(unsized).ToString();
     }
 
     /// <summary>Claude's own page is as wide as the window, and any other site is not Claude's.</summary>
@@ -90,28 +133,24 @@ class Look
         return !Uri.TryCreate(address, UriKind.Absolute, out at) || !at.Scheme.StartsWith("http", StringComparison.Ordinal) || at.Host == "claude.ai" || at.Host.EndsWith(".claude.ai", StringComparison.Ordinal);
     }
 
-    void Walk(AutomationElement parent, CacheRequest ask, Win.Rect frame, double scale, ref int left)
+    void Walk(AutomationElement parent, CacheRequest ask, Win.Rect frame, double scale, bool isIcon, ref int left)
     {
         if (left-- <= 0) return;
         AutomationElementCollection kids;
         try { using (ask.Activate()) kids = parent.FindAll(TreeScope.Children, Condition.TrueCondition); }
         catch (ElementNotAvailableException) { return; } // Gone since it was found.
+        // A box as small as an icon changes its own size or place if something in it does: what holds the box is enough.
+        if (!isIcon && kids.Cast<AutomationElement>().Any(kid => IsInBar(kid.Cached.BoundingRectangle, frame, scale))) holders.Add(new Holder { Of = parent, Key = Lay(kids, frame, scale) });
         foreach (AutomationElement kid in kids)
         {
             var k = kid.Cached;
             var r = k.BoundingRectangle;
             ControlType type = k.ControlType;
             // A holder without a size of its own can still hold things that have one.
-            bool isSized = !r.IsEmpty && r.Width > 3 && r.Height > 3;
+            bool isSized = IsSized(r), isInBar = IsInBar(r, frame, scale);
             if (isSized && (r.Top >= frame.T + NamesHeight * scale || r.Bottom <= frame.T)) continue;
             bool isSolid = Solid.Contains(type);
-            if (isSized && isSolid)
-            {
-                double middle = (r.Top + r.Bottom) / 2;
-                if (middle < frame.T + BarHeight * scale && r.Height <= (BarHeight + 4) * scale && r.Width < (frame.R - frame.L) / 2.0
-                    && r.Left < frame.R - (Caption + 2) * scale && r.Right > frame.L)
-                    Taken.Add(new Span((int)r.Left - frame.L, (int)Math.Ceiling(r.Right) - frame.L));
-            }
+            if (isInBar && isSolid) Taken.Add(new Span((int)r.Left - frame.L, (int)Math.Ceiling(r.Right) - frame.L));
             if (isSolid) continue;
             // The sidebar: from the top left corner down, and not as wide as the window.
             if (isSized && type == ControlType.Group && Math.Abs(r.Left - frame.L) <= 2 * scale && Math.Abs(r.Top - frame.T) <= 2 * scale
@@ -124,17 +163,23 @@ class Look
             // Messages scroll by underneath, also behind the title bar: their words and buttons are no part of it.
             if (type != ControlType.Document && true.Equals(kid.GetCachedPropertyValue(ScrollPattern.VerticallyScrollableProperty))) continue;
             if (k.Name == "Chat messages" || isSized && r.Top < frame.T - 12 * scale) continue;
-            Walk(kid, ask, frame, scale, ref left);
+            Walk(kid, ask, frame, scale, isIcon || isInBar, ref left);
         }
     }
 }
 
-/// <summary>Looks once a second while Claude is in front and the PC is in use, else every 4 seconds, and at once when told that something changed.</summary>
+/// <summary>
+/// Checks once a second while Claude is in front and the PC is in use, else every 4 seconds, whether the icons still lie as they did.
+/// A whole look costs Claude and the PC some ten times as much, so that is only for when they do not, when told that something changed
+/// (a click, another name, another size), and now and then.
+/// </summary>
 class Watch
 {
     readonly AutoResetEvent soon = new AutoResetEvent(false);
     readonly Action<Look> onChange;
     volatile object target;
+    /// <summary>For the tests: how many whole looks there were.</summary>
+    internal static int Looks;
 
     public Watch(Action<Look> onChange)
     {
@@ -152,6 +197,8 @@ class Watch
     {
         Win.RealPixels();
         string last = null;
+        Look seen = null;
+        int seenAt = 0, due = 0; // How many whole looks are still to come, whatever the check says.
         var lastFrame = new Win.Rect();
         var icons = new Dictionary<int, List<Span>>(); // By window width, as they were last seen.
         while (true)
@@ -161,13 +208,19 @@ class Watch
             if (h != IntPtr.Zero && Win.DwmGetWindowAttribute(h, 9, out frame, 16) == 0)
             {
                 // While it is dragged or resized, a look would only slow Claude down: once it stays put.
-                if (!Same(frame, lastFrame)) { lastFrame = frame; Thread.Sleep(50); continue; }
+                if (!Same(frame, lastFrame)) { lastFrame = frame; due = 2; Thread.Sleep(50); continue; }
+                double scale = Win.GetDpiForWindow(h) / 96.0;
+                if (due == 0 && seen != null && unchecked(Environment.TickCount - seenAt) < (IsUsed(h) ? 5000 : 12000) && seen.IsStill(frame, scale)) { Rest(h, ref due); continue; }
                 Look look;
-                try { look = Look.At(h, frame, Win.GetDpiForWindow(h) / 96.0); }
+                Looks++;
+                try { look = Look.At(h, frame, scale); }
                 catch (Exception) { look = new Look { Wide = frame.R - frame.L }; } // Closed or busy: looked at again soon.
                 // Moved or resized meanwhile: the places do not belong together. Looked at again once it stays put.
                 Win.Rect now;
                 if (Win.DwmGetWindowAttribute(h, 9, out now, 16) == 0 && !Same(now, frame)) continue;
+                seen = look;
+                seenAt = Environment.TickCount;
+                if (due > 0) due--;
                 // With a file or picture open on top, the app stops telling of its icons, though they are still there.
                 List<Span> before;
                 if (look.Taken.Count > 0) { if (look.Line != null) look.Taken.Add(look.Line.Value); if (icons.Count > 50) icons.Clear(); icons[frame.R - frame.L] = look.Taken; }
@@ -175,9 +228,26 @@ class Watch
                 string key = h + look.Key;
                 if (key != last) { last = key; onChange(look); }
             }
-            // A look costs Claude and the PC some work, and icons seldom move while nobody touches anything.
-            for (int i = 0; i < 4; i++)
-                if (soon.WaitOne(1000) || h != IntPtr.Zero && Win.GetForegroundWindow() == h && Win.IsInUse(10000)) break;
+            Rest(h, ref due);
+        }
+    }
+
+    static bool IsUsed(IntPtr h) { return h != IntPtr.Zero && Win.GetForegroundWindow() == h && Win.IsInUse(10000); }
+
+    /// <summary>Icons seldom move while nobody touches anything.</summary>
+    void Rest(IntPtr h, ref int due)
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            if (soon.WaitOne(1000))
+            {
+                // Several changes often come together, and Claude needs a moment to draw them. The second look is for what comes later.
+                Thread.Sleep(100);
+                soon.Reset();
+                due = 2;
+                return;
+            }
+            if (due > 0 || IsUsed(h)) return;
         }
     }
 }
