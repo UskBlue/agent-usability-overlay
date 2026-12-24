@@ -86,7 +86,7 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 
 - It lists Code chats on this PC, and on your other PCs if you use My PCs. It does not list normal Claude chats or cloud chats. A chat started from a Claude project is listed under that project, any other one under the name of its folder. Those still count toward your limits.
 - Tokens include what Claude reads again on every reply, so long chats grow fast.
-- The % beside a chat is an estimate: your used limit, split by tokens. Use outside the listed chats is spread over them.
+- The % beside a chat is an estimate: your used limit, split by what each chat's tokens cost at Anthropic's list prices. The limit goes up with those, not with the number of tokens: what Claude reads again costs little, and what it writes costs most. So a chat with fewer tokens can have a higher %. Use outside the listed chats is spread over them.
 - Files made by a command can be missing in Logistics.
 - GalleryWalk and your own overlay buttons send a prompt to the open chat, so they use your limit like any other prompt.
 - An update to the Claude app can break some of this until the project catches up.

@@ -53,10 +53,20 @@ static class NT{
   Clear();Live("x","busy",600,-1,20,60);s=Try(New());Is(!s.IsBusy,"heartbeat from the future: not busy for hours");
   Clear();Live("x","waiting",0,-1,20,60);s=Try(New());Is(s.Waiting==1,"waiting before the first reply");
   // window and last request
+  // the summary in between took 99 tokens read again, and 15000 for asking and writing
   Clear();File.WriteAllText(F("x"),R("o",-400,1000)+R("p",-250,500)+U(-9,"")+R("q",-8,100)+U(-7,",\"isCompactSummary\":true")+R("r",-6,100)+U(-5,"","<task-notification>x</task-notification>")+R("s",-4,300));
-  Live("x","idle",0,-1,20,60);s=Try(New());var c0=s.Chats[0];Is(c0.TotalTokens==2000&&c0.Tokens==2000&&c0.WindowTokens==500,"columns: "+c0.WindowTokens+" "+c0.Tokens+" "+c0.TotalTokens);
-  Is(c0.Doing.Count==1&&c0.Doing[0].StartsWith("Last request: 500,"),"last request over a compaction and a helper's end: "+string.Join("/",c0.Doing));
+  Live("x","idle",0,-1,20,60);s=Try(New());var c0=s.Chats[0];Is(c0.TotalTokens==17099&&c0.Tokens==17099&&c0.WindowTokens==15599,"columns: "+c0.WindowTokens+" "+c0.Tokens+" "+c0.TotalTokens);
+  Is(c0.Doing.Count==1&&c0.Doing[0].StartsWith("Last request: 16k,"),"last request over a compaction and a helper's end: "+string.Join("/",c0.Doing));
   Clear();File.WriteAllText(F("x"),R("o",-100,1000)+R("p",-1,500));Live("x","idle",0,-20,80,-10);s=Try(New());c0=s.Chats[0];Is(c0.WindowTokens==500&&c0.Percent==null&&s.FullAt==null,"reset passed, no new reading: window starts at the reset");
+  // what tokens cost, as Anthropic lists it: sent, saved for 5 minutes and for an hour, read again, written
+  Func<string,double> million=m=>Price.Of(m).Cost(0,0,0,0,1e6)/1e6;
+  Is(Math.Abs(Price.Of("claude-opus-5-6").Cost(24,0,99368,1178780,8936)-1209516)<1,"a chat of Claude Opus 5.6 costs what Claude itself says: "+Price.Of("claude-opus-5-6").Cost(24,0,99368,1178780,8936));
+  Is(Price.Of("claude-opus-5-6").Cost(0,1000,0,0,0)==5000&&Price.Of("claude-haiku-5-5").Cost(1000,0,0,0,0)==100&&Math.Abs(Price.Of("claude-haiku-5-5").Cost(0,0,0,200000,0)-10000)<1e-6,"saved for 5 minutes, and a small model that costs more when long");
+  Is(million("claude-opus-4-1-20250805")==75&&million("claude-opus-4-20250514")==75&&million("claude-opus-4-5-20251101")==25&&million("claude-opus-5")==25&&million("claude-opus-7")==20&&million("claude-sonnet-4-6")==15&&million("claude-sonnet-5-6")==10&&million("claude-haiku-4-5-20251001")==5&&million("claude-fable-5-2")==40&&million("claude-fable-5")==50&&million("")==20&&million("else")==20,"each model has its price, a newer or unknown one the nearest");
+  Func<string,int,int,int,string> C=(id,saved,again,wrote)=>"{\"type\":\"assistant\",\"message\":{\"id\":\""+id+"\",\"model\":\"claude-opus-5-6\",\"content\":[],\"usage\":{\"input_tokens\":0,\"cache_creation_input_tokens\":"+saved+",\"cache_creation\":{\"ephemeral_1h_input_tokens\":"+saved+"},\"cache_read_input_tokens\":"+again+",\"output_tokens\":"+wrote+"}},\"timestamp\":\""+T(-2)+"\"}\n";
+  Clear();File.WriteAllText(F("a"),C("m1",0,1000000,0));File.WriteAllText(F("b"),C("m2",0,0,40000));Live("x","idle",0,-1,50,60);s=Try(New());Is(s.Chats.Single(c=>c.Id=="b").Percent==40&&s.Chats.Single(c=>c.Id=="a").Percent==10&&s.Chats[0].Id=="b"&&s.Projects()[0].Percent==50,"the % goes by cost, not by tokens: "+string.Join(" ",s.Chats.Select(c=>c.Id+" "+c.Percent)));
+  Clear();File.WriteAllText(F("a"),C("m1",0,300000,100).Replace(T(-2).Substring(0,16),T(-9).Substring(0,16))+R("m2",-3,500)+U(-6,",\"isCompactSummary\":true")+U(-6,",\"isCompactSummary\":true").Replace("\"type\":\"user\"","\"type\":\"else\""));s=Try(New());Is(Tok(s,"a")==300100+500+315000,"a summary counts as reading the chat once more, as long as it was when it was made, gives "+Tok(s,"a"));
+  File.WriteAllText(F("a"),U(-6,",\"isCompactSummary\":true")+R("m2",-3,500));Is(Tok(Try(New()),"a")==500,"a summary with nothing before it adds nothing");
   // the app's own names of chats, wherever it is installed
   Clear();File.WriteAllText(F("x"),R("o",-5,100));foreach(string p in new[]{"Claude_new","Other_app"}){string d=Path.Combine(home,"local","Packages",p,"LocalCache","Roaming","Claude","claude-code-sessions","1","2");Directory.CreateDirectory(d);File.WriteAllText(Path.Combine(d,"local_1.json"),"{\"cliSessionId\":\"x\",\"sessionId\":\"local_1\",\"title\":\"From "+p+"\",\"lastFocusedAt\":1}");}
   s=Try(New());Is(s.Chats.Count==1&&s.Chats[0].Title=="From Claude_new","a chat's name from the app's own folder, gives "+s.Chats[0].Title);
