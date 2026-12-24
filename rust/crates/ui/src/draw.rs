@@ -1,7 +1,7 @@
 //! Draws a laid out tree.
 use crate::{edit::Edit, el::*, layout::*, paint::*, text::Text, view::{caret_rect, scroll_rect, words_at}};
 use std::{collections::HashMap, fmt::Write};
-use zeno::{Cap, Join, Mask, Stroke, Transform};
+use zeno::{Cap, Fill, Join, Mask, Stroke, Style, Transform};
 
 pub(crate) struct Brush<'a, 'b> {
     pub to: Canvas<'a>, pub text: &'b Text, pub scale: f32, /** The whole goes that much down. */ pub dy: i32, /** From 0 to 1: how far what grows has grown, and what unwinds is unwound. */ pub grown: f32, pub turned: f32,
@@ -27,6 +27,8 @@ fn drawn_sign(c: char) -> &'static str {
         _ => "M2,2 H12 V12 H2 Z",
     }
 }
+/// GitHub's mark, filled.
+const GITHUB: &str = "M8,0 C12.42,0 16,3.58 16,8 A8.013,8.013 0 0 1 10.55,15.59 C10.15,15.67 10,15.42 10,15.21 C10,14.94 10.01,14.08 10.01,13.01 C10.01,12.26 9.76,11.78 9.47,11.53 C11.25,11.33 13.12,10.65 13.12,7.58 C13.12,6.7 12.81,5.99 12.3,5.43 C12.38,5.23 12.66,4.41 12.22,3.31 C12.22,3.31 11.55,3.09 10.02,4.13 C9.38,3.95 8.7,3.86 8.02,3.86 C7.34,3.86 6.66,3.95 6.02,4.13 C4.49,3.1 3.82,3.31 3.82,3.31 C3.38,4.41 3.66,5.23 3.74,5.43 C3.23,5.99 2.92,6.71 2.92,7.58 C2.92,10.64 4.78,11.33 6.56,11.53 C6.33,11.73 6.12,12.08 6.05,12.6 C5.59,12.81 4.44,13.15 3.72,11.94 C3.57,11.7 3.12,11.11 2.49,11.12 C1.82,11.13 2.22,11.5 2.5,11.65 C2.84,11.84 3.23,12.55 3.32,12.78 C3.48,13.23 4,14.09 6.01,13.72 C6.01,14.39 6.02,15.02 6.02,15.21 C6.02,15.42 5.87,15.66 5.47,15.59 A7.995,7.995 0 0 1 0,8 C0,3.58 3.58,0 8,0 Z";
 const BLUR_BACK: Color = Color::rgb(0x0078D7);
 
 impl Brush<'_, '_> {
@@ -53,6 +55,7 @@ impl Brush<'_, '_> {
                     Icon::Road => { self.path("M4.6,1 L1,13 M9.4,1 L13,13 M7,1.5 L7,3.5 M7,6 L7,8.2 M7,10.6 L7,13", (at.l, at.t), self.scale, 1.3, true, *c); return; }
                     Icon::Frames => { self.path("M1,2 H6 V8 H1 Z M8,2 H13 V6 H8 Z M8,8.5 H13 V13 H8 Z M1,10.5 H6 V13 H1 Z", (at.l, at.t), self.scale, 1.3, true, *c); return; }
                     Icon::Baton => { self.path("M1,3 H7 M1,7 H5 M1,11 H7 M7,7 H13 M10,4 L13,7 L10,10", (at.l, at.t), self.scale, 1.3, true, *c); return; }
+                    Icon::GitHub => { self.fill(GITHUB, (at.l, at.t), self.scale, *c); return; }
                     Icon::Disk => '\u{E74E}', Icon::Arrows => '\u{E895}', Icon::Plus => '\u{E710}',
                 };
                 let size = e.laid.at.w;
@@ -140,7 +143,11 @@ impl Brush<'_, '_> {
     fn path(&mut self, data: &str, at: (i32, i32), scale: f32, thick: f32, is_round: bool, color: Color) {
         let mut pen = Stroke::new(thick);
         if is_round { pen.cap(Cap::Round).join(Join::Round); } else { pen.cap(Cap::Butt).join(Join::Miter); }
-        let (px, p) = Mask::new(data).style(pen).transform(Some(Transform::scale(scale, scale))).render();
+        self.styled(data, at, scale, pen, color);
+    }
+    fn fill(&mut self, data: &str, at: (i32, i32), scale: f32, color: Color) { self.styled(data, at, scale, Fill::NonZero, color); }
+    fn styled<'s>(&mut self, data: &str, at: (i32, i32), scale: f32, style: impl Into<Style<'s>>, color: Color) {
+        let (px, p) = Mask::new(data).style(style).transform(Some(Transform::scale(scale, scale))).render();
         if p.width > 0 { self.to.mask((at.0 + p.left, at.1 + p.top), (p.width as i32, p.height as i32), &px, None, color); }
     }
 

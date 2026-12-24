@@ -23,6 +23,7 @@ Every menu but Usage and Logistics (those are in `overlay-ui`). No files, networ
 | `CopyCode` | Copy it, then `state.copied(worked)` and redraw |
 | `AddPc(address)` | Connect in the background, then put the answer in `state.pc_words` and redraw |
 | `OpenPage` | A claude.ai page in the browser, a file shown in its folder, never opened |
+| `OpenIssues` | The page for ideas and problems (`overlay_model::ISSUES`) in the browser |
 | `KeysChanged` | Listen to the keys anew; to none while `state.picking` is set |
 
 The `ui` field for keys takes the presses itself and asks `Host::combo` which are good.

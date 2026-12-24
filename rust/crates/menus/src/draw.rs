@@ -139,7 +139,9 @@ fn sync_tabs(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     let on_pcs = state.is_on_pcs && facts.caps.pcs;
     let mut tabs = vec![tab("Sync", !on_pcs, theme, A::SyncTab { is_pcs: false })];
     if facts.caps.pcs { tabs.push(tab("My PCs", on_pcs, theme, A::SyncTab { is_pcs: true })); }
-    row(tabs)
+    // Which version runs, and the way to send in ideas.
+    let logo = clickable(icon(Icon::GitHub, theme.text), theme, "Send in an idea or report a problem on GitHub", A::OpenIssues).id("issues").pad(5.0, 3.0, 5.0, 3.0).margin(5.0, -3.0, -5.0, 2.0);
+    ends(row(tabs), row(vec![dim(format!("Version {}", facts.version), theme).margin(0.0, 0.0, 0.0, 5.0), logo]))
 }
 
 fn sync(state: &MenuState, facts: &Facts, theme: &Theme) -> E {

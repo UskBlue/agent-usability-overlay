@@ -81,6 +81,9 @@ fn watch(app: App, on_look: Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)
 #[cfg(not(windows))]
 fn watch(_: App, _: Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)> { Box::new(|_| ()) }
 
+/// Links of claude.ai and the Claude app, and the page for ideas about the overlay. No other, whoever asks.
+pub(crate) fn may_open(link: &str) -> bool { link.starts_with("https://claude.ai/") || link.starts_with("claude://") || link == overlay_model::ISSUES }
+
 #[cfg(windows)]
 mod system {
     use super::*;
@@ -88,10 +91,10 @@ mod system {
     use windows_sys::Win32::{Foundation::HWND, UI::{Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT}, Shell::ShellExecuteW, WindowsAndMessaging::*}};
 
     fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
-    /// Only links of claude.ai and the Claude app, and only folders: a file is never opened itself.
+    /// Only links that `may_open` lets through, and only folders: a file is never opened itself.
     pub fn open(page: &Page) -> bool {
         let (what, args) = match page {
-            Page::Web(link) if link.starts_with("https://claude.ai/") || link.starts_with("claude://") => (wide(link), None),
+            Page::Web(link) if may_open(link) => (wide(link), None),
             Page::Web(_) => return false,
             Page::Reveal(path) => {
                 let path = path.to_string_lossy();
@@ -122,7 +125,7 @@ mod system {
     use super::*;
     pub fn open(page: &Page) -> bool {
         let what = match page {
-            Page::Web(link) if link.starts_with("https://claude.ai/") || link.starts_with("claude://") => link.clone(),
+            Page::Web(link) if may_open(link) => link.clone(),
             Page::Web(_) => return false,
             Page::Reveal(path) => match path.parent() { Some(folder) => folder.to_string_lossy().into_owned(), None => return false },
         };

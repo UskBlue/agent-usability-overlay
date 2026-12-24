@@ -232,7 +232,7 @@ impl Core {
         let folder = self.folder().unwrap_or_default();
         let is_near = |at: Ms| time::now() - at < 2 * time::MINUTE;
         Facts {
-            app: self.app, caps: self.caps(), has_new: self.has_new, local_now: actions::local::Local::now().0,
+            app: self.app, caps: self.caps(), has_new: self.has_new, version: net::update::VERSION, local_now: actions::local::Local::now().0,
             here: self.here().map(|c| menus::Here { title: c.title.clone(), can_take_prompts: c.can_take_prompts, has_agents: !folder.is_empty() && ask::has(&folder, "AGENTS.md"), has_claude: !folder.is_empty() && (ask::has(&folder, "CLAUDE.md") || ask::has(&folder, ".claude/CLAUDE.md")), folder: folder.clone() }),
             past: if folder.is_empty() || !self.is_drawing(Menu::Walk) { vec![] } else { ask::past(&folder).into_iter().map(|i| menus::Idea { walk: i.walk, name: i.name, what: i.what, page: i.page, number: i.number.into() }).collect() },
             saves: if folder.is_empty() || !self.is_drawing(Menu::Saves) { vec![] } else { SavePoint::list(&self.paths, &folder).into_iter().map(|s| menus::SavePoint { file: s.file.to_string_lossy().into_owned(), label: s.label, local: s.at.0 }).collect() },
@@ -593,6 +593,7 @@ impl Core {
                 Effect::PickParts(folder) => if Some(folder) == self.folder() { self.start_sync(false, true, desk); } else { self.close(Menu::Sync, desk); },
                 Effect::Chosen(choice) => self.chosen(choice, desk),
                 Effect::OpenPage { page, folder } => if let Some(page) = actions::menu::page(&page, &folder) { (self.open)(&page); },
+                Effect::OpenIssues => { (self.open)(&Page::Web(overlay_model::ISSUES.into())); }
                 Effect::SetTailscale(is_on) => if let Some((_, link)) = &self.pcs { let _ = link.set_on(is_on); }, // It stays as it was then, and the switch shows that.
                 Effect::SetCode(code) => if let Some((pcs, _)) = &self.pcs { pcs.set_code(&code); },
                 Effect::NewCode => if let Some((pcs, _)) = &self.pcs { pcs.set_code(&net::Pcs::new_code()); },

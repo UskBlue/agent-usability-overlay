@@ -229,6 +229,8 @@ pub struct Facts {
     pub pcs: Pcs,
     /// GitHub has a newer version of the overlay.
     pub has_new: bool,
+    /// The version that is running.
+    pub version: u32,
 }
 impl Facts {
     /// None when there is no chat, or it has no folder.

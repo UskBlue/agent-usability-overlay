@@ -39,5 +39,7 @@ pub fn one_line(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().jo
 /// The name and address of this project. Another name: change them here, and keep the old address below, as people may still have it saved.
 pub const NAME: &str = "Agent Usability Overlay";
 pub const HOME: &str = "https://github.com/UskBlue/agent-usability-overlay";
+/// Where people send in ideas and problems.
+pub const ISSUES: &str = "https://github.com/UskBlue/agent-usability-overlay/issues";
 /// Its addresses under earlier names. GitHub sends these on.
 pub const HOMES_BEFORE: &[&str] = &["https://github.com/UskBlue/claude-usability-overlay"];

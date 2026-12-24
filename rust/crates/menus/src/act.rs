@@ -40,6 +40,7 @@ pub enum MenuAction {
     PutBack(String),
     MakeSave,
     SyncTab { is_pcs: bool },
+    OpenIssues,
     Update,
     AutoSync,
     ChooseParts(String),
@@ -98,6 +99,8 @@ pub enum Effect {
     Chosen(Choice),
     /// Show it in the browser or its folder; never open a file.
     OpenPage { page: String, folder: String },
+    /// The page for ideas and problems, in the browser.
+    OpenIssues,
     SetTailscale(bool),
     SetCode(String),
     NewCode,
@@ -268,6 +271,7 @@ impl MenuState {
                 if is_pcs { self.pc_words.clear(); }
                 self.redraw(&mut out);
             }
+            A::OpenIssues => out.push(E::OpenIssues),
             A::Update => out.push(E::UpdateNow),
             A::AutoSync => {
                 c.is_auto_sync = !c.is_auto_sync;

@@ -222,6 +222,23 @@ fn auto_sync_and_a_new_version() {
 }
 
 #[test]
+fn the_version_and_the_way_to_send_ideas() {
+    let f = Facts { version: 26, ..facts() };
+    let logo = |t: &El<A>| t.all().into_iter().find(|e| e.id == Some("issues".into())).map(|e| (e.on.clone(), e.tip.as_ref().map(|t| t.text.clone())));
+    for is_on_pcs in [false, true] {
+        let s = MenuState { is_on_pcs, ..Default::default() };
+        assert!(has(Menu::Sync, &s, &f, "Version 26"));
+        assert_eq!(logo(&tree(Menu::Sync, &s, &f)), Some((Some(A::OpenIssues), Some("Send in an idea or report a problem on GitHub".into()))));
+    }
+    let lacks = Facts { caps: Caps { pcs: false, projects: false, ..Caps::ALL }, ..f.clone() };
+    assert!(has(Menu::Sync, &MenuState::default(), &lacks, "Version 26") && logo(&tree(Menu::Sync, &MenuState::default(), &lacks)).is_some());
+    let mut h = Hand::new(Menu::Sync, MenuState::default());
+    h.click("issues");
+    assert_eq!(h.done, [E::OpenIssues]);
+    assert_eq!(overlay_model::ISSUES, format!("{HOME}/issues"), "of the project itself, also after another new name");
+}
+
+#[test]
 fn choosing_parts() {
     let (mut s, mut f) = (MenuState::default(), facts());
     f.link = "https://github.com/someone/web-shop".into();

@@ -8,8 +8,8 @@ fn part(key: &str, files: usize, is_taken: bool, names: &[&str]) -> Part { Part 
 /// The menus in the order of the C# picture.
 fn menus(theme: &Theme) -> Vec<El<MenuAction>> {
     let here = Here { title: "Holiday plan".into(), can_take_prompts: true, ..Default::default() };
-    let facts = Facts { here: Some(here.clone()), ..Default::default() };
-    let shop = Facts { here: Some(Here { folder: "C:\\Made up\\Shop".into(), ..here }), ..Default::default() };
+    let facts = Facts { version: 26, here: Some(here.clone()), ..Default::default() };
+    let shop = Facts { version: 26, here: Some(Here { folder: "C:\\Made up\\Shop".into(), ..here }), ..Default::default() };
     let with = |change: &dyn Fn(&mut MenuState)| { let mut s = MenuState::default(); change(&mut s); s };
     let own = |name: &str, n: usize, text: &str| OwnButton { name: name.into(), icon: GLYPHS[n].into(), text: text.into() };
     let url = "https://github.com/someone/web-shop";
@@ -42,6 +42,7 @@ fn more(theme: &Theme) -> Vec<El<MenuAction>> {
     let idea = |walk: &str, n, name: &str, page: &str| Idea { walk: walk.into(), name: name.into(), what: "What it does".into(), page: page.into(), number: n };
     let day = 86_400_000;
     let mut facts = Facts {
+        version: 26,
         here: Some(here), link: "https://github.com/someone/web-shop".into(), left_out: Some(vec!["Claude skills".into(), "images".into()]), has_new: true, local_now: 20_000 * day + 60_000_000,
         past: (1..=16).map(|n| if n < 14 { idea("Monday, colors", n, "Dark mode", "https://claude.ai/x/1") } else { idea("Tuesday, sounds", n, "A bell when it is done, and quite a few more words than fit on one line", "gallery-walk/t.html") }).collect(),
         saves: (0..8).map(|n| SavePoint { file: n.to_string(), label: if n % 3 == 1 { "before sync".into() } else { String::new() }, local: 20_000 * day - n * day + 50_000_000 }).collect(),

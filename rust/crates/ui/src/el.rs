@@ -32,9 +32,9 @@ pub struct Span { pub text: String, pub color: Color, pub size: f32, pub face: F
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tip { pub text: String, pub most: f32, pub after_ms: i64, pub for_ms: i64 }
 
-/// The drawn icons (14 by 14), as the C# version had them.
+/// The drawn icons (14 by 14), as the C# version had them. GitHub's own mark is 16 by 16.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Icon { Road, Frames, Baton, Disk, Arrows, Plus }
+pub enum Icon { Road, Frames, Baton, Disk, Arrows, Plus, GitHub }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {
@@ -210,7 +210,7 @@ pub fn wrap<A>(children: Vec<El<A>>) -> El<A> { El::new(Kind::Wrap(children)) }
 /// `right` keeps its width, `left` gets the rest and is cut if need be.
 pub fn ends<A>(left: El<A>, right: El<A>) -> El<A> { El::new(Kind::Dock(vec![right.across(Align::End), left])) }
 pub fn shape<A>(s: Shape, w: f32, h: f32) -> El<A> { El::new(Kind::Shape(s)).wide(w).high(h).down(Align::Middle) }
-pub fn icon<A>(icon: Icon, color: Color) -> El<A> { let n = if icon == Icon::Plus { 12.0 } else { 14.0 }; El::new(Kind::Icon(icon, color)).wide(n).high(n).down(Align::Middle) }
+pub fn icon<A>(icon: Icon, color: Color) -> El<A> { let n = match icon { Icon::Plus => 12.0, Icon::GitHub => 16.0, _ => 14.0 }; El::new(Kind::Icon(icon, color)).wide(n).high(n).down(Align::Middle) }
 /// A sign from the icon font, such as an own button has. `size` is mostly 14.
 pub fn sign<A>(sign: &str, color: Color, size: f32) -> El<A> { El::new(Kind::Text { spans: vec![Span { text: sign.into(), color, size, face: Face::Signs }], wraps: false, align: 0.0 }).down(Align::Middle) }
 /// A box around one element.

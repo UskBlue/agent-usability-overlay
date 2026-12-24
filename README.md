@@ -58,6 +58,8 @@ Press **Sync** when it has a red dot. It gets the latest version of the overlay,
 
 **Auto sync** does this by itself each time you open Claude. It is on until you turn it off, with the switch under the arrow beside **Sync**.
 
+That menu also shows which version you have. The GitHub logo beside it opens the [issues page](https://github.com/UskBlue/agent-usability-overlay/issues), where you can send in ideas and report problems.
+
 Each version is signed with the maker's own key, which is not on GitHub. The overlay checks that before it installs anything, and changes nothing when it does not fit.
 
 If you pasted another project's link under the Sync arrow, Sync gets that project for that chat's folder. A pop-up first tells you it isn't the overlay's own project and shows its parts: Claude skills, agents and commands, instructions for Claude, and its folders. Skills, agents and commands can make Claude run things, so they start off. Turn on or off what you like. Sync asks again when the project gets a new part, and **Choose parts** under the arrow lets you change it. Claude settings, hooks and `.mcp.json` are never taken.

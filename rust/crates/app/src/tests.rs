@@ -322,6 +322,18 @@ fn keys() {
 }
 
 #[test]
+fn the_version_and_the_page_for_ideas() {
+    let mut r = rig();
+    r.press(Menu::Sync);
+    assert!(r.all().contains(&format!("Version {}", net::update::VERSION)), "{}", r.all());
+    r.act(menus::MenuAction::OpenIssues);
+    assert_eq!(*r.opened.borrow(), [overlay_model::ISSUES]);
+    use crate::outside::may_open;
+    assert!(may_open(overlay_model::ISSUES) && may_open("https://claude.ai/x") && may_open("claude://code/new"));
+    for bad in ["", overlay_model::HOME, "https://github.com/someone/else/issues", &format!("{}/../../x", overlay_model::ISSUES), "http://claude.ai/x", "file:///c:/a.exe"] { assert!(!may_open(bad), "{bad}"); }
+}
+
+#[test]
 fn chats_and_files() {
     let mut r = rig();
     r.press(Menu::Usage);
