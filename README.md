@@ -45,7 +45,7 @@ To remove everything, double-click **Uninstall**. Your save points are kept.
 
 Press **Sync** when it has a red dot. It gets the latest version of the overlay, builds it on your PC, installs it and restarts the overlay. Your settings are kept.
 
-To skip even that, open the arrow beside **Sync** and turn on **Auto sync**. The latest version of the overlay is then installed by itself each time you open Claude. It is off until you turn it on.
+**Auto sync** does this by itself each time you open Claude. It is on until you turn it off, with the switch under the arrow beside **Sync**. If you changed any overlay setting in version 2 to 11, it may still be off: turn it on there once.
 
 **Do you have the very first version?** Its Sync can't do this yet. Download the project and run **Install** once more, as above. After that, just press Sync.
 
@@ -96,7 +96,7 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 - It uses the Windows feature made for screen readers to find the icons and the chat name at the top of the Claude window.
 - It has no account and no tracking.
 - It goes online by itself for one thing: shortly after it starts, and then once an hour, it looks at this project's version number on GitHub. It sends nothing about you. Like any website, GitHub sees your internet address.
-- Sync downloads from GitHub when you press it, or when Claude opens if you turned on Auto sync.
+- Sync downloads from GitHub when you press it, and when you open Claude and there is a newer version, unless you turned off Auto sync.
 - My PCs is off until you turn on Tailscale there, or make or paste a code. Your PCs then swap their lists straight with each other: chat and project names, token counts, when each chat was last used and whether it is working or waiting, your limits and the PC's name. Nothing from inside your chats. By hand, that is encrypted with your code. With Tailscale, Tailscale encrypts it.
 - It adds one small mod to Claude Code, which Claude Code then lists in its settings. The mod writes your limits and what each chat is doing right now to a file on your PC, for the overlay. None of Claude's program files are changed.
 
