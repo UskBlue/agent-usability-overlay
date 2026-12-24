@@ -43,13 +43,13 @@ static class F3
         if (a.Length == 0)
         {
             int all = 0;
-            IntPtr d = CreateDesktop("overlay-test-fold", IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero);
+            IntPtr d = CreateDesktop("overlay-test-fold-" + Process.GetCurrentProcess().Id, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero);
             if (d == IntPtr.Zero) { Console.WriteLine("no desktop"); return 1; }
             foreach (string part in new[] { "throw", "fold", "win", "look", "scroll" })
             {
                 string o = Path.Combine(dir, "out-" + part + ".txt"), run = exe;
                 File.WriteAllText(o, "");
-                var s = new SI { desktop = "overlay-test-fold" }; s.cb = Marshal.SizeOf(s); PI p;
+                var s = new SI { desktop = "overlay-test-fold-" + Process.GetCurrentProcess().Id }; s.cb = Marshal.SizeOf(s); PI p;
                 if (part == "win") { run = Path.Combine(dir, "fake\\claude.exe"); Directory.CreateDirectory(Path.GetDirectoryName(run)); File.Copy(exe, run, true); }
                 if (!CreateProcess(null, new StringBuilder("\"" + run + "\" " + part + " \"" + o + "\""), IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, dir, ref s, out p)) { Console.WriteLine("no start " + Marshal.GetLastWin32Error()); return 1; }
                 var q = Process.GetProcessById(p.pid); IntPtr keep = q.Handle;
@@ -172,7 +172,7 @@ static class F3
             if (at.Value < from || at.Value + width > to) wrong++;
         }
         Is(wrong == 0, "100000 made-up title bars, also narrower than nothing: " + placed + " places, none over an icon or past an edge");
-        var si = new SI { desktop = "overlay-test-fold" }; si.cb = Marshal.SizeOf(si); PI p;
+        var si = new SI(); si.cb = Marshal.SizeOf(si); PI p;
         string exe = Process.GetCurrentProcess().MainModule.FileName;
         CreateProcess(null, new StringBuilder("\"" + exe + "\" hung \"" + o + ".hung\""), IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, Path.GetDirectoryName(exe), ref si, out p);
         System.Threading.Thread.Sleep(1500);
