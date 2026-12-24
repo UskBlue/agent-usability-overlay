@@ -54,8 +54,9 @@ try {
     # The files go on a branch of their own, beside the project's history, which the workflow deletes again.
     $branch = "$out\branch"; New-Item -ItemType Directory "$branch\files", "$branch\.github\workflows" | Out-Null
     Copy-Item "$files\*" "$branch\files"; Copy-Item "$PSScriptRoot\NOTES.md" $branch; Copy-Item "$project\.github\workflows\release.yml" "$branch\.github\workflows"
+    $git_dir = Invoke-Git rev-parse --absolute-git-dir
     $env:GIT_INDEX_FILE = "$out\index"
-    Invoke-Git -c core.autocrlf=false -c core.safecrlf=false "--work-tree=$branch" add -A -f . | Out-Null
+    Invoke-Git -C $branch -c core.autocrlf=false -c core.safecrlf=false "--git-dir=$git_dir" "--work-tree=$branch" add -A -f . | Out-Null
     $tree = Invoke-Git write-tree
     Remove-Item Env:GIT_INDEX_FILE
     $commit = Invoke-Git commit-tree $tree -m "The files of version $Version"
