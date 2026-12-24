@@ -11,6 +11,7 @@ using System.Threading;
 static class LT
 {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetShortPathName(string p, StringBuilder s, int n);
+    [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
     static int bad;
     static void Is(bool ok, string n) { Console.WriteLine((ok ? "ok   " : "FAIL ") + n); if (!ok) bad++; }
     static string Try(Action act) { try { act(); return ""; } catch (Exception t) { return t.GetType().Name + ": " + t.Message; } }
@@ -32,19 +33,29 @@ static class LT
         return app;
     }
 
+    /// <summary>A copy of this program that, like the overlay itself, opens no window for text: that one would come to the front and take the keyboard from whoever is typing.</summary>
+    static void Quiet(string to)
+    {
+        byte[] all = File.ReadAllBytes(System.Reflection.Assembly.GetExecutingAssembly().Location);
+        all[BitConverter.ToInt32(all, 0x3C) + 0x5C] = 2; // The kind of program in its header: 3 is one with a window for text, 2 is one without.
+        File.WriteAllBytes(to, all);
+    }
+
     /// <summary>Arguments: the "files" folder of the project, and an empty folder to play in.</summary>
     static int Main(string[] a)
     {
         if (a.Length == 0) { Thread.Sleep(20000); return 0; } // A stand-in for a running program.
-        if (a[0] == "--after") { Thread.Sleep(6000); return 0; } // A stand-in for the new version.
+        if (a[0] == "--after") { File.WriteAllText(System.Reflection.Assembly.GetExecutingAssembly().Location + ".txt", GetConsoleWindow() == IntPtr.Zero ? "none" : "a window"); Thread.Sleep(6000); return 0; } // A stand-in for the new version.
         string next = Path.Combine(a[1], "next one"); Directory.CreateDirectory(next);
-        File.Copy(System.Reflection.Assembly.GetExecutingAssembly().Location, Path.Combine(next, "ClaudeUsage.exe"));
+        Quiet(Path.Combine(next, "ClaudeUsage.exe"));
         var ear = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0) { ExclusiveAddressUse = true }; ear.Start();
         int port = ((System.Net.IPEndPoint)ear.LocalEndpoint).Port;
         Update.StartNew(next); Thread.Sleep(1500); ear.Stop();
         Process[] on = Process.GetProcessesByName("ClaudeUsage").Where(p => { try { return p.MainModule.FileName.StartsWith(next, StringComparison.OrdinalIgnoreCase); } catch (Exception) { return false; } }).ToArray();
         string held = Try(() => { var again = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, port) { ExclusiveAddressUse = true }; again.Start(); again.Stop(); });
         Is(on.Length == 1 && held == "", "a new version does not hold the old one's open port " + held);
+        string wrote = Path.Combine(next, "ClaudeUsage.exe.txt"), window = File.Exists(wrote) ? File.ReadAllText(wrote) : "did not start";
+        Is(window == "none", "the test itself opens no window that takes the keyboard: " + window);
         byte[] zip = Zip(a[0]);
         string app = App(a[1], "O'Brien & \u0416\u65E5 (x) 100%"), exe = Path.Combine(app, "ClaudeUsage.exe"), old = Path.Combine(app, "ClaudeUsage.old.exe");
         string temp = Path.Combine(a[1], "T'emp & \u0416\u65E5 (x) 100%"); Directory.CreateDirectory(temp);
