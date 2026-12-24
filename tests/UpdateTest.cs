@@ -43,7 +43,7 @@ static class UT
         Is(Fails(() => Update.Run(app, r => new byte[] { 1, 2 })).Contains("broken") && File.ReadAllText(exe) == "old", "a broken download changes nothing");
         using (new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete)) // As Windows holds a running program.
             Is(Update.Run(app, r => Zip(a[0], (n, s) => s.Replace(now, next))), "a newer one is put in place while the old one runs");
-        Is(new FileInfo(exe).Length > 50000 && File.ReadAllText(Path.Combine(app, "ClaudeUsage.old.exe")) == "old" && File.ReadAllText(Path.Combine(app, "Update.cs")).Contains(next), "new program and code are there");
+        Is(new FileInfo(exe).Length > 50000 && File.ReadAllText(Path.Combine(app, "ClaudeUsage.old.exe")) == "old" && File.ReadAllText(Path.Combine(app, "Update.cs")).Contains(next) && File.ReadAllText(exe + ".config").Contains("GCgen0size"), "new program, its settings and code are there");
         Is(File.ReadAllText(settings) == "mine" && File.Exists(Path.Combine(mod, "hooks", "register.ts")), "settings kept, mod updated");
         Is(!Directory.GetDirectories(Path.GetTempPath(), "claude-overlay-*").Any(), "cleaned up after itself");
         Update.After("0", app); Update.After("999999", app);

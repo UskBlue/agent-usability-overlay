@@ -12,7 +12,7 @@ $refs = 'WPF\PresentationFramework', 'WPF\PresentationCore', 'WPF\WindowsBase', 
 $src = $names | ForEach-Object { "`"$app\$_.cs`"" }
 # {0} is the test's own empty folder.
 $all = @(@(
-    @('WindowTest', ''), @('FlickerTest', ''), @('KeysTest', 'x'), @('EdgeTest', 'x'), @('PcsTest', '"{0}"'), @('CheckTest', '"{0}"'), @('UpdateTest', "`"$files`" `"{0}`""), @('ExtraTests', '"{0}\xt"'),
+    @('WindowTest', ''), @('FlickerTest', ''), @('RamTest', ''), @('KeysTest', 'x'), @('EdgeTest', 'x'), @('PcsTest', '"{0}"'), @('CheckTest', '"{0}"'), @('UpdateTest', "`"$files`" `"{0}`""), @('ExtraTests', '"{0}\xt"'),
     @('Tests', "`"{0}`" `"$PSScriptRoot\made-up\chat.jsonl`" `"$PSScriptRoot\made-up`""), @('NumTest', ''), @('FoldTest', ''), @('GlowTest', ''), @('LifeTest', "`"$files`" `"{0}`""),
     @('GuardTest', '"{0}\w"'), @('HandTest', '"{0}\w"'), @('MineTest', '"{0}\w"'), @('LinkTest', '"{0}"')) | Where-Object { -not $Only -or $_[0] -in $Only })
 function Wait-Slot($list, $most) { while (@($list | Where-Object { -not $_.P.HasExited }).Count -ge $most) { Start-Sleep -Milliseconds 100 } }
