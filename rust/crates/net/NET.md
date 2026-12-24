@@ -43,7 +43,7 @@
 
 ## Releases
 
-`crates/setup/release/publish.ps1 -Version N` does all of it, on any PC with the key. It raises `VERSION` on main last, once the files are there and right.
+`crates/setup/release/publish.ps1 -Version N` does all of it, on any PC with the key. It raises `VERSION` on main last, once the files are there and right. It runs all tests first, but not again when they passed before with exactly the same files and version, as after `-Try`.
 
 Overlays of version 25 and older don't take a release: `files/get.ps1` installs over them.
 

@@ -1,6 +1,7 @@
 # Releases a new version, from any PC that has the key: tests it, builds it, signs it, and puts it on GitHub.
 #   publish.ps1 -Version 27            all of it
 #   publish.ps1 -Version 27 -Try       all but putting it on GitHub; the numbers in the files are set back
+# The tests are left out only when they all passed before with exactly the same files, as after -Try: see tests.ps1.
 # First write what is new in NOTES.md, with "Version 27" in its first line, and commit all work.
 param([Parameter(Mandatory)][int]$Version, [string]$Key = (Join-Path $env:USERPROFILE 'Agent Usability Overlay key\release.key'), [switch]$Try)
 $ErrorActionPreference = 'Stop'
@@ -32,7 +33,7 @@ try {
     # ---- Make it ----
     Set-Text 'VERSION' '\d+' "$Version"
     Set-Text 'rust\crates\net\src\update.rs' 'pub const VERSION: u32 = \d+;' "pub const VERSION: u32 = $Version;"
-    & cargo test --locked --workspace --manifest-path "$rust\Cargo.toml" --target-dir "$rust\target-app"; if ($LASTEXITCODE) { throw 'A test failed.' }
+    & "$PSScriptRoot\tests.ps1"
     $env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE\.cargo=cargo --remap-path-prefix=$env:USERPROFILE\.rustup=rustup --remap-path-prefix=$project=overlay"
     & cargo build --release --locked --manifest-path "$rust\Cargo.toml" --target-dir $made -p overlay-signer; if ($LASTEXITCODE) { throw 'It does not build.' }
     $sign = "$made\release\overlay-sign.exe"
