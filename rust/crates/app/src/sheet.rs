@@ -52,6 +52,8 @@ impl Sheet {
     pub fn draw(&mut self, text: &Text, now: Ms) -> Option<Pixels> { each!(&mut self.body, d => d.draw(text, now)) }
     pub fn next(&self, now: Ms) -> Option<Ms> { each!(&self.body, d => d.view.next(now)) }
     pub fn tip(&self, now: Ms) -> Option<ShownTip> { each!(&self.body, d => d.view.tip(now)) }
+    /// Whether it can be taken there, to drag it off its button. Only lists: the other menus belong to the chat that is open.
+    pub fn is_free(&self) -> bool { matches!(&self.body, Body::List(d) if d.view.is_free()) }
     pub fn cursor(&self) -> Cursor { each!(&self.body, d => d.view.cursor()) }
     pub fn caret(&self) -> Option<Px> { each!(&self.body, d => d.view.caret()) }
     pub fn input(&mut self, text: &Text, host: &mut dyn Host, input: Input, now: Ms) -> (Vec<Did>, bool) {

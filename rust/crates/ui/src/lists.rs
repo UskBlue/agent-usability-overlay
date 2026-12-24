@@ -1,6 +1,6 @@
 //! The usage list and the Logistics list.
-use crate::{bar::percent_text, clock::Clock, el::*, paint::*};
-use overlay_model::{time::{span, DAY, MINUTE}, tokens, App, Chat, FileUse, FullAt, Limit, Project, Snapshot};
+use crate::{bar::percent_text, clock::Clock, el::*, maxes::*, paint::*};
+use overlay_model::{time::{span, DAY, MINUTE}, tokens, App, Cap, Chat, FileUse, FullAt, Limit, Project, Snapshot, Stop};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -12,11 +12,15 @@ pub enum ListAction {
     /// Show a file in its folder, never open it: a file a chat made may be a program.
     Reveal(String),
     MoreShared, MoreFiles,
+    /// The most a chat or project may use. 0 takes it off.
+    SetMax(Cap),
+    /// Closes a list that was dragged off its button.
+    PutAway,
 }
 
 /// What the person has folded out. Lives as long as the overlay.
 #[derive(Debug, Clone, Default)]
-pub struct Lists { pub unfolded: HashSet<String>, /** Rows more than at first. */ more_shared: usize, more_files: usize }
+pub struct Lists { pub unfolded: HashSet<String>, /** Rows more than at first. */ more_shared: usize, more_files: usize, pub caps: Vec<Cap>, pub stops: Vec<Stop>, /** Dragged off their buttons. */ pub is_usage_torn: bool, pub is_logistics_torn: bool }
 impl Lists {
     /// Before the Logistics menu opens: it starts short.
     pub fn opened(&mut self) { self.more_shared = 0; self.more_files = 0; }
@@ -76,13 +80,15 @@ fn figures<A>(theme: &Theme, total: i64, day: i64, window: i64, percent: Option<
 }
 fn lit_row(child: El<ListAction>, theme: &Theme) -> El<ListAction> { boxed(child, Skin { over: Some(theme.raised), down: Some(theme.line), round: [6.0; 4], pad: Edges::new(7.0, 4.0, 7.0, 4.0), ..Skin::default() }) }
 
-fn chat_row(c: &Chat, theme: &Theme) -> El<ListAction> {
+fn chat_row(c: &Chat, theme: &Theme, lists: &Lists, clock: &Clock) -> El<ListAction> {
     let color = Color::hex(&c.color);
     let mut row = vec![ring(c.percent.unwrap_or(0) as f32, color, 14.0)];
     columns(&mut row, figures(theme, c.total_tokens, c.tokens, c.window_tokens, c.percent));
     row.push(if c.is_open { strong(c.title.as_str(), color, 12.0) } else { text(c.title.as_str(), color, 12.0) }.margin(8.0, 0.0, 0.0, 0.0));
     let mut all = vec![El::new(Kind::Dock(row))];
     for l in &c.doing { all.push(text(l.as_str(), if c.is_waiting { AMBER } else { theme.dim }, 11.0).margin(22.0, 1.0, 0.0, 0.0)); }
+    let stop = lists.stops.iter().find(|s| s.chat == c.id && c.pc.is_none() && !s.is_project);
+    if let Some(l) = max_line(&lists.caps, stop, |m| !m.is_project && m.is_for(c), theme, clock) { all.push(l.margin(22.0, 1.0, 0.0, 0.0)); }
     let mut e = lit_row(column(all), theme);
     if c.app_id.is_none() { if let Kind::Box(s, _) = &mut e.kind { s.over = None; } }
     let e = e.margin(9.0, 0.0, -7.0, 0.0);
@@ -90,7 +96,7 @@ fn chat_row(c: &Chat, theme: &Theme) -> El<ListAction> {
 }
 
 /// A project's own figures, and under it, once clicked, its chats.
-fn project_row(p: &Project, theme: &Theme, lists: &Lists) -> El<ListAction> {
+fn project_row(p: &Project, theme: &Theme, lists: &Lists, clock: &Clock) -> El<ListAction> {
     let is_out = lists.unfolded.contains(&p.key);
     let arrow = Shape::Path { data: if is_out { "M0,0 L4,4 L8,0" } else { "M0,0 L4,4 L0,8" }.into(), color: theme.dim, thick: 1.4, is_round: false };
     let mut row = vec![shape(arrow, 9.0, 9.0).margin(1.0, if is_out { 4.0 } else { 2.0 }, 4.0, 0.0)];
@@ -105,10 +111,14 @@ fn project_row(p: &Project, theme: &Theme, lists: &Lists) -> El<ListAction> {
         let says = [(waiting, "waiting for you"), (busy, "working")].iter().filter(|s| s.0 > 0).map(|s| format!("{} {}", s.0, s.1)).collect::<Vec<_>>().join(", ");
         all.push(text(says, if waiting > 0 { AMBER } else { theme.dim }, 11.0).margin(14.0, 1.0, 0.0, 0.0));
     }
+    let stop = lists.stops.iter().find(|s| s.is_project && p.chats.iter().any(|c| c.id == s.chat && c.pc.is_none()));
+    if let Some(l) = max_line(&lists.caps, stop, |m| m.is_project && p.chats.iter().any(|c| m.is_for(c)), theme, clock) { all.push(l.margin(14.0, 1.0, 0.0, 0.0)); }
+    let stopped = p.chats.iter().filter(|c| c.pc.is_none() && lists.stops.iter().any(|s| s.chat == c.id && !s.is_project)).count();
+    if !is_out && stopped > 0 { all.push(text(format!("{stopped} stopped at its max"), RED, 11.0).margin(14.0, 1.0, 0.0, 0.0)); }
     let e = lit_row(column(all), theme).margin(-7.0, 0.0, -7.0, 0.0).tip(if is_out { "Hide its chats" } else { "Show its chats" }).on(ListAction::Fold(p.key.clone()));
     if !is_out { return e; }
     let mut both = vec![e];
-    both.extend(p.chats.iter().map(|c| chat_row(c, theme)));
+    both.extend(p.chats.iter().map(|c| chat_row(c, theme, lists, clock)));
     column(both).margin(0.0, 0.0, 0.0, 4.0)
 }
 
@@ -144,15 +154,16 @@ pub fn usage(shot: &Snapshot, lists: &Lists, theme: &Theme, clock: &Clock) -> El
             let old = if shot.old_pcs.contains(&name) { ", old version, counts too low" } else { "" };
             list.push(dim(format!("{name}{seen}{old}")).margin(0.0, 7.0, 0.0, 2.0));
         }
-        list.push(project_row(&p, theme, lists));
+        list.push(project_row(&p, theme, lists, clock));
     }
     // With very many chats the panel would go off the screen.
     all.push(scroll(USAGE_LIST, column(list), 460.0));
+    if !shot.is_reading && !shot.limits.is_empty() { all.push(line(theme).margin(0.0, 9.0, 0.0, 5.0)); all.push(maxes(shot, lists, theme, clock)); }
     if !shot.chats.is_empty() && !shot.is_reading {
         // Claude's own usage page counts these too, so its total for a project is higher.
         all.push(wrapped(if is_claude { "Code chats from the last 24h. Cloud chats are not included." } else { "Chats from the last 24h on this PC." }, theme.dim).gap(8.0));
     }
-    menu(column(all), 420.0, theme)
+    panel(all, "Usage", lists.is_usage_torn, theme)
 }
 
 // ---- Logistics ----
@@ -205,5 +216,5 @@ pub fn logistics(shot: &Snapshot, lists: &Lists, theme: &Theme, clock: &Clock) -
     if n == 0 { all.push(text("None yet", theme.dim, 11.0).gap(3.0)); }
     else { all.push(column(vec![growing("all files".into(), shot.files.iter().map(|f| file_row(f, shot, theme, clock)).collect(), FILES.0, lists.more_files, (250.0, 460.0), theme, ListAction::MoreFiles)]).gap(4.0)); }
     all.push(text("This PC only. Files made by a command can be missing.", theme.dim, 11.0).gap(8.0));
-    menu(column(all), 420.0, theme)
+    panel(all, "Logistics", lists.is_logistics_torn, theme)
 }

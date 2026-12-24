@@ -2,6 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Limit, SessionEntry } from '../types'
 import { describeTool, oneLine } from './describe'
+import { isHeld, look, refusal, turnBegan, turnEnded, wrote } from './stop'
 
 // Leaves limits and what this chat is doing in the mod's store on this PC, for the buttons,
 // and sends the prompt of a button the person pressed.
@@ -78,6 +79,7 @@ async function ownEntry($: EngineInterface, now: number): Promise<SessionEntry> 
     limitsAt,
     takesPrompts: true,
     takesOwn: true,
+    takesStops: true,
     taken,
     failed,
     at: now,
@@ -122,7 +124,9 @@ async function tick($: EngineInterface): Promise<void> {
     ownId = id
     if (since === 0) since = now
 
-    const prompt = await promptFor($, id, now)
+    await look($, id, now).catch(() => undefined)
+    // One that is stopped takes no press: the button then says so.
+    const prompt = isHeld(now) ? undefined : await promptFor($, id, now)
     const own = await ownEntry($, now)
     // Token counts and the heartbeat move all the time: on their own they
     // are written only once per heartbeat.
@@ -221,7 +225,29 @@ export const register: Register = on => {
     return next(e)
   })
 
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) turnBegan(e.turnId)
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined) turnEnded(e.turnId)
+    return next(e)
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    const now = await $.clock.now()
+    const id = await $.session.id()
+    await look($, id, now).catch(() => undefined)
+    const why = refusal(now)
+    if (why !== undefined) return { drop: why }
+    await wrote($, id).catch(() => undefined)
+    return next(e)
+  })
+
   on('tool.call', async ($, e, next) => {
+    const why = refusal(await $.clock.now())
+    if (why !== undefined) return { deny: why }
     const args = e as unknown as Readonly<Record<string, unknown>>
     const text = clip(await $.session.redact(clip(describeTool(String(e.tool), args), MOST_REDACT)), 160)
     calls.set(e.tool_use_id, {

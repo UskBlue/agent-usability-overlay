@@ -37,6 +37,7 @@ impl Paths {
         Paths { saves: home.join("Claude save points"), temp: std::env::temp_dir(), home, app_data, data, system }
     }
     pub fn choices(&self) -> PathBuf { self.data.join("choices.json") }
+    pub fn caps(&self) -> PathBuf { self.data.join("caps.json") }
     pub fn sync(&self) -> PathBuf { self.data.join("sync.json") }
 
     /// Only a project's own folder is copied or written to, never a drive or the person's whole home. Gives its full path.

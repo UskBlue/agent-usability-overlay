@@ -57,6 +57,8 @@ pub unsafe extern "system" fn on_change(_: HWINEVENTHOOK, event: u32, h: HWND, o
     });
 }
 
+/// Windows then tells once that the pointer has left, or at once if it is elsewhere already.
+unsafe fn tell_leave(h: HWND) { _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }); }
 fn held() -> Held { let is = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0; Held { ctrl: is(VK_CONTROL), alt: is(VK_MENU), shift: is(VK_SHIFT) } }
 fn key(code: u32) -> Option<Key> {
     Some(match VIRTUAL_KEY(code as u16) {
@@ -80,16 +82,16 @@ unsafe extern "system" fn on_message(h: HWND, message: u32, w: WPARAM, l: LPARAM
             WM_MOUSEMOVE => {
                 // Windows tells of moves that are none, as when a window changes under the pointer.
                 if i.over.replace((id, x, y)) == (id, x, y) { return LRESULT(0); }
-                let mut leave = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
-                _ = TrackMouseEvent(&mut leave);
+                tell_leave(h);
                 let mut all = i.raw.borrow_mut();
                 let now = Raw::Mouse(id, Mouse::Move { x, y });
                 if matches!(all.back(), Some(Raw::Mouse(last, Mouse::Move { .. })) if *last == id) { all.pop_back(); }
                 all.push_back(now);
             }
+            WM_MOUSELEAVE if GetCapture() == h => {} // A button is held: it is told once that is let go.
             WM_MOUSELEAVE => { i.over.set((0, 0, 0)); put(Raw::Mouse(id, Mouse::Leave)); }
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => { if is_menu { SetCapture(h); } put(Raw::Mouse(id, Mouse::Down { x, y, button, at })); }
-            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => { put(Raw::Mouse(id, Mouse::Up { x, y, button, at })); if is_menu { _ = ReleaseCapture(); } }
+            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => { put(Raw::Mouse(id, Mouse::Up { x, y, button, at })); if is_menu { _ = ReleaseCapture(); tell_leave(h); } }
             WM_MOUSEWHEEL => {
                 let r = sys::window_rect(h);
                 put(Raw::Mouse(id, Mouse::Wheel { x: x - r.l, y: y - r.t, notches: (w.0 >> 16) as i16 as f64 / 120.0 }));

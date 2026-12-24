@@ -23,7 +23,7 @@ pub fn uninstall(s: &dyn System) -> bool {
     for folder in [places.mod_folder(), app.join(files::BEFORE), app.join(kept)] { is_gone &= s.delete_folder(&folder).is_ok(); }
     // What the overlay and its mod kept beside Claude Code's own files.
     let (asked, store) = (places.claude().join("usage-button"), places.claude().join("plugins").join("store"));
-    for name in ["request.json", "request.json.new"] { is_gone &= s.delete(&asked.join(name)).is_ok(); }
+    for name in ["request.json", "request.json.new", "stops.json", "stops.json.new"] { is_gone &= s.delete(&asked.join(name)).is_ok(); }
     for e in fs::read_dir(store).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         if name.starts_with("usage-button-feed_") && name.ends_with(".json") { is_gone &= s.delete(&e.path()).is_ok(); }

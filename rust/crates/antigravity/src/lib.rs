@@ -165,6 +165,15 @@ fn ask(gemini: &Path, tell: &Sender<News>, with_limits: bool, is_all: bool, unkn
     for id in unknown { if let Ok(c) = server.get(id, SHORT) { let _ = tell.send(News::One(c)); } }
 }
 
+/// The plugin that lets a chat be stopped at its max: one hook, which asks the overlay before each call of a model.
+pub fn hook_folder(gemini: &Path) -> PathBuf { gemini.join("config").join("plugins").join("usability-overlay") }
+fn has_hook(gemini: &Path) -> bool { hook_folder(gemini).join("hooks.json").is_file() }
+/// Its two files. `program` is the overlay's own.
+pub fn hook_files(program: &Path) -> [(&'static str, String); 2] {
+    [("plugin.json", json!({ "name": "usability-overlay", "version": "0.1.0", "description": "Stops a chat at the max you set for it in the overlay" }).to_string()),
+     ("hooks.json", json!({ "usability-overlay-max": { "PreInvocation": [{ "type": "command", "command": format!("\"{}\" --antigravity-hook", program.display()), "timeout": 5 }] } }).to_string())]
+}
+
 fn last_part(path: &str) -> &str { path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("") }
 
 /// The same colors for the same ids as in the C# version.
@@ -231,6 +240,25 @@ impl Provider for AntigravityReader {
             .map(|(root, mut parts)| { parts.sort_by_key(|p| (*p != root, p.clone())); (self.saved[&parts[0]].made, root, parts) }).collect();
         groups.sort();
 
+        // Without a 5-hour limit a max counts from the weekly one, and then all chats of the week count, also those that rest since.
+        let week = if five.is_none() { shot.limits.iter().find(|l| l.kind == "seven_day").and_then(|l| l.resets_at).filter(|r| *r > now).map(|r| r - 7 * DAY) } else { None };
+        let mut week_costs: HashMap<String, f64> = HashMap::new();
+        if let Some(week) = week {
+            let mut all: Vec<(SystemTime, String)> = self.saved.iter().filter(|(_, s)| time::of(s.stamp) >= week).map(|(id, s)| (s.made, id.clone())).collect();
+            all.sort();
+            let mut seen = HashSet::new();
+            for (_, id) in all {
+                let s = &self.saved[&id];
+                let t = self.tallies.entry(id.clone()).or_default();
+                let _ = t.follow(&s.path, s.size, Some(s.stamp));
+                let cost: f64 = t.replies.values().filter(|r| r.at >= week && seen.insert(r.print)).map(|r| r.cost).sum();
+                *week_costs.entry(self.root(&id)).or_default() += cost;
+            }
+            shot.week_cost = week_costs.values().sum();
+        }
+        let can_stop = has_hook(&self.gemini);
+        let helpers: HashMap<String, Vec<String>> = groups.iter().map(|(_, root, parts)| (root.clone(), parts.iter().filter(|p| *p != root).cloned().collect())).collect();
+
         let mut counted = HashSet::new();
         let mut asks: HashMap<String, (Ms, Sums, String)> = HashMap::new();
         let mut files: HashMap<String, FileUse> = HashMap::new();
@@ -294,6 +322,9 @@ impl Provider for AntigravityReader {
             // An estimate: the used part of the limit, split by what the tokens weigh.
             chat.percent = used.map(|u| if total == 0.0 { 0 } else { (u * chat.window_cost / total).round_ties_even() as i32 });
             chat.can_take_prompts = takes_prompts;
+            chat.can_stop = can_stop;
+            chat.week_cost = week_costs.get(&chat.id).copied().unwrap_or(0.0);
+            chat.helpers = helpers.get(&chat.id).cloned().unwrap_or_default();
             chat.is_busy = is_live && known.as_ref().is_some_and(|k| k.1);
             let ask = asks.get(&chat.id);
             if chat.is_busy {

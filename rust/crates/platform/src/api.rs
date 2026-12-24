@@ -159,6 +159,13 @@ pub trait Desk {
     fn move_menu(&mut self, menu: MenuId, at: Anchor);
     fn close_menu(&mut self, menu: MenuId);
     fn is_open(&self, menu: MenuId) -> bool;
+    /// The open menu lets go of its button and stays where it is, above all windows, under a number of its own, until `close_menu`. It no longer
+    /// takes the keyboard, and stays when the app is hidden. No `MenuClosed` is told of it. False when it is not open.
+    fn tear_menu(&mut self, menu: MenuId, torn: MenuId) -> bool;
+    /// Moves one that was torn off. A part of it always stays on a screen.
+    fn move_torn(&mut self, torn: MenuId, dx: i32, dy: i32);
+    /// The drag is over: the app gets the keyboard back, if the menu still had it.
+    fn drop_torn(&mut self, torn: MenuId);
     /// Where text is typed in a menu, in its pixels, for input methods.
     fn set_caret(&mut self, menu: MenuId, caret: Rect);
     /// A few words beside the mouse pointer, which never get a click; None takes them away.

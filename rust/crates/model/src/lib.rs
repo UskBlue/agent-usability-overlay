@@ -1,8 +1,10 @@
 //! What every part of the overlay shares: chats, limits, prices and times. No part of it reads files or draws.
+mod cap;
 pub mod json;
 pub mod price;
 pub mod time;
 mod snapshot;
+pub use cap::*;
 pub use price::Price;
 pub use snapshot::*;
 use std::fmt;

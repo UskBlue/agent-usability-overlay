@@ -5,7 +5,7 @@ use overlay_platform::{Button, Combo, Cursor, Face, Rect};
 use std::{cell::RefCell, collections::VecDeque, fs, io::Write, rc::Rc, sync::{atomic::{AtomicU32, Ordering::SeqCst}, Mutex}, time::Instant};
 
 #[derive(Default)]
-struct Pretend { faces: [Face; 3], out: VecDeque<Event>, open: Option<MenuId>, picture: Size, timers: HashMap<TimerId, u64>, copied: String, combos: Vec<Option<Combo>>, is_paused: bool, is_over: bool, is_held: bool, tip: bool, is_tight: bool, is_hidden: bool }
+struct Pretend { faces: [Face; 3], out: VecDeque<Event>, open: Option<MenuId>, torn: Vec<(MenuId, i32, i32)>, picture: Size, timers: HashMap<TimerId, u64>, copied: String, combos: Vec<Option<Combo>>, is_paused: bool, is_over: bool, is_held: bool, tip: bool, is_tight: bool, is_hidden: bool }
 impl Desk for Pretend {
     fn scale(&self) -> f64 { 1.0 }
     fn is_shown(&self) -> bool { !self.is_hidden }
@@ -15,9 +15,12 @@ impl Desk for Pretend {
     fn set_cursor(&mut self, _: Cursor) {}
     fn toggle_menu(&mut self, m: MenuId, _: Anchor, _: By) { if self.open == Some(m) { self.close_menu(m); } else { self.out.push_front(Event::MenuOpening { menu: m, most: Size { w: 1900, h: 900 }, is_quick: false }); } }
     // As in the real one: the menu before is told to be closed only after the new one is there.
-    fn show_menu(&mut self, m: MenuId, p: Pixels) { assert!(!p.is_empty(), "menu {m} has no picture"); if self.open != Some(m) { if let Some(b) = self.open.replace(m) { self.out.push_back(Event::MenuClosed { menu: b }); } } self.picture = p.size; }
+    fn show_menu(&mut self, m: MenuId, p: Pixels) { assert!(!p.is_empty(), "menu {m} has no picture"); if self.torn.iter().any(|t| t.0 == m) { return; } if self.open != Some(m) { if let Some(b) = self.open.replace(m) { self.out.push_back(Event::MenuClosed { menu: b }); } } self.picture = p.size; }
     fn move_menu(&mut self, _: MenuId, _: Anchor) {}
-    fn close_menu(&mut self, m: MenuId) { if self.open == Some(m) { self.open = None; self.out.push_back(Event::MenuClosed { menu: m }); } }
+    fn tear_menu(&mut self, m: MenuId, t: MenuId) -> bool { if self.open != Some(m) { return false; } self.open = None; self.torn.push((t, 0, 0)); true }
+    fn move_torn(&mut self, m: MenuId, dx: i32, dy: i32) { let t = self.torn.iter_mut().find(|t| t.0 == m).unwrap(); (t.1, t.2) = (t.1 + dx, t.2 + dy); }
+    fn drop_torn(&mut self, _: MenuId) {}
+    fn close_menu(&mut self, m: MenuId) { self.torn.retain(|t| t.0 != m); if self.open == Some(m) { self.open = None; self.out.push_back(Event::MenuClosed { menu: m }); } }
     fn is_open(&self, m: MenuId) -> bool { self.open == Some(m) }
     fn set_caret(&mut self, _: MenuId, _: Rect) {}
     fn set_tip(&mut self, p: Option<Pixels>) { self.tip = p.is_some(); }
@@ -430,4 +433,73 @@ fn typed_words_outlive_the_end() {
     r.tell(Event::AppEnded);
     assert!(r.desk.is_over);
     assert_eq!(actions::Choices::new(&r.core.paths.choices()).new_extra, "in Dutch");
+}
+
+#[test]
+fn a_list_is_dragged_off_and_stays() {
+    for app in [App::Claude, App::Antigravity] {
+        let mut r = rig_for(app, None);
+        for (n, menu) in [Menu::Usage, Menu::Logistics].into_iter().enumerate() {
+            r.press(menu);
+            let (anchored, torn, w) = (Place::Menu(id_of(menu)), Place::Menu(id_of(menu) + TORN), r.desk.picture.w);
+            let go = |r: &mut Rig, on, what| r.tell(Event::Mouse { on, what });
+            go(&mut r, anchored, Mouse::Move { x: w / 2, y: 6 });
+            go(&mut r, anchored, Mouse::Down { x: w / 2, y: 6, button: Button::Left, at: 1 });
+            go(&mut r, anchored, Mouse::Move { x: w / 2 + 3, y: 6 });
+            assert_eq!(r.menu(), Some(menu), "a hand that shakes does not tear it off");
+            go(&mut r, anchored, Mouse::Move { x: w / 2 + 40, y: 30 });
+            assert_eq!((r.menu(), r.core.torn.len(), r.desk.torn[n]), (None, n + 1, (id_of(menu) + TORN, 40, 24)));
+            go(&mut r, torn, Mouse::Move { x: w / 2 + 10, y: 6 });
+            go(&mut r, torn, Mouse::Up { x: w / 2 + 10, y: 6, button: Button::Left, at: 2 });
+            go(&mut r, torn, Mouse::Move { x: w / 2 + 90, y: 6 });
+            assert_eq!(r.desk.torn[n], (id_of(menu) + TORN, 50, 24), "once let go it stays");
+        }
+        r.press(Menu::Settings);
+        r.tell(Event::Shown(false));
+        r.chats(|c| c.project = Some("Another name".into()));
+        r.read();
+        let Body::List(d) = &r.core.torn[0].body else { panic!() };
+        assert!(words(d.view.tree()).contains("Another name"), "it goes on showing what is new");
+        r.press(Menu::Usage);
+        assert_eq!((r.core.torn.len(), r.desk.torn.len(), r.core.lists.is_usage_torn), (1, 1, false), "its button puts it away");
+        r.press(Menu::Usage);
+        assert_eq!(r.menu(), Some(Menu::Usage), "and then opens it as before");
+        let away = id_of(Menu::Logistics) + TORN;
+        let Body::List(d) = &r.core.torn[0].body else { panic!() };
+        let all = d.view.tree().unwrap().all().into_iter().filter(|e| e.on == Some(ListAction::PutAway)).count();
+        assert_eq!(all, 1, "it has a cross");
+        r.core.close_torn(Menu::Logistics, &mut r.desk);
+        assert!(!r.desk.torn.iter().any(|t| t.0 == away));
+    }
+}
+
+#[test]
+fn a_max_stops_the_chat_until_it_is_raised() {
+    for app in [App::Claude, App::Antigravity] {
+        let mut r = rig_for(app, None);
+        r.chats(|c| { c.window_cost = 5.0; c.project_id = Some("p1".into()); });
+        r.read();
+        let file = actions::caps::stops_file(&actions::Paths::below(&r.dir), app);
+        r.press(Menu::Usage);
+        assert!(r.all().contains("Set a max") && !r.all().contains("No max"));
+        let pick = |r: &mut Rig, words: &str, n: usize| {
+            let Some(Body::List(d)) = r.core.sheet.as_ref().map(|s| &s.body) else { panic!() };
+            let a = d.view.tree().unwrap().all().into_iter().filter(|e| e.on.is_some() && e.all().iter().any(|c| c.words().is_some_and(|w| w.starts_with(words)))).filter_map(|e| e.on.clone()).nth(n).unwrap_or_else(|| panic!("no {words}"));
+            match r.core.lists.act(a, &r.core.shot) { Some(a) => r.core.list_action(a, &mut r.desk), None => r.core.redraw_sheet() }
+        };
+        pick(&mut r, "Set a max", 0);
+        assert!(r.all().contains("used ~20%"), "{}", r.all());
+        pick(&mut r, "25%", 0);
+        assert!(r.core.caps.stops.is_empty() && !file.exists(), "20% of the limit is under 25%");
+        assert!(r.all().contains("can't be stopped yet"), "nothing in this chat can stop it");
+        pick(&mut r, "10%", 0);
+        assert_eq!(actions::caps::read_stops(&file).iter().map(|s| s.chat.as_str()).collect::<Vec<_>>(), ["abc"]);
+        assert!(r.all().contains("stopped until"), "{}", r.all());
+        pick(&mut r, "+5", 0);
+        assert_eq!(r.core.caps.all[0].max, 15);
+        pick(&mut r, "No max", 0);
+        assert!(actions::caps::read_stops(&file).is_empty() && !r.all().contains("stopped until"));
+        pick(&mut r, "10%", 1);
+        assert!(r.core.caps.stops[0].is_project, "the second row is the project's");
+    }
 }

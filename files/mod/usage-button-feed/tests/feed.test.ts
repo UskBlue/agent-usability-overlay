@@ -178,5 +178,5 @@ test('a chat that starts again and again looks no more often', async ($, on) => 
   for (let n = 0; n < 5; n++) await $.session.start(own)
   seen.calls = {}
   await clock.advance(30_000)
-  expect(seen.calls['fs.read']! <= 11).toBe(true)
+  expect(seen.calls['fs.read']! <= 22).toBe(true) // Two files at each look: presses and stops.
 })

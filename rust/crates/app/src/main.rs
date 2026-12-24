@@ -17,6 +17,15 @@ fn main() { eprintln!("The overlay does not work here yet."); }
 #[cfg(windows)]
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Antigravity asks before each call of a model: answered at once, and beside an overlay that runs.
+    if args.first().is_some_and(|a| a == "--antigravity-hook") {
+        use overlay_actions::caps::{hook, read_stops, stops_file};
+        let mut asked = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut asked);
+        let said = hook(&asked, &read_stops(&stops_file(&overlay_actions::Paths::real(), App::Antigravity)), time::now());
+        let _ = std::io::Write::write_all(&mut std::io::stdout(), said.as_bytes());
+        return;
+    }
     // Beside the others, as the new version also has to know which app it is for.
     let after = args.iter().position(|a| a == "--after").and_then(|at| args.drain(at..(at + 2).min(args.len())).nth(1));
     let start = Start::of(&args);

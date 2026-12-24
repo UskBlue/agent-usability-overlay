@@ -144,6 +144,11 @@ impl<A: Clone + PartialEq> View<A> {
     /// Whether the pointer is on that element.
     pub fn is_over(&self, id: impl Into<Id>) -> bool { let id = id.into(); self.root.as_ref().is_some_and(|r| r.all().iter().any(|e| e.id == Some(id) && e.laid.is_over)) }
     pub fn focused(&self) -> Option<Id> { self.focus }
+    /// Whether nothing under the pointer does anything: a menu can be taken there and dragged.
+    pub fn is_free(&self) -> bool {
+        let Some((x, y)) = self.mouse else { return false };
+        self.drag.is_none() && self.bar_at(x, y).is_none() && self.root.as_ref().is_some_and(|r| under(r, x, y, &|e| e.on.is_some() || e.cursor != Cursor::Arrow).is_none())
+    }
     pub fn cursor(&self) -> Cursor {
         if let Some(d) = &self.drag { return if matches!(d, Drag::Marking) { Cursor::Beam } else { Cursor::Arrow }; }
         let Some((x, y)) = self.mouse else { return Cursor::Arrow };

@@ -18,6 +18,8 @@ pub struct Chat {
     pub total_tokens: i64,
     /// What the tokens in the current 5-hour window weigh for the limit: see Price.
     pub window_cost: f64,
+    /// The same since the week began, only for an app without a 5-hour limit.
+    pub week_cost: f64,
     /// Estimated percent of the 5-hour limit; None while that is not known.
     pub percent: Option<i32>,
     pub is_open: bool,
@@ -38,6 +40,10 @@ pub struct Chat {
     /// While a usage mod that takes prompts runs in it, and whether that mod is new enough for the person's own buttons.
     pub can_take_prompts: bool,
     pub can_take_own: bool,
+    /// While what runs in it can stop it at its max.
+    pub can_stop: bool,
+    /// Chats of its agents that the app counts as chats of their own: they stop with it.
+    pub helpers: Vec<String>,
     pub doing: Vec<String>,
 }
 
@@ -76,6 +82,8 @@ pub struct Snapshot {
     /// When each other PC last wrote its list.
     pub pcs: HashMap<String, Ms>,
     pub full_at: FullAt,
+    /// What all chats together weigh since the week began, only for an app without a 5-hour limit.
+    pub week_cost: f64,
     /// Every chat the app has a record of, used lately or not. last_at is when it was last looked at.
     pub known: Vec<Chat>,
     shown: Option<Chat>,
@@ -83,6 +91,16 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn five(&self) -> Option<&Limit> { self.limits.iter().find(|l| l.kind == "five_hour") }
+    /// The limit a max counts from: the 5-hour one, or for Antigravity the weekly one where the account has no other.
+    pub fn main_limit(&self) -> Option<&Limit> { self.five().or_else(|| self.limits.iter().find(|l| l.kind == "seven_day" && self.app == App::Antigravity)) }
+    /// How much of that limit these chats have used, in percent. An estimate, as the one shown for each chat, but not rounded.
+    pub fn share<'a>(&self, chats: impl Iterator<Item = &'a Chat>, now: Ms) -> Option<f64> {
+        let limit = self.main_limit()?;
+        if limit.resets_at.is_some_and(|r| r <= now) { return Some(0.0); }
+        let is_five = limit.kind == "five_hour";
+        let (mine, all): (f64, f64) = if is_five { (chats.map(|c| c.window_cost).sum(), self.chats.iter().map(|c| c.window_cost).sum()) } else { (chats.map(|c| c.week_cost).sum(), self.week_cost) };
+        Some(if all <= 0.0 { 0.0 } else { limit.percent * mine / all })
+    }
     /// The chat the buttons are about: the one on screen, or else the last one that was.
     pub fn open(&self) -> Option<&Chat> { self.chats.iter().find(|c| c.is_open).or(self.shown.as_ref()).or_else(|| self.chats.iter().find(|c| c.pc.is_none())) }
 

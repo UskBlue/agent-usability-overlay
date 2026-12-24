@@ -371,6 +371,7 @@ impl ClaudeReader {
                 read_doing(chat, s);
                 chat.can_take_prompts = json::flag(s, "takesPrompts");
                 chat.can_take_own = json::flag(s, "takesOwn");
+                chat.can_stop = json::flag(s, "takesStops");
                 let ask = last_ask.get(&chat.id).filter(|a| a.1 > 0 && json::str(s, "status") == "idle" && chat.doing.is_empty() && now - chat.last_at < 10 * MINUTE);
                 if let Some((at, tokens, cost)) = ask {
                     let mut line = format!("Last request: {}", overlay_model::tokens(*tokens));

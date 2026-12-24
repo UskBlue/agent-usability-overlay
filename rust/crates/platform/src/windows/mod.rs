@@ -31,6 +31,8 @@ const STAY: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOSIZE.0 | SWP_NOMOV
 
 struct PartWindow { h: HWND, is_stale: bool, shown: Option<Shape> }
 struct Menu { id: MenuId, h: HWND, at: Anchor, picture: Pixels, is_active: bool }
+/// A menu that was dragged off its button.
+struct Torn { id: MenuId, h: HWND, picture: Pixels }
 struct Opening { id: MenuId, at: Anchor, by: By }
 struct Pending { id: MenuId, at: Anchor, by: By, is_wanted: bool }
 
@@ -42,7 +44,7 @@ struct Overlay {
     target: Target,
     app: HWND, pid: u32, scale: f64, is_shown: bool, wide: i32, told: Option<WindowId>,
     parts: [PartWindow; 3], faces: [Face; 3], taken: Taken, layout: Layout, tip: Option<HWND>,
-    menu: Option<Menu>, opening: Option<Opening>, pending: Option<Pending>, clicks: HashMap<MenuId, u32>, is_quick: bool, turned_at: Option<u32>, front_at: Option<Instant>,
+    torn: Vec<Torn>, menu: Option<Menu>, opening: Option<Opening>, pending: Option<Pending>, clicks: HashMap<MenuId, u32>, is_quick: bool, turned_at: Option<u32>, front_at: Option<Instant>,
     /// The window the mouse is on.
     hover: Option<(isize, Place)>,
     drag: Drag,
@@ -115,7 +117,7 @@ impl Drop for Overlay {
         self.listen(false);
         unsafe {
             for h in self.hooks.drain(..).chain(self.front_hooks.drain(..)) { _ = UnhookWinEvent(h); }
-            for h in self.parts.iter().map(|p| p.h).chain(self.menu.as_ref().map(|m| m.h)).chain(self.tip) { _ = DestroyWindow(h); }
+            for h in self.parts.iter().map(|p| p.h).chain(self.menu.as_ref().map(|m| m.h)).chain(self.torn.iter().map(|t| t.h)).chain(self.tip) { _ = DestroyWindow(h); }
         }
         INBOX.with(|i| { i.raw.borrow_mut().clear(); i.changes.set(0); i.app.set(0); });
     }
@@ -130,7 +132,7 @@ impl Overlay {
         Ok(Overlay {
             target: options.target, app: none(), pid: 0, scale: 1.0, is_shown: false, wide: 0, told: None,
             parts, faces: Default::default(), taken: Taken::default(), layout: Layout::default(), tip: None,
-            menu: None, opening: None, pending: None, clicks: HashMap::new(), is_quick: false, turned_at: None, front_at: None, hover: None, drag: Drag::default(),
+            menu: None, torn: Vec::new(), opening: None, pending: None, clicks: HashMap::new(), is_quick: false, turned_at: None, front_at: None, hover: None, drag: Drag::default(),
             combos: Vec::new(), are_paused: false, are_on: false, keyboard: HKL::default(), keys_at: None, refused: None,
             timers: Timers::default(), out: VecDeque::new(), is_quitting: false,
             is_dirty: true, settled: None, looks: 2, check_at: now + LOOK_AGAIN, find_at: now, last_front: none(), front_hooks, hooks: Vec::new(),
@@ -264,6 +266,7 @@ impl Overlay {
 
     fn place_of(&self, h: isize) -> Option<Place> {
         if let Some(m) = self.menu.as_ref().filter(|m| m.h.0 as isize == h) { return Some(Place::Menu(m.id)); }
+        if let Some(t) = self.torn.iter().find(|t| t.h.0 as isize == h) { return Some(Place::Menu(t.id)); }
         Part::ALL.into_iter().zip(&self.parts).find(|(_, p)| p.h.0 as isize == h).and_then(|(part, p)| Some(Place::Part(part, p.shown?)))
     }
     fn input(&mut self, raw: Raw) {
@@ -472,6 +475,7 @@ impl Desk for Overlay {
         if ticks().wrapping_sub(at) < 60 { self.turn(id, anchor, by); } else { self.pending = Some(Pending { id, at: anchor, by, is_wanted: !self.is_open(id) }); }
     }
     fn show_menu(&mut self, id: MenuId, picture: Pixels) {
+        if let Some(t) = self.torn.iter_mut().find(|t| t.id == id) { if t.picture != picture { sys::paint(t.h, &picture, None); t.picture = picture; } return; }
         if self.opening.as_ref().is_some_and(|o| o.id == id) { if let Some(o) = self.opening.take() { self.open(o, picture); } return; }
         let Some(m) = self.menu.as_mut().filter(|m| m.id == id) else { return };
         if m.picture == picture { return; }
@@ -480,11 +484,40 @@ impl Desk for Overlay {
         if let Some((button, work)) = self.button(&at) { sys::paint(h, &picture, Some(menu_place(button, at.edge, picture.size, work))); }
     }
     fn move_menu(&mut self, id: MenuId, at: Anchor) { if let Some(m) = self.menu.as_mut().filter(|m| m.id == id && m.at != at) { m.at = at; self.is_dirty = true; self.follow_menu(); } }
+    fn tear_menu(&mut self, id: MenuId, torn: MenuId) -> bool {
+        if !self.is_open(id) || self.torn.iter().any(|t| t.id == torn) { return false; }
+        let Some(m) = self.menu.take() else { return false };
+        (self.pending, self.front_at) = (None, None);
+        // From now on a click in it leaves the keyboard where it is.
+        unsafe { SetWindowLongW(m.h, GWL_EXSTYLE, GetWindowLongW(m.h, GWL_EXSTYLE) | WS_EX_NOACTIVATE.0 as i32); }
+        if let Some(h) = &mut self.hover { if h.0 == m.h.0 as isize { h.1 = Place::Menu(torn); } }
+        self.torn.push(Torn { id: torn, h: m.h, picture: m.picture });
+        self.turned();
+        true
+    }
+    fn move_torn(&mut self, torn: MenuId, dx: i32, dy: i32) {
+        let Some(t) = self.torn.iter().find(|t| t.id == torn) else { return };
+        let r = sys::window_rect(t.h);
+        let (x, y) = (r.l + dx, r.t + dy);
+        let Some((_, work)) = sys::screen(unsafe { MonitorFromPoint(POINT { x: x + r.wide() / 2, y }, MONITOR_DEFAULTTONEAREST) }) else { return };
+        let some = r.wide() / 4;
+        let (x, y) = (x.clamp(work.l - r.wide() + some, (work.r - some).max(work.l)), y.clamp(work.t, (work.b - 40).max(work.t)));
+        unsafe { _ = SetWindowPos(t.h, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
+    }
+    fn drop_torn(&mut self, torn: MenuId) {
+        if self.torn.iter().any(|t| t.id == torn && t.h == unsafe { GetForegroundWindow() }) && !self.app.is_invalid() { self.to_front(self.app); }
+    }
     fn close_menu(&mut self, id: MenuId) {
+        if let Some(at) = self.torn.iter().position(|t| t.id == id) {
+            let t = self.torn.remove(at);
+            self.leave_window(t.h);
+            unsafe { _ = ShowWindow(t.h, SW_HIDE); _ = DestroyWindow(t.h); }
+            return;
+        }
         if self.pending.as_ref().is_some_and(|p| p.id == id) { self.pending = None; }
         if self.is_open(id) { self.close_open_menu(); }
     }
-    fn is_open(&self, id: MenuId) -> bool { self.menu.as_ref().is_some_and(|m| m.id == id) }
+    fn is_open(&self, id: MenuId) -> bool { self.menu.as_ref().is_some_and(|m| m.id == id) || self.torn.iter().any(|t| t.id == id) }
     fn set_caret(&mut self, id: MenuId, caret: Rect) {
         let Some(m) = self.menu.as_ref().filter(|m| m.id == id) else { return };
         unsafe {

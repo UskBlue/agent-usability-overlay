@@ -2,6 +2,7 @@
 //! and the way of a prompt to a chat. Sync has its own crate, which uses `paths`, `savepoint`, `settings` and `sha1` from here.
 //! ACTIONS.md lists which function belongs to which button.
 pub mod ask;
+pub mod caps;
 pub mod choices;
 pub mod courier;
 pub mod keys;
@@ -13,6 +14,7 @@ pub mod savepoint;
 pub mod settings;
 pub mod sha1;
 
+pub use caps::Caps;
 pub use choices::{Choices, OwnButton};
 pub use courier::Courier;
 pub use keys::Keys;

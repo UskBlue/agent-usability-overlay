@@ -119,6 +119,34 @@ fn checks(places: &Places, said: &Mutex<fs::File>, folder: &std::path::Path) {
     say(top_windows().iter().filter(|w| w.pid == mine && w.title == "Overlay menu" && w.is_visible).count() == 1, "one menu at a time".into());
     click(2);
     until(2000, || menu().is_none());
+    // A list dragged off its button stays, above the app and also without it, until its button is clicked.
+    wait(600);
+    click(0);
+    until(3000, || menu().is_some());
+    wait(500);
+    let torn = menu().unwrap();
+    let at = rect(torn);
+    let middle = (at.r - at.l) / 2;
+    for (m, x, y) in [(WM_MOUSEMOVE, middle, 7), (WM_LBUTTONDOWN, middle, 7), (WM_MOUSEMOVE, middle - 60, 47)] { post(torn, m, x, y); wait(100); }
+    post(torn, WM_MOUSEMOVE, middle - 40, 17);
+    wait(100);
+    post(torn, WM_LBUTTONUP, middle, 7);
+    wait(700);
+    let now = rect(torn);
+    say(is_visible(torn) && (now.l - at.l, now.t - at.t) == (-100, 50), format!("dragged off its button: moved {} and {}", now.l - at.l, now.t - at.t));
+    click(1);
+    say(until(3000, || top_windows().iter().filter(|w| w.pid == mine && w.title == "Overlay menu" && w.is_visible).count() == 2), "another menu opens beside it".into());
+    wait(500);
+    click(1);
+    wait(600);
+    unsafe { _ = PostMessageW(app, common::SHOW, WPARAM(SW_MINIMIZE.0 as usize), LPARAM(0)); }
+    say(until(3000, || parts().is_empty()) && is_visible(torn) && common::is_topmost(torn), "it stays while the app is minimized".into());
+    unsafe { _ = PostMessageW(app, common::SHOW, WPARAM(SW_RESTORE.0 as usize), LPARAM(0)); }
+    until(6000, || parts().len() == 3);
+    wait(700);
+    click(0);
+    say(until(3000, || menu().is_none()), "its button puts it away".into());
+    wait(600);
     // Follows, hides and comes back.
     let before = rect(find(Part::Right).unwrap());
     unsafe { _ = PostMessageW(app, common::PLACE, WPARAM(300), LPARAM(200)); }

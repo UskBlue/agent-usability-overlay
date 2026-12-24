@@ -6,6 +6,7 @@ pub mod edit;
 pub mod el;
 pub mod layout;
 mod lists;
+mod maxes;
 pub mod paint;
 pub mod text;
 pub mod view;

@@ -269,7 +269,7 @@ fn removes_only_its_own() {
     assert!(install(&s, &Options { antigravity: true, ..o.clone() }));
     for f in [LAST_ERROR, STARTS, OLD, FRESH, "choices.json.old", "pcs.json.new", "limits.json.new"] { put(&p.app().join(f), "x"); }
     let (asked, store) = (p.claude().join("usage-button"), p.claude().join("plugins/store"));
-    put(&asked.join("request.json"), "x"); put(&store.join("usage-button-feed_1.json"), "x"); put(&store.join("other_1.json"), "x");
+    put(&asked.join("request.json"), "x"); put(&asked.join("stops.json"), "x"); put(&store.join("usage-button-feed_1.json"), "x"); put(&store.join("other_1.json"), "x");
     put(&p.save_points().join("a.zip"), "mine"); put(&p.menu_link(), "x"); put(&p.wait_link(), "x");
     assert!(uninstall(&s), "{}", s.words());
     assert!(!p.target().exists() && !asked.exists() && store.join("other_1.json").is_file() && !store.join("usage-button-feed_1.json").exists());

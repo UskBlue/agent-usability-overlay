@@ -28,6 +28,10 @@ enum Says { Walk, New, Save, Own, Sync }
 const MENUS: [Menu; 8] = [Menu::Logistics, Menu::Usage, Menu::Walk, Menu::New, Menu::Saves, Menu::Mine, Menu::Sync, Menu::Settings];
 /// The menu of the right mouse button.
 const CONTEXT: MenuId = 8;
+/// A list that was dragged off its button has its menu's number and this.
+const TORN: MenuId = 16;
+/// So far the pointer goes, in pixels at 100%, before a menu comes along.
+const PULL: f32 = 8.0;
 const REFRESH: TimerId = 0;
 const DRAW: TimerId = 1;
 /// Those from here on are used once.
@@ -47,6 +51,7 @@ pub struct Core {
     says: ui::Says, turns: [u32; 5], is_sending: bool, is_quitting: bool, is_alone: bool, is_replaced: bool, has_new: bool, wants_pcs: bool,
 
     text: Text, theme: Theme, scale: f32, strips: [Strip; 3], is_bar_old: bool,
+    caps: actions::Caps, torn: Vec<Sheet>, /** Where a menu is held to drag it. */ grab: Option<(MenuId, i32, i32)>,
     sheet: Option<Sheet>, context: Option<Anchor>, usage_view: Option<Drawn<ListAction>>, hover: Option<Place>, tip: Option<(String, i32)>, cursor: ui::Cursor,
     clicked_at: u32, last_down: Option<(u32, i32, i32)>,
     later: HashMap<TimerId, Later>, next_later: TimerId,
@@ -85,8 +90,9 @@ impl Core {
         let mut big = paths.system.clone();
         big.push(paths.home.clone());
         let sync = Arc::new(GitSync::new(paths.sync(), sync::Places { big, saves: paths.saves.clone() }));
+        let caps = actions::Caps::new(&paths, o.app);
         Core {
-            app: o.app, courier: Courier::new(&paths), post, inbox, open: o.open, title: o.title, is_in_front: o.is_in_front, is_shift: o.is_shift, watch, download: o.download, published: o.published, update: o.update,
+            caps, torn: vec![], grab: None, app: o.app, courier: Courier::new(&paths), post, inbox, open: o.open, title: o.title, is_in_front: o.is_in_front, is_shift: o.is_shift, watch, download: o.download, published: o.published, update: o.update,
             can_update: o.can_update, bad_version: o.bad_version, hand_over: o.hand_over, stands: o.stands, pcs: o.pcs, is_updated: o.is_updated, tries: o.tries,
             ask_reader, is_reading: false, read_at: 0, shot: { let mut s = Snapshot::default(); (s.app, s.is_reading) = (o.app, true); s }, recent: Recent::default(), last_open: String::new(), names: None, window: None,
             state: MenuState { choices: to_menus(&choices), ..Default::default() }, choices, lists: Lists::default(), sync, paths,
@@ -111,7 +117,7 @@ impl Core {
             Event::Key { menu, key, held } => if let Some(input) = key_input(key, held) { self.type_in(menu, input, desk); },
             Event::Text { menu, text } => self.type_in(menu, Input::Text(text), desk),
             Event::MenuOpening { menu, most, is_quick } => self.opening(menu, most, is_quick, desk),
-            Event::MenuClosed { menu } => if self.sheet_id() == Some(menu) { self.closed(desk); },
+            Event::MenuClosed { menu } => if menu < TORN && self.sheet_id() == Some(menu) { self.closed(desk); },
             Event::Shortcut(n) => self.press(n, desk),
             Event::ShortcutsRefused { taken, typing } => {
                 let keys = &mut self.state.choices.keys;
@@ -162,9 +168,9 @@ impl Core {
 
     fn is_shared(&self) -> bool { self.pcs.as_ref().is_some_and(|(pcs, link)| net::menu::is_shared(Some(link), Some(pcs))) }
 
-    /// Nobody sees it while the app is hidden: half a minute is enough then, unless another PC may be showing it.
+    /// Nobody sees it while the app is hidden: half a minute is enough then, unless another PC may be showing it. A chat with a max works on while hidden, too.
     fn refresh(&mut self, desk: &mut dyn Desk) {
-        desk.set_timer(REFRESH, Duration::from_secs(if desk.is_shown() || self.is_shared() { 4 } else { 30 }));
+        desk.set_timer(REFRESH, Duration::from_secs(if desk.is_shown() || self.is_shared() || !self.torn.is_empty() { 4 } else if !self.caps.all.is_empty() { 10 } else { 30 }));
         if self.is_reading { return; }
         self.read_at = time::now();
         self.is_reading = self.ask_reader.send(()).is_ok();
@@ -176,7 +182,13 @@ impl Core {
         if self.app != App::Claude { for c in &mut self.shot.chats { c.app_id = None; } } // Only Claude has links to its chats.
         let theme = Theme::of(!desk.is_dark());
         if theme != self.theme { self.theme = theme; }
+        self.look_caps();
         self.find_open();
+    }
+    /// Which chats are at their max. Told to the app's side, which stops them.
+    fn look_caps(&mut self) {
+        self.caps.look(&self.shot, time::now());
+        (self.lists.caps, self.lists.stops) = (self.caps.all.clone(), self.caps.stops.clone());
     }
     fn looked(&mut self, look: Look, desk: &mut dyn Desk) {
         // One of a window that is no longer there.
@@ -192,6 +204,7 @@ impl Core {
         self.last_open = self.shot.show(self.names.as_deref(), &self.last_open);
         self.is_bar_old = true;
         if self.is_open(Menu::Usage) { self.redraw_sheet(); }
+        self.redraw_torn();
     }
     /// Before anything is done with the open chat: another one may have been opened since the last look at the title bar. Then it is none, until the next look.
     fn check_open(&mut self) {
@@ -241,6 +254,12 @@ impl Core {
         self.usage_view = None;
         self.is_bar_old = true;
         if let Some(id) = self.sheet_id() { desk.close_menu(id); }
+        for i in 0..self.torn.len() {
+            let Some(menu) = self.torn[i].menu else { continue };
+            let (mut d, tree) = (Drawn::new(self.scale), self.list_tree(menu));
+            d.view.open(&self.text, tree, time::now(), false);
+            self.torn[i].body = Body::List(d);
+        }
     }
 
     fn bar(&self) -> ui::Bar {
@@ -278,7 +297,12 @@ impl Core {
             if let Some(c) = sheet.caret() { desk.set_caret(id, platform::Rect::new(c.l, c.t, c.r, c.b)); }
             if let Some(at) = self.sheet.as_ref().and_then(|s| s.menu).and_then(|m| self.anchor(m, desk)) { desk.move_menu(id, at); }
         }
+        for sheet in &mut self.torn {
+            let Some(menu) = sheet.menu else { continue };
+            if let Some(p) = sheet.draw(&self.text, now) { desk.show_menu(id_of(menu) + TORN, p); }
+        }
         let (tip, cursor) = match self.hover {
+            Some(Place::Menu(m)) if m >= TORN => self.torn.iter().find(|s| s.menu.map(id_of) == Some(m - TORN)).map_or((None, ui::Cursor::Arrow), |s| (s.tip(now), s.cursor())),
             Some(Place::Menu(m)) if self.sheet_id() == Some(m) => self.sheet.as_ref().map_or((None, ui::Cursor::Arrow), |s| (s.tip(now), s.cursor())),
             Some(Place::Part(part, shape)) => { let v = self.view(part, shape); (v.tip(now), v.cursor()) }
             _ => (None, ui::Cursor::Arrow),
@@ -294,6 +318,7 @@ impl Core {
         }
         desk.hold_log_off(self.doing().holds_up());
         let next = if desk.is_shown() { self.strips.iter().filter_map(|s| s.next(now)).chain(self.sheet.as_ref().and_then(|s| s.next(now))).min() } else { None };
+        let next = next.into_iter().chain(self.torn.iter().filter_map(|s| s.next(now))).min();
         match next { Some(ms) => desk.set_timer(DRAW, Duration::from_millis(ms.max(1) as u64)), None => desk.stop_timer(DRAW) }
     }
 
@@ -315,9 +340,49 @@ impl Core {
     #[doc(hidden)]
     pub fn button_of(&self, menu: Menu, desk: &dyn Desk) -> Option<(Part, i32, i32)> { self.anchor(menu, desk).map(|a| (a.part, if matches!(menu, Menu::Walk | Menu::New | Menu::Saves | Menu::Sync) { a.button.r + 12 } else { (a.button.l + a.button.r) / 2 }, (a.button.t + a.button.b) / 2)) }
     fn toggle(&mut self, menu: Menu, by: By, desk: &mut dyn Desk) {
+        if self.close_torn(menu, desk) { return; }
         if let Some(at) = self.anchor(menu, desk) { desk.toggle_menu(id_of(menu), at, by); }
     }
     fn close(&mut self, menu: Menu, desk: &mut dyn Desk) { if self.is_open(menu) { desk.close_menu(id_of(menu)); } }
+
+    fn list_tree(&self, menu: Menu) -> ui::El<ListAction> { let c = Clock::system(); if menu == Menu::Usage { ui::usage(&self.shot, &self.lists, &self.theme, &c) } else { ui::logistics(&self.shot, &self.lists, &self.theme, &c) } }
+
+    // ---- Lists that were dragged off their buttons ----
+
+    fn set_torn(&mut self, menu: Menu, is: bool) { if menu == Menu::Usage { self.lists.is_usage_torn = is; } else { self.lists.is_logistics_torn = is; } }
+    /// Closes the one of this menu. False when there is none.
+    fn close_torn(&mut self, menu: Menu, desk: &mut dyn Desk) -> bool {
+        let Some(at) = self.torn.iter().position(|s| s.menu == Some(menu)) else { return false };
+        self.torn.remove(at);
+        self.set_torn(menu, false);
+        if self.hover == Some(Place::Menu(id_of(menu) + TORN)) { self.hover = None; }
+        self.grab = None;
+        desk.close_menu(id_of(menu) + TORN);
+        true
+    }
+    fn redraw_torn(&mut self) {
+        let now = time::now();
+        for i in 0..self.torn.len() {
+            let Some(menu) = self.torn[i].menu else { continue };
+            let tree = self.list_tree(menu);
+            if let Body::List(d) = &mut self.torn[i].body { d.view.set(&self.text, tree, now); }
+        }
+    }
+    /// The pointer moved while it holds a menu. True when the menu came along.
+    fn pull(&mut self, x: i32, y: i32, desk: &mut dyn Desk) -> bool {
+        let Some((id, from_x, from_y)) = self.grab else { return false };
+        let (dx, dy) = (x - from_x, y - from_y);
+        if id < TORN {
+            if (dx.abs().max(dy.abs()) as f32) < PULL * self.scale || self.sheet_id() != Some(id) || !desk.tear_menu(id, id + TORN) { return false; }
+            let Some(sheet) = self.sheet.take() else { return false };
+            if let Some(menu) = sheet.menu { self.set_torn(menu, true); }
+            self.torn.push(sheet);
+            (self.grab, self.hover, self.is_bar_old) = (Some((id + TORN, from_x, from_y)), Some(Place::Menu(id + TORN)), true);
+            self.redraw_torn();
+        }
+        desk.move_torn(id | TORN, dx, dy);
+        true
+    }
 
     fn menu_tree(&self, menu: Menu, facts: &Facts) -> ui::El<menus::MenuAction> { menus::draw(menu, &self.state, facts, &self.theme) }
 
@@ -373,8 +438,7 @@ impl Core {
         let Some(menu) = self.sheet.as_ref().and_then(|s| s.menu) else { return };
         let is_list = matches!(menu, Menu::Usage | Menu::Logistics);
         let facts = if is_list { Facts::default() } else { self.facts() };
-        let clock = Clock::system();
-        let list = is_list.then(|| if menu == Menu::Usage { ui::usage(&self.shot, &self.lists, &self.theme, &clock) } else { ui::logistics(&self.shot, &self.lists, &self.theme, &clock) });
+        let list = is_list.then(|| self.list_tree(menu));
         let tree = (!is_list).then(|| self.menu_tree(menu, &facts));
         let Some(sheet) = &mut self.sheet else { return };
         match &mut sheet.body {
@@ -388,6 +452,11 @@ impl Core {
 
     fn mouse(&mut self, on: Place, what: Mouse, desk: &mut dyn Desk) {
         self.hover = if what == Mouse::Leave { None } else { Some(on) };
+        match what {
+            Mouse::Move { x, y } if self.grab.is_some_and(|g| on == Place::Menu(g.0)) => if self.pull(x, y, desk) { return; },
+            Mouse::Up { .. } | Mouse::Leave => if let Some((id, ..)) = self.grab.take() { if id >= TORN { desk.drop_torn(id); } },
+            _ => {}
+        }
         let input = match what {
             Mouse::Move { x, y } => Input::Move { x, y },
             Mouse::Leave => Input::Leave,
@@ -410,7 +479,11 @@ impl Core {
             _ => return,
         };
         match on {
-            Place::Menu(id) => self.type_in(id, input, desk),
+            Place::Menu(id) => {
+                let taken = match input { Input::Down { x, y, .. } => Some((id, x, y)), _ => None };
+                self.type_in(id, input, desk);
+                self.grab = taken.filter(|_| sheet_of(&mut self.sheet, &mut self.torn, id).is_some_and(|s| s.is_free())).or(self.grab);
+            }
             Place::Part(part, shape) => {
                 let strip = &mut self.strips[index(part)];
                 let view = if shape == Shape::Tight { &mut strip.tight.view } else { &mut strip.full.view };
@@ -421,13 +494,13 @@ impl Core {
     }
 
     fn type_in(&mut self, id: MenuId, input: Input, desk: &mut dyn Desk) {
-        if self.sheet_id() != Some(id) { return; }
-        let Some(sheet) = &mut self.sheet else { return };
+        let Some(sheet) = sheet_of(&mut self.sheet, &mut self.torn, id) else { return };
         let (did, close) = sheet.input(&self.text, &mut DeskHost(desk), input, time::now());
         for action in did {
             match action {
                 Did::Bar(a) => { desk.close_menu(CONTEXT); self.bar_action(a, desk); }
-                Did::List(a) => if let Some(a) = self.lists.act(a, &self.shot) { self.list_action(a, desk); } else { self.redraw_sheet(); },
+                Did::List(ListAction::PutAway) => if let Some(menu) = MENUS.get((id % TORN) as usize) { self.close_torn(*menu, desk); },
+                Did::List(a) => if let Some(a) = self.lists.act(a, &self.shot) { self.list_action(a, desk); } else { self.redraw_sheet(); self.redraw_torn(); },
                 Did::Menu(a) => {
                     let Some(facts) = self.sheet.as_ref().map(|s| s.facts.clone()) else { return };
                     let effects = self.state.act(a, &facts);
@@ -435,7 +508,7 @@ impl Core {
                 }
             }
         }
-        if close { desk.close_menu(id); }
+        if close && id < TORN { desk.close_menu(id); }
     }
 
     fn bar_action(&mut self, action: BarAction, desk: &mut dyn Desk) {
@@ -463,6 +536,7 @@ impl Core {
                 let is_id = id.strip_prefix("local_").is_some_and(|i| i.len() == 36 && i.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'));
                 if self.app == App::Claude && is_id { (self.open)(&Page::Web(format!("claude://claude.ai/epitaxy/{id}"))); }
             }
+            ListAction::SetMax(cap) => { self.caps.set(cap); self.look_caps(); self.redraw_sheet(); self.redraw_torn(); }
             ListAction::Reveal(path) => { (self.open)(&Page::Reveal(PathBuf::from(path))); }
             _ => {}
         }
@@ -786,6 +860,11 @@ impl Core {
         self.toggle(*menu, By::Itself, desk);
         self.after(3000, desk, move |c, d| c.try_menu(step + 1, d));
     }
+}
+
+/// The open menu, or a list that was torn off, by the number its window has.
+fn sheet_of<'a>(sheet: &'a mut Option<Sheet>, torn: &'a mut [Sheet], id: MenuId) -> Option<&'a mut Sheet> {
+    if id >= TORN { torn.iter_mut().find(|s| s.menu.map(id_of) == Some(id - TORN)) } else { sheet.as_mut().filter(|s| s.menu.map_or(CONTEXT, id_of) == id) }
 }
 
 fn key_input(key: platform::Key, held: platform::Held) -> Option<Input> {

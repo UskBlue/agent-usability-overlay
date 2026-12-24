@@ -25,6 +25,8 @@ export type SessionEntry = {
   takesPrompts: boolean
   /** True since the version that also sends the words of the person's own buttons. */
   takesOwn: boolean
+  /** True since the version that stops a chat at the max the person set. */
+  takesStops: boolean
   /** The number of the last such prompt. */
   taken: string
   /** The number of the last one that was taken but then refused. */

@@ -25,6 +25,7 @@ Seen on version 2.43.1. "Server" is the app's local one, which only answers whil
 | Chat's saved file, link | File yes, link not known | `app_id` is the conversation's id |
 | Prompts and own buttons in a chat | Built, **never tried** | `send_message`; off until `allow_prompts` is set |
 | New chat | Built, **never tried** | `new_conversation`, by the documented call |
+| Stop at a max | Built, **never tried in the app** | `hook_files`: a plugin with a `PreInvocation` hook. Nothing puts it in place yet |
 | Other PCs | Not here | The `others` lists are ignored, as `Provider` allows. The net crate can send this snapshot |
 
 Assumptions, each in one place: `input_tokens` has the cached ones in it (`INPUT_HAS_CACHED`), and the weights (`WEIGHT_*`), both in `src/transcript.rs`.
