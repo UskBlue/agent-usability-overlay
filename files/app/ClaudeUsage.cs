@@ -54,6 +54,8 @@ class Chat
 class Snapshot
 {
     public List<Limit> Limits = new List<Limit>();
+    /// <summary>Nothing is known yet: the first read goes through every chat, which can take a while.</summary>
+    public bool IsReading;
     public DateTime LimitsAt;
     public List<Chat> Chats = new List<Chat>();
     public List<FileUse> Files = new List<FileUse>();
@@ -1159,7 +1161,7 @@ static class Draw
         all.Children.Add(new Border { Height = 1, Background = theme.Line, Margin = new Thickness(0, 10, 0, 8) });
         var head = new DockPanel();
         if (shot.Chats.Count > 0) AddColumns(head, Text("Total", theme.Dim, 11), Text("24h", theme.Dim, 11), Text("5h", theme.Dim, 11), Text("5h limit", theme.Dim, 11));
-        head.Children.Add(Text(shot.Chats.Count == 0 ? "No Code chats in the last 24h" : "Code chats, tokens", theme.Dim, 11));
+        head.Children.Add(Text(shot.IsReading ? "Reading your chats..." : shot.Chats.Count == 0 ? "No Code chats in the last 24h" : "Code chats, tokens", theme.Dim, 11));
         all.Children.Add(head);
         head.Margin = new Thickness(0, 0, 0, 3);
         var folded = shot.Chats.Where(c => c.IsQuiet && !state.ShowAll && !state.Unfolded.Contains(c.Id)).ToList();
@@ -1362,7 +1364,7 @@ class Bar : Window
 {
     readonly Reader reader = new Reader();
     readonly Win.EventProc onEvent; // Held, or it is collected while Windows still calls it.
-    Snapshot shot = new Snapshot();
+    Snapshot shot = new Snapshot { IsReading = true };
     IntPtr handle, middleHandle, leftHandle, claude;
     readonly Window middle = Bare(), left = Bare();
     readonly PanelState state = new PanelState();
