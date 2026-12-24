@@ -28,7 +28,7 @@ pub const MOST_IDEAS: u32 = 200;
 pub const MOST_OWN: usize = 12;
 pub const LONGEST_NAME: usize = 18;
 pub const LONGEST_TEXT: usize = 1500;
-pub const HOME: &str = "https://github.com/UskBlue/claude-usability-overlay";
+pub use overlay_model::HOME;
 /// Name, icon and prompt of the buttons that are offered while there are none.
 pub const STARTERS: [(&str, &str, &str); 3] = [
     ("Explain", "\u{E82F}", "Explain what you just did in this chat in simple words, and what it means for me. Keep it short."),
@@ -277,7 +277,7 @@ fn unescape(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 /// True for the link of the overlay itself, which never lands in a chat's folder.
-pub fn is_home(url: &str) -> bool { parse_link(url).is_some_and(|l| l.join("/").eq_ignore_ascii_case("UskBlue/claude-usability-overlay/HEAD")) }
+pub fn is_home(url: &str) -> bool { parse_link(url).is_some_and(|l| std::iter::once(&HOME).chain(overlay_model::HOMES_BEFORE).filter_map(|h| parse_link(h)).any(|h| l.join("/").eq_ignore_ascii_case(&h.join("/")))) }
 
 /// Only codes as the overlay makes them are taken: a short one of the person's own could be guessed.
 pub fn is_code(typed: &str) -> bool {

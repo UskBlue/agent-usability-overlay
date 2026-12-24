@@ -52,7 +52,7 @@ fn new_install() {
     assert!(p.mod_folder().join(".claude-plugin/marketplace.json").is_file());
     assert_eq!(task::program(&s.task(task::NAME).unwrap()), Some(p.exe()));
     assert!(p.menu_link().is_file() && !p.start_link().exists() && !p.old_links()[0].exists(), "one link");
-    assert_eq!(s.words(), "\nClaude Usability Overlay\n\n1 of 3  Putting the overlay in place...\n2 of 3  Adding the mod that reads your limits...\n3 of 3  Starting it...\n\nDone. Look at the top of the Claude window.\nYour limits show once a NEW Code chat has replied. Chats already open do not have the mod.\nIt starts when Claude starts, and closes when Claude closes.\nIf the overlay is not running, find \"Claude Usability Overlay\" in the Start menu.\n");
+    assert_eq!(s.words(), "\nAgent Usability Overlay\n\n1 of 3  Putting the overlay in place...\n2 of 3  Adding the mod that reads your limits...\n3 of 3  Starting it...\n\nDone. Look at the top of the Claude window.\nYour limits show once a NEW Code chat has replied. Chats already open do not have the mod.\nIt starts when Claude starts, and closes when Claude closes.\nIf the overlay is not running, find \"Agent Usability Overlay\" in the Start menu.\n");
     let ran: Vec<String> = s.log.borrow().iter().filter_map(|l| l.strip_prefix("claude ").map(|l| l.replace(&*p.mod_folder().to_string_lossy(), "MOD").replace('\\', "/"))).collect();
     assert_eq!(ran, ["plugin validate MOD/usage-button-feed", "plugin marketplace add MOD", "plugin install usage-button-feed@usage-button --scope user", "plugin update usage-button-feed@usage-button", "plugin list"]);
 
@@ -527,5 +527,21 @@ fn colors() {
     let t = Temp::new();
     let (s, o) = pc(&t);
     install(&s, &o);
-    assert!(s.said.borrow().contains(&(Tone::Title, "Claude Usability Overlay".into())) && s.said.borrow().iter().any(|l| l.0 == Tone::Good));
+    assert!(s.said.borrow().contains(&(Tone::Title, "Agent Usability Overlay".into())) && s.said.borrow().iter().any(|l| l.0 == Tone::Good));
+}
+
+/// After an update by itself: Install does not run then.
+#[test]
+fn a_new_name_after_an_update() {
+    let t = Temp::new();
+    let s = Fake::new(&t.0.join("pc"));
+    let (p, app) = (s.places(), s.places().app());
+    put(&p.menu_link_before(), "link");
+    put(&app.join("Look.cs"), "of the C# version");
+    put(&app.join("choices.json"), "{}");
+    stands(&s, &app);
+    assert!(p.menu_link().is_file() && !p.menu_link_before().exists() && !app.join("Look.cs").exists() && app.join("choices.json").is_file());
+    put(&p.menu_link_before(), "link");
+    stands(&s, &app);
+    assert!(p.menu_link().is_file() && !p.menu_link_before().exists(), "never two links");
 }

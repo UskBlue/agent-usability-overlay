@@ -18,7 +18,7 @@ if (-not $Program -or -not $Setup) {
     if (-not $Setup) { $Setup = "$made\release\overlay-setup.exe" }
 }
 
-$top = Join-Path $Out 'Claude Usability Overlay'; $files = Join-Path $top 'files'; $assets = Join-Path $Out 'assets'
+$top = Join-Path $Out 'Agent Usability Overlay'; $files = Join-Path $top 'files'; $assets = Join-Path $Out 'assets'
 New-Item -ItemType Directory "$files\app", $assets | Out-Null
 Copy-Item "$PSScriptRoot\*.cmd", "$project\README.md", "$project\LICENSE" $top
 Copy-Item -LiteralPath $Setup "$files\overlay-setup.exe"
@@ -33,7 +33,7 @@ $text = foreach ($p in $all.packages | Where-Object source | Sort-Object name, v
     Get-ChildItem -LiteralPath (Split-Path $p.manifest_path) -File | Where-Object Name -match '^(LICEN[CS]E|COPYING|NOTICE|UNLICENSE)' | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }
 }
 [IO.File]::WriteAllText("$top\LIBRARIES.txt", ($text -join "`r`n"), (New-Object Text.UTF8Encoding $false))
-Compress-Archive -LiteralPath $top -DestinationPath "$Out\claude-usability-overlay.zip"
+Compress-Archive -LiteralPath $top -DestinationPath "$Out\agent-usability-overlay.zip"
 
 # What Sync takes: see crates\net\NET.md. Each file under a name of its own, with its size and SHA-256.
 $list = foreach ($f in Get-ChildItem "$files\app", "$files\mod" -Recurse -File) {
@@ -45,6 +45,6 @@ $list = foreach ($f in Get-ChildItem "$files\app", "$files\mod" -Recurse -File) 
 $text = [ordered]@{ version = $Version; files = @($list) } | ConvertTo-Json -Depth 4
 [IO.File]::WriteAllText("$assets\overlay-release.json", $text, (New-Object Text.UTF8Encoding $false))
 
-"To hand out:        $Out\claude-usability-overlay.zip"
+"To hand out:        $Out\agent-usability-overlay.zip"
 "For the release:    $assets"
-"Still to do by you: sign overlay-release.json as overlay-release.json.sig, make the release v$Version with all files of that folder and the zip."
+"publish.ps1 signs overlay-release.json and puts all of it on GitHub."

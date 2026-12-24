@@ -1,4 +1,4 @@
-# Claude Usability Overlay
+# Agent Usability Overlay
 
 A small overlay in the title bar of the Claude app on Windows: see your usage per chat, keep track of changed files, and start common jobs with one click.
 
@@ -19,26 +19,26 @@ A small overlay in the title bar of the Claude app on Windows: see your usage pe
 | **Continue with New** | Writes a `HANDOFF.md` from the open chat and opens a new chat that reads it. It can also have `AGENTS.md` and `CLAUDE.md` set up. |
 | **Save point** | Saves a copy of the open chat's project. Put it back with a click if something goes wrong. |
 | **+** | Your own overlay buttons: a name, an icon and a prompt. The keyboard shortcuts are here too. |
-| **Sync** | Tells you with a red dot when there is a newer version of the overlay. You can also paste the link of another public GitHub project under the arrow, to get its newest files into the open chat's folder. |
+| **Sync** | Gets the latest version of the overlay with one click. A red dot means there is one. You can also paste the link of another public GitHub project under the arrow, to get its newest files into the open chat's folder. |
 | **Three dots** | Settings, next to Sync. Choose which overlay buttons show in the title bar. |
 | **My PCs** | Under the Sync arrow. Shows the chats and tokens from all your PCs in one list. |
 
 **Usage** and **Logistics** can be dragged off their button and stay open where you drop them. The overlay moves aside when Claude shows its own icons in the title bar.
 
-The overlay is written in Rust. Support for Google Antigravity is only partly tried, and it does not run on Linux yet.
+This project was called Claude Usability Overlay before. Old links still lead here. The overlay is written in Rust. Support for Google Antigravity is only partly tried, and it does not run on Linux yet.
 
 ## Install
 
 You need 64-bit Windows 10 or 11 and the Claude desktop app, with at least one chat started in its **Code** tab.
 
-1. Download [claude-usability-overlay.zip](https://github.com/UskBlue/claude-usability-overlay/releases/latest/download/claude-usability-overlay.zip).
+1. Download [agent-usability-overlay.zip](https://github.com/UskBlue/agent-usability-overlay/releases/latest/download/agent-usability-overlay.zip).
 2. Right-click the zip and choose **Extract All**.
 3. Open the new folder, and the folder inside it, and double-click **Install**.
 4. Start a **new** Code chat. Your limits show after its first reply.
 
 Windows may warn about an unknown publisher, because the project is not signed. The code is all here to read first. If you trust it, choose **Run**, or **More info** and then **Run anyway**.
 
-Install does not need administrator rights. GitHub builds the download from the code here.
+Install does not need administrator rights.
 
 **To build it yourself,** install [Rust](https://rustup.rs), press **Code** and **Download ZIP** on this page, extract it, and double-click **Install** there. That takes a few minutes.
 
@@ -46,13 +46,15 @@ The overlay starts when the Claude app starts and closes when it closes. Nothing
 
 To remove everything, double-click **Uninstall**. Your save points are kept.
 
-**Do you have the older version, written in C#?** Install takes it over and keeps your settings. It does not update to this one by itself.
+**Do you have an older version?** Up to version 24 it moves to this one by itself with Sync or Auto sync, and keeps your settings. Only version 25 can't: run **Install** once.
 
 ## Update
 
-Download the zip again and run **Install** once more, as above. Your settings are kept.
+Press **Sync** when it has a red dot. It gets the latest version of the overlay, installs it and restarts the overlay. Your settings are kept.
 
-**Sync** shows a red dot when there is a newer version, but it can't install one by itself yet.
+**Auto sync** does this by itself each time you open Claude. It is on until you turn it off, with the switch under the arrow beside **Sync**.
+
+Each version is signed with the maker's own key, which is not on GitHub. The overlay checks that before it installs anything, and changes nothing when it does not fit.
 
 If you pasted another project's link under the Sync arrow, Sync gets that project for that chat's folder. A pop-up first tells you it isn't the overlay's own project and shows its parts: Claude skills, agents and commands, instructions for Claude, and its folders. Skills, agents and commands can make Claude run things, so they start off. Turn on or off what you like. Sync asks again when the project gets a new part, and **Choose parts** under the arrow lets you change it. Claude settings, hooks and `.mcp.json` are never taken.
 
@@ -103,7 +105,7 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 - It uses the Windows feature made for screen readers to find the icons and the chat name at the top of the Claude window.
 - It has no account and no tracking.
 - It goes online by itself for one thing: shortly after it starts, and then once an hour, it looks at this project's version number on GitHub. It sends nothing about you. Like any website, GitHub sees your internet address.
-- Sync goes to GitHub when you press it.
+- Sync downloads from GitHub when you press it, and when you open Claude and there is a newer version, unless you turned off Auto sync.
 - My PCs is off until you turn on Tailscale there, or make or paste a code. Your PCs then swap their lists straight with each other: chat and project names, token counts, when each chat was last used and whether it is working or waiting, your limits and the PC's name. Nothing from inside your chats. By hand, that is encrypted with your code. With Tailscale, Tailscale encrypts it.
 - It adds one small mod to Claude Code, which Claude Code then lists in its settings. The mod writes your limits and what each chat is doing right now to a file on your PC, for the overlay. None of Claude's program files are changed.
 
@@ -114,6 +116,7 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 | `Install.cmd`, `Uninstall.cmd` | Double-click these |
 | `rust` | The overlay, written in Rust. `PLAN.md` there says what is where |
 | `VERSION` | The number of the newest version |
+| `files/app` | How versions up to 24 move to this one |
 | `files/mod` | The Claude Code mod that reads your limits and sends the prompts you click |
 | `files/setup.ps1` | What Install and Uninstall run |
 | `docs` | The picture above |

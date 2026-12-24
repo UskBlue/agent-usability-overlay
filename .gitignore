@@ -29,3 +29,6 @@ desktop.ini
 
 # Made-up data for the tests
 !tests/made-up/gallery-walk/
+
+# The key that signs updates never belongs here
+*.key

@@ -20,7 +20,7 @@ pub struct Options {
 pub fn install(s: &dyn System, o: &Options) -> bool {
     let places = s.places();
     let (app, exe) = (places.app(), places.exe());
-    s.say(Plain, ""); s.say(Title, "Claude Usability Overlay"); s.say(Plain, "");
+    s.say(Plain, ""); s.say(Title, overlay_model::NAME); s.say(Plain, "");
 
     let program = std::fs::read(o.from.join("app").join(EXE)).ok().filter(|p| !p.is_empty());
     let new_mod = o.from.join("mod");
@@ -87,7 +87,7 @@ pub fn install(s: &dyn System, o: &Options) -> bool {
     else if antigravity.is_some() && !o.no_questions { s.say(Plain, if o.antigravity { "It could not be set to start with Antigravity." } else { "Antigravity is on this PC too. To have the overlay start with it, run: overlay-setup install --antigravity" }); }
     if let Some(from) = &elsewhere { s.say(Plain, &format!("Your settings came along from {}. That folder is no longer used.", from.display())); }
     if back::can_go_back(&app) { s.say(Plain, "To go back to the version from before, run: overlay-setup go-back"); }
-    if has_link { s.say(Plain, "If the overlay is not running, find \"Claude Usability Overlay\" in the Start menu."); }
+    if has_link { s.say(Plain, &format!("If the overlay is not running, find \"{}\" in the Start menu.", overlay_model::NAME)); }
     s.say(Plain, "");
     true
 }

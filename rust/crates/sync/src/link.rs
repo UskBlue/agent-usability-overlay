@@ -1,7 +1,7 @@
 use crate::names::fold;
 
 /// The overlay's own project.
-pub const HOME: &str = "https://github.com/UskBlue/claude-usability-overlay";
+pub use overlay_model::HOME;
 
 /// What a GitHub link points to. The branch is HEAD when the link names none.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,9 +56,10 @@ impl Repo {
 }
 
 /// True for the link of the overlay itself, which never lands in a chat's folder.
-pub fn is_home(url: &str) -> bool { Repo::parse(url).zip(Repo::parse(HOME)).is_some_and(|(a, b)| a.is(&b)) }
+pub fn is_home(url: &str) -> bool { Repo::parse(url).is_some_and(|r| homes().any(|h| r.is(&h))) }
 /// True for any branch of the overlay's own project.
-pub fn is_ours(url: &str) -> bool { Repo::parse(url).zip(Repo::parse(HOME)).is_some_and(|(a, b)| a.is_project(&b)) }
+pub fn is_ours(url: &str) -> bool { Repo::parse(url).is_some_and(|r| homes().any(|h| r.is_project(&h))) }
+fn homes() -> impl Iterator<Item = Repo> { std::iter::once(&HOME).chain(overlay_model::HOMES_BEFORE).filter_map(|u| Repo::parse(u)) }
 
 #[cfg(test)]
 mod tests {
@@ -92,6 +93,7 @@ mod tests {
     #[test]
     fn only_the_overlays_own_project_is_ours() {
         assert!(is_ours(HOME) && is_ours(&format!("{HOME}/tree/dev")) && !is_ours("https://github.com/someone/claude-usability-overlay") && !is_ours("x"));
+        assert!(overlay_model::HOMES_BEFORE.iter().all(|h| is_home(h) && is_ours(h)));
         assert!(is_home(HOME) && is_home("github.com/uskblue/Claude-usability-overlay.git/") && !is_home(&format!("{HOME}/tree/dev")));
     }
 }

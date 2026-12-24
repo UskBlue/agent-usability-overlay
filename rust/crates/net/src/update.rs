@@ -8,7 +8,7 @@ use std::{collections::HashSet, fs, io::{self, Write}, path::Path, process, sync
 
 /// Raised by one with each version put on GitHub, also in the VERSION file at the top of the project. Only a higher number replaces what is installed.
 pub const VERSION: u32 = 25;
-pub const HOME: &str = "https://github.com/UskBlue/claude-usability-overlay";
+pub use overlay_model::HOME;
 /// The manifest beside the files of a release, and the signature over its bytes.
 pub const MANIFEST: &str = "overlay-release.json";
 pub const SIGNATURE: &str = "overlay-release.json.sig";
@@ -26,9 +26,10 @@ pub fn platform() -> String { format!("{}-{}", std::env::consts::OS, std::env::c
 
 fn home() -> Repo { Repo::parse(HOME).expect("a good link") }
 /// True for the link of the buttons themselves, which never lands in a chat's folder.
-pub fn is_home(url: &str) -> bool { Repo::parse(url).is_some_and(|r| r.is_same(&home())) }
+pub fn is_home(url: &str) -> bool { Repo::parse(url).is_some_and(|r| homes().any(|h| r.is_same(&h))) }
 /// True for any branch of the overlay's own project.
-pub fn is_ours(url: &str) -> bool { Repo::parse(url).is_some_and(|r| r.is_same_project(&home())) }
+pub fn is_ours(url: &str) -> bool { Repo::parse(url).is_some_and(|r| homes().any(|h| r.is_same_project(&h))) }
+fn homes() -> impl Iterator<Item = Repo> { std::iter::once(&HOME).chain(overlay_model::HOMES_BEFORE).filter_map(|u| Repo::parse(u)) }
 
 /// The version in the project's VERSION file: only a number of at most 6 digits; 0 for anything else.
 pub(crate) fn number(source: &str) -> u32 {
@@ -57,9 +58,22 @@ pub fn read_published(by: &dyn Transport) -> Result<String, Trouble> {
 
 /// Tells whether the maker of the overlay signed these very bytes.
 pub trait Signature { fn is_good(&self, manifest: &[u8], signature: &[u8]) -> bool; }
-/// There is no key yet, so nothing is taken. See NET.md.
-pub struct NoKey;
-impl Signature for NoKey { fn is_good(&self, _: &[u8], _: &[u8]) -> bool { false } }
+/// The public halves of the keys that updates may be signed with (Ed25519). The secret half is only on the maker's own PCs. See NET.md.
+pub const KEYS: &[[u8; 32]] = &[[0xe8, 0x0d, 0x2c, 0xdc, 0xd1, 0x43, 0xb2, 0xa0, 0x01, 0x6f, 0x04, 0x99, 0x02, 0x62, 0x17, 0x73, 0xc7, 0x7b, 0x16, 0x6b, 0x9f, 0xd4, 0xc2, 0x7b, 0xa4, 0xc2, 0x4a, 0x76, 0xd8, 0x08, 0x8a, 0xea]];
+pub struct Keys(pub &'static [[u8; 32]]);
+impl Signature for Keys {
+    fn is_good(&self, manifest: &[u8], signature: &[u8]) -> bool {
+        use ed25519_dalek::{Signature, VerifyingKey};
+        let Ok(signature) = Signature::from_slice(signature) else { return false };
+        self.0.iter().any(|k| VerifyingKey::from_bytes(k).is_ok_and(|k| k.verify_strict(manifest, &signature).is_ok()))
+    }
+}
+
+/// Looks at the number first, so nothing is fetched when there is nothing newer.
+pub fn run_if_newer(app_folder: &Path, by: &dyn Transport) -> Result<bool, Trouble> {
+    if number(&read_published(by)?) <= VERSION { return Ok(false); }
+    run(app_folder, &|w| read_release(by, w), &Keys(KEYS))
+}
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Manifest { pub version: u32, pub files: Vec<File> }

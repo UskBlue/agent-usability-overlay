@@ -1,5 +1,5 @@
 {
   "name": "usage-button",
-  "owner": { "name": "Claude Usability Overlay" },
-  "plugins": [{ "name": "usage-button-feed", "source": "./usage-button-feed", "description": "Feeds the Claude Usability Overlay" }]
+  "owner": { "name": "Agent Usability Overlay" },
+  "plugins": [{ "name": "usage-button-feed", "source": "./usage-button-feed", "description": "Feeds the Agent Usability Overlay" }]
 }

@@ -1,5 +1,5 @@
 //! How the overlay starts, ends, and gets over mistakes.
-use crate::{back, files::{self, EXE, FRESH, LAST_ERROR, OLD, STARTS}, system::Turn, System};
+use crate::{back, files::{self, EXE, FRESH, LAST_ERROR, OLD, STARTS, PROGRAM}, system::Turn, System};
 use overlay_model::{time::{Ms, MINUTE}, Trouble};
 use std::{collections::VecDeque, fs, path::{Path, PathBuf}, time::Duration};
 
@@ -66,7 +66,15 @@ pub fn begin(s: &dyn System, app: &Path) -> bool {
     false
 }
 /// Call this 20 seconds after the start: this version works, so the old program can go.
-pub fn stands(s: &dyn System, app: &Path) { for name in [STARTS, OLD, FRESH] { let _ = s.delete(&app.join(name)); } back::works(s, app); }
+pub fn stands(s: &dyn System, app: &Path) {
+    for name in [STARTS, OLD, FRESH] { let _ = s.delete(&app.join(name)); }
+    back::works(s, app);
+    // The rest of a C# version that brought itself up to this one.
+    for name in &PROGRAM[1..] { if app.join(name).is_file() { let _ = s.delete(&app.join(name)); } }
+    // An update by itself does not run Install, so the link in the Start menu gets the new name here.
+    let (before, now) = (s.places().menu_link_before(), s.places().menu_link());
+    if before.is_file() { let _ = if now.is_file() { s.delete(&before) } else { s.rename(&before, &now) }; }
+}
 /// Call this at a normal end, so a quick one is not taken for a crash.
 pub fn ended(s: &dyn System, app: &Path) { let _ = s.delete(&app.join(STARTS)); }
 

@@ -22,13 +22,15 @@ impl Places {
     pub fn exe(&self) -> PathBuf { self.app().join(crate::files::EXE) }
     pub fn mod_folder(&self) -> PathBuf { self.target().join("mod") }
     fn menu(&self) -> PathBuf { self.roaming.join("Microsoft").join("Windows").join("Start Menu").join("Programs") }
-    pub fn menu_link(&self) -> PathBuf { self.menu().join("Claude Usability Overlay.lnk") }
+    pub fn menu_link(&self) -> PathBuf { self.menu().join("Agent Usability Overlay.lnk") }
     /// An earlier version could start with Windows.
     pub fn start_link(&self) -> PathBuf { self.menu().join("Startup").join("Claude Usability Overlay.lnk") }
     /// Waits for Antigravity, for those who asked for it.
-    pub fn wait_link(&self) -> PathBuf { self.menu().join("Startup").join("Claude Usability Overlay for Antigravity.lnk") }
-    /// From an earlier version, under its old name.
-    pub fn old_links(&self) -> [PathBuf; 2] { [self.menu().join("Usage button for Claude.lnk"), self.menu().join("Startup").join("Usage button for Claude.lnk")] }
+    pub fn wait_link(&self) -> PathBuf { self.menu().join("Startup").join("Agent Usability Overlay for Antigravity.lnk") }
+    /// The Start menu link under the project's name from before.
+    pub fn menu_link_before(&self) -> PathBuf { self.menu().join("Claude Usability Overlay.lnk") }
+    /// From earlier versions, under their old names.
+    pub fn old_links(&self) -> [PathBuf; 4] { [self.menu_link_before(), self.menu().join("Startup").join("Claude Usability Overlay for Antigravity.lnk"), self.menu().join("Usage button for Claude.lnk"), self.menu().join("Startup").join("Usage button for Claude.lnk")] }
     /// Claude Code's own folder.
     pub fn claude(&self) -> PathBuf { self.home.join(".claude") }
     pub fn save_points(&self) -> PathBuf { self.home.join("Claude save points") }

@@ -35,3 +35,9 @@ pub fn tokens(n: i64) -> String {
 
 /// Words on one line: line ends and runs of spaces become one space.
 pub fn one_line(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ") }
+
+/// The name and address of this project. Another name: change them here, and keep the old address below, as people may still have it saved.
+pub const NAME: &str = "Agent Usability Overlay";
+pub const HOME: &str = "https://github.com/UskBlue/agent-usability-overlay";
+/// Its addresses under earlier names. GitHub sends these on.
+pub const HOMES_BEFORE: &[&str] = &["https://github.com/UskBlue/claude-usability-overlay"];

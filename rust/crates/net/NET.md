@@ -6,7 +6,7 @@
 - After each read: `let list = answer(&snapshot)`, then `set_answer(list)` on both. Before each read: `merge(&[link.others(now), pcs.others(now)].concat())`, Tailscale's first, is `others` for `Provider::read`.
 - Start of the program: with `--after <id>`, call `update::after(id, app_folder)` before anything else.
 - Look for a new version: `is_newer(|| read_published(&system()))`. If that is false and `has_answer()` is too, the PC had no network: try again after 60 s, five times at most.
-- Update: `update::run(app_folder, &|w| read_release(&system(), w), &key)`. `Ok(true)`: wait until nothing is being written, then `start_new(app_folder)` and close. If that fails, `put_back(app_folder)`: true shows "Didn't work", false "Close and open me". `Ok(false)`: "Latest version".
+- Update: `update::run(app_folder, &|w| read_release(&system(), w), &Keys(KEYS))`, or `run_if_newer`, which looks at the number first. `Ok(true)`: wait until nothing is being written, then `start_new(app_folder)` and close. If that fails, `put_back(app_folder)`: true shows "Didn't work", false "Close and open me". `Ok(false)`: "Latest version".
 - A project's zip for Sync: `Repo::parse(link)`, then `download(&system())`.
 - All of `add`, `turn`, `run`, `read_*` and `download` take seconds: never on the thread that draws.
 
@@ -39,10 +39,16 @@
 
 ## Still to decide
 
-1. **The key.** `Signature` is only a slot and `NoKey` refuses everything, so **updates do nothing yet**. Needed: a kind of signature (Ed25519 is the usual one), who keeps the private key and where, how a release is signed, and what happens when the key is lost. It should not be kept on GitHub: then whoever gets into the account can sign too.
-2. **Who makes the releases**, and how: by hand or by GitHub Actions. Nothing was published.
-3. **From C# to Rust.** Installed C# versions looked at `files/app/Update.cs`, which is gone: they find nothing newer and stay as they are. People run Install once to move over.
-4. **The version.** `is_newer` reads the `VERSION` file at the top of the project. It must match `VERSION` in `src/update.rs`; a test checks that. Raise both only after the release is there.
+1. **A lost key.** The secret key (Ed25519) is only on the maker's PCs, in `Agent Usability Overlay key\release.key` in the user folder, and never on GitHub: whoever gets into the account can't sign. `KEYS` can hold more than one: a next key can be let in by a version that the present one signed. When the only key is lost, everybody runs Install once.
+
+## Releases
+
+`crates/setup/release/publish.ps1 -Version N` does all of it, on any PC with the key. It raises `VERSION` on main last, once the files are there and right.
+
+Overlays up to version 24, in C#, look at `files/app/Update.cs` and run `files/app/build.ps1`. Those two now bring them the Rust program.
+
+## Also open
+
 5. **Linux.** Reading over HTTPS is not there: `Transport` needs a pure Rust TLS library or the system's curl. On Tailscale, only PCs with Windows are asked and answered, as in C# (`SYSTEMS` in `link.rs`); a Linux PC has to be added there, and C# versions will still not talk to it. By hand, Linux works with C# versions as it is. The code for Linux was not compiled or run.
 6. **Windows' own warning.** A program without a certificate from a known maker can be stopped by SmartScreen. The C# one is built on the PC, so it never was.
 

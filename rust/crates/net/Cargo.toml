@@ -15,6 +15,8 @@ cbc = { version = "0.2", features = ["alloc"] }
 hmac = "0.13"
 sha2 = "0.11"
 getrandom = "0.2"
+# Looks at the signature of an update.
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast", "zeroize"] }
 # A listener that can be stopped at once, and whose port no other program can share.
 socket2 = "~0.6.0, <0.6.1"
 mio = { version = "~1.0.4", features = ["net", "os-poll"] }

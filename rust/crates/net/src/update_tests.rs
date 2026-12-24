@@ -45,7 +45,7 @@ fn exe_at() -> String { format!("app/{EXE}") }
 
 #[test]
 fn links() {
-    for good in [HOME, "github.com/uskblue/Claude-Usability-Overlay/", &format!("{HOME}.git"), &format!(" {HOME}?tab=readme#x ")] { assert!(is_home(good), "{good}"); }
+    for good in [HOME, "github.com/uskblue/Agent-Usability-Overlay/", overlay_model::HOMES_BEFORE[0], &format!("{HOME}.git"), &format!(" {HOME}?tab=readme#x ")] { assert!(is_home(good), "{good}"); }
     for bad in ["", "https://github.com/me/shop", &format!("{HOME}/tree/dev"), &format!("{HOME}/x"), "https://evil.test/UskBlue/claude-usability-overlay"] { assert!(!is_home(bad), "{bad}"); }
     assert!(is_ours(&format!("{HOME}/tree/dev")) && !is_ours("https://github.com/me/shop"));
 }
@@ -81,7 +81,7 @@ fn nothing_changes() {
     assert!(huge.run(&p).unwrap_err().contains("broken") && huge.asked.borrow().is_empty(), "too big: not even read");
     let good = release(new, &[("", &exe, "new")]);
     assert!(run(&p.app, &|w| if w == Want::Signature { Ok(b"signed 5".to_vec()) } else { good.read(w) }, &Pretend).unwrap_err().0.contains("who made"), "a wrong signature");
-    assert!(run(&p.app, &|w| good.read(w), &NoKey).unwrap_err().0.contains("who made"), "without a key nothing is taken");
+    assert!(run(&p.app, &|w| good.read(w), &Keys(KEYS)).unwrap_err().0.contains("who made"), "without a key nothing is taken");
     assert!(good.asked.borrow().is_empty());
     assert!(run(&p.app, &|w| Ok(match w { Want::Signature => b"signed 2".to_vec(), _ => vec![1, 2] }), &Pretend).unwrap_err().0.contains("broken"), "a broken manifest");
     assert_eq!(run(&p.app, &|_| Err(Trouble::new("Couldn't reach GitHub")), &Pretend), Err(Trouble::new("Couldn't reach GitHub")));
@@ -163,8 +163,8 @@ fn where_it_reads() {
     r("github.com/me/shop/tree/a%23b/c+d").download(&t).unwrap();
     let all = t.0.into_inner().unwrap();
     assert_eq!(all[5..], ["codeload.github.com/me/shop/zip/HEAD", "codeload.github.com/me/shop/zip/refs/heads/a%23b/c%2Bd"]);
-    assert_eq!(all[..4], ["raw.githubusercontent.com/UskBlue/claude-usability-overlay/HEAD/VERSION", "github.com/UskBlue/claude-usability-overlay/releases/latest/download/overlay-release.json",
-        "github.com/UskBlue/claude-usability-overlay/releases/latest/download/overlay-release.json.sig", "github.com/UskBlue/claude-usability-overlay/releases/download/v25/x-1.exe"]);
+    assert_eq!(all[..4], ["raw.githubusercontent.com/UskBlue/agent-usability-overlay/HEAD/VERSION", "github.com/UskBlue/agent-usability-overlay/releases/latest/download/overlay-release.json",
+        "github.com/UskBlue/agent-usability-overlay/releases/latest/download/overlay-release.json.sig", "github.com/UskBlue/agent-usability-overlay/releases/download/v25/x-1.exe"]);
     assert!(r("github.com/me/shop").download(&Seen(Default::default(), 404)).unwrap_err().0.contains("private"));
     assert_eq!(r("github.com/me/shop").download(&Seen(Default::default(), 500)).unwrap_err().0, "Couldn't reach GitHub");
 }
@@ -174,4 +174,20 @@ fn where_it_reads() {
 fn the_mods_own_folder() {
     for good in ["mod/.claude-plugin/marketplace.json", "mod/usage-button-feed/.claude-plugin/plugin.json", "app/ClaudeUsage.exe"] { assert!(is_safe(good), "{good}"); }
     for bad in ["mod/.git/config", "mod/../x", "mod/.claude-plugin/../../x", "mod/.claude-plugin./x", "app/.claude-plugin", "mod/.claude/settings.json", ".claude-plugin/x"] { assert!(!is_safe(bad), "{bad}"); }
+}
+
+/// A release as publish.ps1 -Try made it, with the real key: OVERLAY_TRY is its folder.
+#[test]
+#[ignore = "needs a release made with the real key"]
+fn a_real_release() {
+    let from = PathBuf::from(std::env::var_os("OVERLAY_TRY").unwrap());
+    let read = |w: Want| Ok(fs::read(from.join(match w { Want::Manifest => MANIFEST, Want::Signature => SIGNATURE, Want::File(_, f) => &f.asset })).unwrap());
+    let p = Place::new();
+    for what in 0..3 {
+        let bad = |w: Want| { let mut b = read(w)?; match (w, what) { (Want::Manifest, 0) | (Want::Signature, 1) => b[20] ^= 1, (Want::File(_, f), 2) if f.at == exe_at() => b[1000] ^= 1, _ => () } Ok(b) };
+        assert!(run(&p.app, &bad, &Keys(KEYS)).is_err() && p.is_untouched(), "changed: {what}");
+    }
+    assert_eq!(run(&p.app, &read, &Keys(KEYS)), Ok(true));
+    assert!(fs::read(p.app.join(EXE)).unwrap() == fs::read(from.join("ClaudeUsage-windows-x86_64.exe")).unwrap());
+    assert!(p.hooks.join("stop.ts").is_file() && fs::read_to_string(p.app.join("choices.json")).unwrap() == "mine");
 }

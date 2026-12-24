@@ -1,5 +1,5 @@
 {
   "name": "usage-button-feed",
   "version": "1.2.1",
-  "description": "Gives the Claude Usability Overlay your limits and what each Code chat is doing, sends the prompts you click, and stops a chat at the max you set"
+  "description": "Gives the Agent Usability Overlay your limits and what each Code chat is doing, sends the prompts you click, and stops a chat at the max you set"
 }

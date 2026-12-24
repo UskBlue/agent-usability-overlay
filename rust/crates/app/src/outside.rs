@@ -28,7 +28,7 @@ pub struct Outside {
     /// The text on GitHub that tells the newest version.
     pub published: Read<String>,
     pub update: Read<bool>,
-    /// False while updates can't be checked, as there is no key yet: then nothing is tried without being asked.
+    /// False when the program was made without a key to check updates with: then nothing is tried without being asked.
     pub can_update: bool,
     /// A version that kept falling over here. It is not fetched again by itself.
     pub bad_version: u32,
@@ -64,8 +64,8 @@ pub fn real(app: App, paths: Paths) -> Outside {
         app, paths, reader, open: Box::new(open), title: Box::new(title), is_in_front: Box::new(is_in_front), is_shift: Box::new(is_shift), watch: Box::new(move |on_look| watch(app, on_look)),
         download: Arc::new(|r| Repo { owner: r.owner.clone(), name: r.name.clone(), branch: r.branch.clone() }.download(&system())),
         published: Arc::new(|| update::read_published(&system())),
-        update: Arc::new(move || update::run(&to, &|w| update::read_release(&system(), w), &update::NoKey)),
-        can_update: false, bad_version, hand_over: Box::new(|| Some("Didn't work")), stands: Box::new(|| ()), pcs, is_updated: false, tries: false,
+        update: Arc::new(move || update::run_if_newer(&to, &system())),
+        can_update: !update::KEYS.is_empty(), bad_version, hand_over: Box::new(|| Some("Didn't work")), stands: Box::new(|| ()), pcs, is_updated: false, tries: false,
     }
 }
 

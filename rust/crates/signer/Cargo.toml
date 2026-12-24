@@ -1,0 +1,15 @@
+[package]
+name = "overlay-signer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Only for who makes the releases. It is not part of the overlay.
+[[bin]]
+name = "overlay-sign"
+path = "src/main.rs"
+
+[dependencies]
+overlay-net = { path = "../net" }
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast", "zeroize"] }
+getrandom = "0.2"
