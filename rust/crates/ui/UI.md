@@ -43,6 +43,7 @@ fn walk(state: &MyState, theme: &Theme) -> El<MenuAction> {
 `go`, `pick`, `text_box` and `line_box` come with the C# room above them (13 and 11); `.gap(n)` changes it.
 
 ### Fields
+`Input::Menu` (the right button let go) on a text field opens Cut, Copy and Paste there. The view does the rest by itself, through `Host`; `view.has_popup()` tells that they are open, as Esc and Enter then only close them.
 A field is known by its `Id` (`"name".into()`, or `("key", 3).into()`), so a new tree takes away neither caret nor keyboard.
 `Told::typed` gets each change. **Put it in your state and give it back in the next tree**: the field shows the tree's text whenever that is not what was last told or given.
 So a refused "0" is answered by a tree with `""`, and a constant `""` would wipe what is typed. `left` is the time to save, `got` tells that the keyboard came.

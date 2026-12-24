@@ -15,6 +15,7 @@ Done unless it says otherwise. The other menus (GalleryWalk, Continue with New, 
 | Scrolling, scroll bar, menus higher than the screen | done |
 | Text fields, number field, key boxes, check box, switch, chips, tabs | done |
 | Menu of the right mouse button | done, in the overlay's own look instead of Windows' |
+| Right mouse button in a text box: Cut, Copy, Paste | done, in the overlay's own look; drawn inside the menu's own window (`popup.rs`) |
 
 ## Other than C#, on purpose
 - Emoji have colors; WPF drew them in one color.

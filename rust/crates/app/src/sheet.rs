@@ -56,6 +56,8 @@ impl Sheet {
     pub fn is_free(&self) -> bool { matches!(&self.body, Body::List(d) if d.view.is_free()) }
     pub fn cursor(&self) -> Cursor { each!(&self.body, d => d.view.cursor()) }
     pub fn caret(&self) -> Option<Px> { each!(&self.body, d => d.view.caret()) }
+    /// Cut, Copy and Paste are open in it.
+    pub fn has_popup(&self) -> bool { each!(&self.body, d => d.view.has_popup()) }
     pub fn input(&mut self, text: &Text, host: &mut dyn Host, input: Input, now: Ms) -> (Vec<Did>, bool) {
         match &mut self.body {
             Body::List(d) => { let r = d.view.input(text, host, input, now); (r.actions.into_iter().map(Did::List).collect(), r.close) }
