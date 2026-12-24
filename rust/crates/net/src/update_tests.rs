@@ -52,14 +52,14 @@ fn links() {
 
 #[test]
 fn newer() {
-    let text = |n: u32| Ok(format!("x\n    public const int Version = {n};\n"));
+    let text = |n: u32| Ok(format!("{n}\n"));
     assert!(is_newer(|| text(VERSION + 1)) && has_answer());
     assert!(!is_newer(|| text(VERSION)) && !is_newer(|| text(1)) && !is_newer(|| Err(Trouble::new("x"))) && !is_newer(|| Ok(String::new())));
-    assert!(!is_newer(|| Ok(format!("const int Version = {};{}", VERSION + 1, " ".repeat(MOST_TEXT)))), "too long");
-    assert_eq!([number("const int Version = 1234567;"), number("const int Version = ;const int Version = 7;"), number("const int Version = 5"), number("Version = 5;")], [0, 7, 0, 0]);
-    // The real file of the C# version, as it is beside this one.
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../files/app/Update.cs");
-    if let Ok(real) = fs::read_to_string(source) { assert!(number(&real) >= 24); }
+    assert!(!is_newer(|| Ok(format!("{}{}", VERSION + 1, " ".repeat(MOST_TEXT)))), "too long");
+    assert_eq!([number("1234567"), number(" 7\r\n"), number("-5"), number("v5"), number("404: Not Found")], [0, 7, 0, 0, 0]);
+    // The real file at the top of the project tells what this program is, or every PC would update again and again.
+    let real = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../VERSION")).unwrap();
+    assert_eq!(number(&real), VERSION);
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn where_it_reads() {
     r("github.com/me/shop/tree/a%23b/c+d").download(&t).unwrap();
     let all = t.0.into_inner().unwrap();
     assert_eq!(all[5..], ["codeload.github.com/me/shop/zip/HEAD", "codeload.github.com/me/shop/zip/refs/heads/a%23b/c%2Bd"]);
-    assert_eq!(all[..4], ["raw.githubusercontent.com/UskBlue/claude-usability-overlay/HEAD/files/app/Update.cs", "github.com/UskBlue/claude-usability-overlay/releases/latest/download/overlay-release.json",
+    assert_eq!(all[..4], ["raw.githubusercontent.com/UskBlue/claude-usability-overlay/HEAD/VERSION", "github.com/UskBlue/claude-usability-overlay/releases/latest/download/overlay-release.json",
         "github.com/UskBlue/claude-usability-overlay/releases/latest/download/overlay-release.json.sig", "github.com/UskBlue/claude-usability-overlay/releases/download/v25/x-1.exe"]);
     assert!(r("github.com/me/shop").download(&Seen(Default::default(), 404)).unwrap_err().0.contains("private"));
     assert_eq!(r("github.com/me/shop").download(&Seen(Default::default(), 500)).unwrap_err().0, "Couldn't reach GitHub");

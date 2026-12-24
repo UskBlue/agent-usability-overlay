@@ -6,7 +6,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fs, io::{self, Write}, path::Path, process, sync::atomic::{AtomicBool, Ordering::SeqCst}, time::Duration};
 
-/// Raised by one with each version put on GitHub, in one count with the C# version. Only a higher number replaces what is installed.
+/// Raised by one with each version put on GitHub, also in the VERSION file at the top of the project. Only a higher number replaces what is installed.
 pub const VERSION: u32 = 24;
 pub const HOME: &str = "https://github.com/UskBlue/claude-usability-overlay";
 /// The manifest beside the files of a release, and the signature over its bytes.
@@ -30,14 +30,10 @@ pub fn is_home(url: &str) -> bool { Repo::parse(url).is_some_and(|r| r.is_same(&
 /// True for any branch of the overlay's own project.
 pub fn is_ours(url: &str) -> bool { Repo::parse(url).is_some_and(|r| r.is_same_project(&home())) }
 
-/// The version in the text of an Update.cs, `const int Version = 24;`; 0 when there is none.
+/// The version in the project's VERSION file: only a number of at most 6 digits; 0 for anything else.
 pub(crate) fn number(source: &str) -> u32 {
-    const BEFORE: &str = "const int Version = ";
-    source.match_indices(BEFORE).find_map(|(at, _)| {
-        let rest = &source[at + BEFORE.len()..];
-        let n = rest.bytes().take_while(u8::is_ascii_digit).count();
-        if (1..=6).contains(&n) && rest[n..].starts_with(';') { rest[..n].parse().ok() } else { None }
-    }).unwrap_or(0)
+    let n = source.trim();
+    if (1..=6).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()) { n.parse().unwrap_or(0) } else { 0 }
 }
 
 static HAS_ANSWER: AtomicBool = AtomicBool::new(false);
@@ -51,10 +47,10 @@ pub fn is_newer(read: impl FnOnce() -> Result<String, Trouble>) -> bool {
     source.encode_utf16().count() <= MOST_TEXT && number(&source) > VERSION
 }
 
-/// The Update.cs that is on GitHub now, without the rest of the project.
+/// The VERSION file that is on GitHub now, without the rest of the project.
 pub fn read_published(by: &dyn Transport) -> Result<String, Trouble> {
     let r = home();
-    let url = format!("https://raw.githubusercontent.com/{}/{}/HEAD/files/app/Update.cs", r.owner, r.name);
+    let url = format!("https://raw.githubusercontent.com/{}/{}/HEAD/VERSION", r.owner, r.name);
     let text = get(by, &url, Limits { most: MOST_TEXT, over: Over::Cut, timeout: Duration::from_secs(15) }, true).map_err(|e| Trouble::new(if e == GetError::CutOff { "The download was cut off" } else { "Couldn't reach GitHub" }))?;
     Ok(String::from_utf8_lossy(&text).into_owned())
 }

@@ -18,7 +18,7 @@ pub const STARTS: &str = "starts.txt";
 pub const BEFORE: &str = "before-rust";
 
 /// Choices, own buttons and hidden parts; links of projects; My PCs and their code; limits; history.
-pub const SETTINGS: [&str; 5] = ["choices.json", "sync.json", "pcs.json", "limits.json", "history.json"];
+pub const SETTINGS: [&str; 6] = ["choices.json", "caps.json", "sync.json", "pcs.json", "limits.json", "history.json"];
 /// What the C# version consists of.
 pub const PROGRAM: [&str; 10] = [EXE, "ClaudeUsage.exe.config", "app.manifest", "build.ps1", "ClaudeUsage.cs", "Buttons.cs", "Look.cs", "Extras.cs", "Update.cs", "Pcs.cs"];
 

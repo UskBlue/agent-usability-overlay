@@ -15,5 +15,3 @@ pub use pcs::{here, Pc, Pcs};
 
 #[cfg(test)]
 mod testing;
-#[cfg(all(test, windows))]
-mod interop_tests;

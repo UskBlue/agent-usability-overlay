@@ -1,6 +1,6 @@
 # Compared with the C# version
 
-Done means: here, and with a test. "C#" after it: also tested against the original itself (`src/interop_tests.rs`).
+Done means: here, and with a test. "C#" after it: was also tested against the C# version itself, while that was still here.
 
 ## Link (Tailscale)
 

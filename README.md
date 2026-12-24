@@ -8,61 +8,54 @@ A small overlay in the title bar of the Claude app on Windows: see your usage pe
 
 *The chats in the picture are made up.*
 
-## The new version, in Rust
-
-The overlay is being rewritten in Rust, in the `rust` folder. All work happens there now. It uses much less memory and has two things the C# version does not:
-
-- **Set a max**, in the Usage menu: how much of your 5-hour limit a chat or a project may use, with a slider or in tokens. At its max the chat is stopped until the limit resets.
-- **Usage** and **Logistics** can be dragged off their button and stay open where you drop them.
-
-It is not finished: there is no ready download yet, support for Google Antigravity is only partly tried, and it does not run on Linux yet. **Install below still gives you the C# version**, and Sync keeps that one up to date.
-
-To try it, install [Rust](https://rustup.rs) and run `cargo build --release -p overlay-app` in the `rust` folder. Only one overlay can run at a time. Stopping a chat needs the mod from `files/mod`, which Install puts in place.
-
 ## What it does
 
 | Overlay button | What you get |
 |---|---|
 | **Usage** | Your 5-hour and weekly limits, and the tokens of each project from the last 24 hours. Click a project to see each of its chats. Shows which chat is waiting for you. |
+| **Set a max** | In the Usage menu: how much of your 5-hour limit a chat or a project may use, with a slider or in tokens. At its max the chat is stopped until the limit resets. |
 | **Logistics** | Files that two chats both changed, and all files your chats made or changed in the last 24 hours. |
 | **GalleryWalk** | Asks Claude for a gallery of ideas about what you are working on. Choose how many, how thorough and which styles, or pick no style and be surprised. |
 | **Continue with New** | Writes a `HANDOFF.md` from the open chat and opens a new chat that reads it. It can also have `AGENTS.md` and `CLAUDE.md` set up. |
 | **Save point** | Saves a copy of the open chat's project. Put it back with a click if something goes wrong. |
 | **+** | Your own overlay buttons: a name, an icon and a prompt. The keyboard shortcuts are here too. |
-| **Sync** | Gets the latest version of the overlay with one click. A red dot means there is one. Or paste the link of another public GitHub project under the arrow, to get its newest files into the open chat's folder. |
+| **Sync** | Tells you with a red dot when there is a newer version of the overlay. You can also paste the link of another public GitHub project under the arrow, to get its newest files into the open chat's folder. |
 | **Three dots** | Settings, next to Sync. Choose which overlay buttons show in the title bar. |
 | **My PCs** | Under the Sync arrow. Shows the chats and tokens from all your PCs in one list. |
 
-The overlay moves aside when Claude shows its own icons in the title bar.
+**Usage** and **Logistics** can be dragged off their button and stay open where you drop them. The overlay moves aside when Claude shows its own icons in the title bar.
+
+The overlay is written in Rust. Support for Google Antigravity is only partly tried, and it does not run on Linux yet.
 
 ## Install
 
 You need 64-bit Windows 10 or 11 and the Claude desktop app, with at least one chat started in its **Code** tab.
 
-1. On this page, press **Code**, then **Download ZIP**.
-2. Right-click the zip and choose **Extract All**.
-3. Open the new folder, and the folder inside it, and double-click **Install**.
-4. Start a **new** Code chat. Your limits show after its first reply.
+1. Install [Rust](https://rustup.rs). The overlay is built with it on your PC.
+2. On this page, press **Code**, then **Download ZIP**.
+3. Right-click the zip and choose **Extract All**.
+4. Open the new folder, and the folder inside it, and double-click **Install**. The first time takes a few minutes.
+5. Start a **new** Code chat. Your limits show after its first reply.
 
 Windows may warn about an unknown publisher, because the project is not signed. The code is all here to read first. If you trust it, choose **Run**, or **More info** and then **Run anyway**.
 
-Install builds the overlay on your PC with the compiler that comes with Windows. It does not need administrator rights.
+Install does not need administrator rights.
 
 The overlay starts when the Claude app starts and closes when it closes. Nothing runs while Claude is closed. Install adds a small Windows task for that, called "Claude Usability Overlay". Closing only the window can leave Claude itself running beside the clock. The overlay is then hidden, and closes once you quit Claude there.
 
 To remove everything, double-click **Uninstall**. Your save points are kept.
 
+**Do you have the older version, written in C#?** Install takes it over and keeps your settings. It does not update to this one by itself.
+
 ## Update
 
-Press **Sync** when it has a red dot. It gets the latest version of the overlay, builds it on your PC, installs it and restarts the overlay. Your settings are kept.
+Download the project again and run **Install** once more, as above. Your settings are kept.
 
-**Auto sync** does this by itself each time you open Claude. It is on until you turn it off, with the switch under the arrow beside **Sync**. If you changed any overlay setting in version 2 to 11, it may still be off: turn it on there once.
-
-**Do you have the very first version?** Its Sync can't do this yet. Download the project and run **Install** once more, as above. After that, just press Sync.
+**Sync** shows a red dot when there is a newer version, but it can't install one by itself yet.
 
 If you pasted another project's link under the Sync arrow, Sync gets that project for that chat's folder. A pop-up first tells you it isn't the overlay's own project and shows its parts: Claude skills, agents and commands, instructions for Claude, and its folders. Skills, agents and commands can make Claude run things, so they start off. Turn on or off what you like. Sync asks again when the project gets a new part, and **Choose parts** under the arrow lets you change it. Claude settings, hooks and `.mcp.json` are never taken.
 
-Sync makes a save point first and leaves files you changed alone. If the folder uses Git, Sync asks Claude in the open chat to do it instead, without the parts you left out. That uses your limit. Empty the link to go back to updating the overlay.
+Sync makes a save point first and leaves files you changed alone. If the folder uses Git, Sync asks Claude in the open chat to do it instead, without the parts you left out. That uses your limit. Empty the link to go back to the overlay itself.
 
 ## My PCs
 
@@ -109,7 +102,7 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 - It uses the Windows feature made for screen readers to find the icons and the chat name at the top of the Claude window.
 - It has no account and no tracking.
 - It goes online by itself for one thing: shortly after it starts, and then once an hour, it looks at this project's version number on GitHub. It sends nothing about you. Like any website, GitHub sees your internet address.
-- Sync downloads from GitHub when you press it, and when you open Claude and there is a newer version, unless you turned off Auto sync.
+- Sync goes to GitHub when you press it.
 - My PCs is off until you turn on Tailscale there, or make or paste a code. Your PCs then swap their lists straight with each other: chat and project names, token counts, when each chat was last used and whether it is working or waiting, your limits and the PC's name. Nothing from inside your chats. By hand, that is encrypted with your code. With Tailscale, Tailscale encrypts it.
 - It adds one small mod to Claude Code, which Claude Code then lists in its settings. The mod writes your limits and what each chat is doing right now to a file on your PC, for the overlay. None of Claude's program files are changed.
 
@@ -118,12 +111,12 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 | Path | What it is |
 |---|---|
 | `Install.cmd`, `Uninstall.cmd` | Double-click these |
-| `rust` | The new version, written in Rust. `PLAN.md` there says what is where |
-| `files/app` | The C# version, which Install builds |
+| `rust` | The overlay, written in Rust. `PLAN.md` there says what is where |
+| `VERSION` | The number of the newest version |
 | `files/mod` | The Claude Code mod that reads your limits and sends the prompts you click |
-| `files/*.ps1` | What Install and Uninstall run |
+| `files/setup.ps1` | What Install and Uninstall run |
 | `docs` | The picture above |
 
 ## Tests
 
-`powershell -ExecutionPolicy Bypass -File tests\run.ps1` builds the overlay and runs every test in about a minute. It shows nothing on the screen and leaves the installed overlay alone. That is for the C# version. For the Rust one, run `cargo test --workspace` in the `rust` folder.
+Run `cargo test --workspace` in the `rust` folder. The tests leave the installed overlay alone.

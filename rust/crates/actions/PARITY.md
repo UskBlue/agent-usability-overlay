@@ -15,7 +15,7 @@ Done means: ported, with a test. "Same bytes" was checked against the C# code it
 | Past ideas | Done |
 | Courier and the wait for the mod | Done. The mod itself was not run |
 | The link of a new chat | Done. `!*'()` are escaped too; it reads the same. Opening it is the ui's |
-| Whether Update.cs on GitHub is newer (CheckTest) | Done in `newer`. The reading, and CheckTest's two looks at the real GitHub, are the net crate's |
+| Whether the version on GitHub is newer (CheckTest) | Done in `newer`. The reading, and CheckTest's two looks at the real GitHub, are the net crate's |
 | Rules of the menus | Done in `menu`, see ACTIONS.md |
 | Sync, with PartsTest and its part of the other tests; `Update.IsHome`, `IsOurs` | Not here: `crates/sync` |
 | MineTest's cut-off sync.json and pcs.json, `IsTyping`, usage list and pictures | Not here: sync, net, platform, ui |

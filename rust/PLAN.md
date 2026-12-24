@@ -1,6 +1,6 @@
 # The overlay in Rust
 
-The C# overlay in `../files/app` is the original. This is a rewrite with **every feature kept**, for Windows and Linux, and for Claude and Antigravity.
+The first overlay was written in C#: it is in the history of this project, up to commit `c0e0591`. This one keeps **every feature** of it, for Windows and Linux, and for Claude and Antigravity.
 
 | Crate | Holds | From |
 |---|---|---|
@@ -15,7 +15,7 @@ The C# overlay in `../files/app` is the original. This is a rewrite with **every
 | `ui` | The drawing engine, the bar, the Usage and Logistics lists, folding | `Theme`, `Draw`, `Fold`, `Bar` |
 | `menus` | All other menus, built with `ui` | the `Menus` classes |
 | `setup` | Install, uninstall, starting with the app, the mod, making a release folder | `files/*.ps1`, `Program` |
-| `app` | Puts them together; later | `Bar`, `Program` |
+| `app` | Puts them together | `Bar`, `Program` |
 
-Rules: only edit your own crate; `model` changes go through the lead. Files the C# version writes keep their names and formats, so settings carry over.
+Rules: only edit your own crate; `model` changes go through the lead. Files the C# version wrote keep their names and formats, so settings carry over.
 Tests never touch the installed overlay, real chats, real settings or the internet. Few dependencies. Nothing is dropped silently: list it in the crate's `PARITY.md`.

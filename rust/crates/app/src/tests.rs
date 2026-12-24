@@ -66,7 +66,7 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
         open: Box::new(move |p| { o.borrow_mut().push(match p { Page::Web(l) => l.clone(), Page::Reveal(p) => format!("reveal {}", p.display()) }); true }),
         title: { let t = title.clone(); Box::new(move |_| t.borrow().clone()) }, is_in_front: Box::new(|_| true), is_shift: Box::new(|| false), watch: Box::new(|_| Box::new(|_| ())),
         download: Arc::new(move |_| { let z = z.lock().unwrap().clone(); if z.is_empty() { Err(Trouble::new("Couldn't reach GitHub")) } else { Ok(z) } }),
-        published: Arc::new(|| Ok("const int Version = 1;".into())), update: Arc::new(move || u.lock().unwrap().clone()), can_update: true, bad_version: 0,
+        published: Arc::new(|| Ok("1".into())), update: Arc::new(move || u.lock().unwrap().clone()), can_update: true, bad_version: 0,
         hand_over: Box::new(move || { *b.borrow_mut() += 1; None }), stands: Box::new(|| ()), pcs: None, is_updated: false, tries: false,
     };
     let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update };
@@ -420,7 +420,7 @@ fn without_a_key_it_still_tells() {
     r.click(Part::Left, "bar sync", Button::Left);
     r.until("the answer", |r| r.core.says.sync == "Latest version");
     r.tick(5000);
-    r.core.published = Arc::new(|| Ok("const int Version = 9999;".into()));
+    r.core.published = Arc::new(|| Ok("9999".into()));
     r.click(Part::Left, "bar sync", Button::Left);
     r.until("the answer", |r| r.core.says.sync == "Didn't work");
     assert!(r.all().contains("There is a newer version"));

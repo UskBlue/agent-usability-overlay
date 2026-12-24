@@ -41,8 +41,8 @@
 
 1. **The key.** `Signature` is only a slot and `NoKey` refuses everything, so **updates do nothing yet**. Needed: a kind of signature (Ed25519 is the usual one), who keeps the private key and where, how a release is signed, and what happens when the key is lost. It should not be kept on GitHub: then whoever gets into the account can sign too.
 2. **Who makes the releases**, and how: by hand or by GitHub Actions. Nothing was published.
-3. **From C# to Rust.** An installed C# version downloads the project's zip and runs `files/app/build.ps1`, which must leave `files/app/ClaudeUsage.exe`. It can't check a signature or take a release. Either one last C# version fetches the Rust program, or people run Install once more.
-4. **One count of versions.** `is_newer` reads `const int Version = N;` in `files/app/Update.cs`, as the C# versions do. As long as both exist, raising it tells both: the C# ones build themselves anew, and the Rust ones look for release N. Raise it only after the release is there, or Rust ones say they can't reach GitHub. `VERSION` here is 24, as the C# version it came from.
+3. **From C# to Rust.** Installed C# versions looked at `files/app/Update.cs`, which is gone: they find nothing newer and stay as they are. People run Install once to move over.
+4. **The version.** `is_newer` reads the `VERSION` file at the top of the project. It must match `VERSION` in `src/update.rs`; a test checks that. Raise both only after the release is there.
 5. **Linux.** Reading over HTTPS is not there: `Transport` needs a pure Rust TLS library or the system's curl. On Tailscale, only PCs with Windows are asked and answered, as in C# (`SYSTEMS` in `link.rs`); a Linux PC has to be added there, and C# versions will still not talk to it. By hand, Linux works with C# versions as it is. The code for Linux was not compiled or run.
 6. **Windows' own warning.** A program without a certificate from a known maker can be stopped by SmartScreen. The C# one is built on the PC, so it never was.
 
