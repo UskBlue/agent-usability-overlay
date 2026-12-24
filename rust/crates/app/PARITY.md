@@ -17,7 +17,6 @@ Files without a folder are in `src`.
 
 | What | Status | Where |
 |---|---|---|
-| Right mouse button in a text box: Cut, Copy, Paste | **missing**. Ctrl+X, C and V work | `core.rs` `mouse` |
 | `--picture`, `--sample`: in the person's light or dark theme; `--picture` with their own choices and past ideas; also keys, a button being made, the choice of parts and My PCs | **different**: always dark, empty settings, six menus. Only for checking | `main.rs`, `page.rs` |
 | `--with NAME`: sits on Claude, and only closes with that program | **different**: looks for a window of that program | `main.rs` |
 | Reading aloud: Windows' own text boxes tell a screen reader what they are | **missing** | see `ui/PARITY.md` |

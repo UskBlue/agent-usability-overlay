@@ -475,6 +475,11 @@ impl Core {
                     self.context = Some(at_pointer);
                     desk.toggle_menu(CONTEXT, at_pointer, By::Click { at });
                 }
+                // Cut, Copy and Paste in a text box. In a list that was torn off, the box needs the keyboard first.
+                if let Place::Menu(id) = on {
+                    self.type_in(id, Input::Menu { x, y }, desk);
+                    if id >= TORN && sheet_of(&mut self.sheet, &mut self.torn, id).is_some_and(|s| s.has_popup()) { desk.type_torn(id); }
+                }
                 return;
             }
             _ => return,
@@ -501,7 +506,7 @@ impl Core {
 
     fn type_in(&mut self, id: MenuId, input: Input, desk: &mut dyn Desk) {
         let Some(sheet) = sheet_of(&mut self.sheet, &mut self.torn, id) else { return };
-        let is_done = id >= TORN && matches!(input, Input::Key(ui::Key::Enter | ui::Key::Esc, _)) && sheet.caret().is_some();
+        let is_done = id >= TORN && matches!(input, Input::Key(ui::Key::Enter | ui::Key::Esc, _)) && sheet.caret().is_some() && !sheet.has_popup();
         let (did, close) = sheet.input(&self.text, &mut DeskHost(desk), input, time::now());
         for action in did {
             match action {

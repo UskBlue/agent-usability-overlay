@@ -5,7 +5,7 @@ use overlay_platform::{Button, Combo, Cursor, Face, Held, Key, Rect};
 use std::{cell::RefCell, collections::VecDeque, fs, io::Write, rc::Rc, sync::{atomic::{AtomicU32, Ordering::SeqCst}, Mutex}, time::Instant};
 
 #[derive(Default)]
-struct Pretend { faces: [Face; 3], out: VecDeque<Event>, open: Option<MenuId>, torn: Vec<(MenuId, i32, i32)>, is_typed: bool, picture: Size, timers: HashMap<TimerId, u64>, copied: String, combos: Vec<Option<Combo>>, is_paused: bool, is_over: bool, is_held: bool, tip: bool, is_tight: bool, is_hidden: bool }
+struct Pretend { faces: [Face; 3], out: VecDeque<Event>, open: Option<MenuId>, torn: Vec<(MenuId, i32, i32)>, is_typed: bool, picture: Size, timers: HashMap<TimerId, u64>, copied: String, /** What another program copied. */ pasteboard: Option<String>, combos: Vec<Option<Combo>>, is_paused: bool, is_over: bool, is_held: bool, tip: bool, is_tight: bool, is_hidden: bool }
 impl Desk for Pretend {
     fn scale(&self) -> f64 { 1.0 }
     fn is_shown(&self) -> bool { !self.is_hidden }
@@ -30,7 +30,7 @@ impl Desk for Pretend {
     fn set_shortcuts(&mut self, c: Vec<Option<Combo>>, p: bool) { self.combos = c; self.is_paused = p; }
     fn hold_log_off(&mut self, h: bool) { self.is_held = h; }
     fn copy(&mut self, t: &str) -> Result<(), Trouble> { self.copied = t.into(); Ok(()) }
-    fn paste(&mut self) -> Option<String> { None }
+    fn paste(&mut self) -> Option<String> { self.pasteboard.clone() }
     fn is_dark(&self) -> bool { true }
     fn can_move(&self) -> bool { false }
     fn quit(&mut self) { self.is_over = true; }
@@ -617,4 +617,60 @@ fn a_max_stops_the_chat_until_it_is_raised() {
         r.tell(Event::Key { menu: id + TORN, key: Key::Enter, held: Held::default() });
         assert!(!r.desk.is_typed && r.core.caps.all.iter().any(|c| c.tokens == 2_000_000 && !c.is_project));
     }
+}
+
+#[test]
+fn cut_copy_and_paste_with_the_right_button() {
+    let mut r = rig();
+    let go = |r: &mut Rig, on, what| r.tell(Event::Mouse { on, what });
+    let right = |r: &mut Rig, on, (x, y): (i32, i32)| { go(r, on, Mouse::Down { x, y, button: Button::Right, at: 1 }); go(r, on, Mouse::Up { x, y, button: Button::Right, at: 2 }); };
+    let left = |r: &mut Rig, on, (x, y): (i32, i32)| { go(r, on, Mouse::Down { x, y, button: Button::Left, at: 9000 }); go(r, on, Mouse::Up { x, y, button: Button::Left, at: 9001 }); };
+    let mid = |p: ui::Px| ((p.l + p.r) / 2, (p.t + p.b) / 2);
+
+    r.press(Menu::New);
+    let (id, on) = (id_of(Menu::New), Place::Menu(id_of(Menu::New)));
+    let field = |r: &Rig| { let Some(Body::Menu(d)) = r.core.sheet.as_ref().map(|s| &s.body) else { panic!() }; d.view.tree().unwrap().all().iter().find_map(|e| match &e.kind { ui::Kind::Field(f) if f.has_lines => d.view.rect_of(f.id), _ => None }).unwrap() };
+    let word = |r: &Rig, w: &str| { let Some(Body::Menu(d)) = r.core.sheet.as_ref().map(|s| &s.body) else { panic!() }; mid(d.view.popup_word(w).unwrap()) };
+    r.desk.pasteboard = Some("in Dutch".into());
+    let at = mid(field(&r));
+    right(&mut r, on, at);
+    let at = word(&r, "Paste");
+    left(&mut r, on, at);
+    assert_eq!(r.core.state.choices.new_extra, "in Dutch");
+    r.tell(Event::Key { menu: id, key: Key::Letter('A'), held: Held { ctrl: true, ..Default::default() } });
+    let p = field(&r);
+    right(&mut r, on, (p.l + 20, p.t + 12));
+    let at = word(&r, "Cut");
+    left(&mut r, on, at);
+    assert_eq!((r.desk.copied.as_str(), r.core.state.choices.new_extra.as_str(), r.menu()), ("in Dutch", "", Some(Menu::New)));
+    let at = mid(field(&r));
+    right(&mut r, on, at);
+    r.tell(Event::Key { menu: id, key: Key::Escape, held: Held::default() });
+    assert_eq!(r.menu(), Some(Menu::New), "the first Esc closes only the small menu");
+    r.tell(Event::Key { menu: id, key: Key::Escape, held: Held::default() });
+    assert_eq!(r.menu(), None);
+
+    // A list that was dragged off its button.
+    r.press(Menu::Usage);
+    let (fold, w) = { let Some(Body::List(d)) = r.core.sheet.as_ref().map(|s| &s.body) else { panic!() }; (d.view.tree().unwrap().click("Set a max").unwrap(), r.desk.picture.w) };
+    r.core.lists.act(fold, &r.core.shot);
+    r.core.redraw_sheet();
+    let on = Place::Menu(id_of(Menu::Usage));
+    go(&mut r, on, Mouse::Move { x: w / 2, y: 6 });
+    go(&mut r, on, Mouse::Down { x: w / 2, y: 6, button: Button::Left, at: 20_000 });
+    go(&mut r, on, Mouse::Move { x: w / 2 + 40, y: 40 });
+    let on = Place::Menu(id_of(Menu::Usage) + TORN);
+    go(&mut r, on, Mouse::Up { x: w / 2, y: 6, button: Button::Left, at: 20_001 });
+    let view = |r: &Rig, f: &dyn Fn(&ui::View<ListAction>) -> ui::Px| { let Body::List(d) = &r.core.torn[0].body else { panic!() }; mid(f(&d.view)) };
+    r.desk.pasteboard = Some("2M".into());
+    let at = view(&r, &|v| v.rect_of(ui::Id("max tokens", 0)).unwrap());
+    right(&mut r, on, at);
+    assert!(r.desk.is_typed, "it takes the keyboard");
+    r.tell(Event::Key { menu: id_of(Menu::Usage) + TORN, key: Key::Escape, held: Held::default() });
+    assert!(r.desk.is_typed, "Esc closed only the small menu");
+    right(&mut r, on, at);
+    let at = view(&r, &|v| v.popup_word("Paste").unwrap());
+    left(&mut r, on, at);
+    r.tell(Event::Key { menu: id_of(Menu::Usage) + TORN, key: Key::Enter, held: Held::default() });
+    assert!(!r.desk.is_typed && r.core.caps.all.iter().any(|c| c.tokens == 2_000_000));
 }

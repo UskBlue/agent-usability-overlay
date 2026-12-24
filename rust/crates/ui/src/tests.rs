@@ -375,6 +375,85 @@ fn fields() {
     assert_eq!(h.v.close(), [Do::Left(name)], "closing keeps it too");
 }
 
+impl Hand {
+    fn right(&mut self, id: impl Into<Id>) -> Vec<Do> { let r = self.v.rect_of(id).unwrap(); self.put(Input::Menu { x: r.l + r.w() / 2, y: r.t + r.h() / 2 }) }
+    fn word(&mut self, words: &str) -> Vec<Do> { let r = self.v.popup_word(words).unwrap_or_else(|| panic!("no {words}")); self.at(r.l + 2, r.t + 2) }
+    fn paint(&mut self, px: &mut Vec<u8>) { let (w, h) = self.v.size(); let is_new = px.len() != (w * h * 4) as usize; if is_new { *px = vec![0; (w * h * 4) as usize]; } self.v.draw(&self.t, px, is_new, self.now); }
+}
+
+#[test]
+fn right_button_in_a_field() {
+    let mut h = Hand::new();
+    let name = Id("name", 0);
+    h.v.set(&h.t, form("some words", "", ""), 1);
+    assert_eq!(h.right("name"), [Do::Got(name)], "the field takes the keyboard");
+    assert!(h.v.has_popup());
+    // Nothing is marked or copied yet: the words are there, but do nothing.
+    for w in ["Cut", "Copy", "Paste"] { assert!(h.word(w).is_empty() && h.v.has_popup() && h.v.cursor() == Cursor::Arrow, "{w}"); }
+    let r = h.v.input(&h.t, &mut h.host, Input::Key(Key::Esc, Mods::default()), 9);
+    assert!(!r.close && !h.v.has_popup(), "Esc closes the small menu, not the large one");
+
+    h.ctrl('A');
+    let r = h.v.rect_of("name").unwrap();
+    let on_words = Input::Menu { x: r.l + 20, y: (r.t + r.b) / 2 };
+    h.put(on_words.clone());
+    assert!(h.word("Copy").is_empty() && h.host.0 == "some words" && !h.v.has_popup());
+    h.put(on_words);
+    assert_eq!(h.word("Cut"), [Do::Typed(name, "".into())], "what was marked stayed so");
+    h.host.0 = "one\ntwo".into();
+    h.right("name");
+    assert_eq!(h.word("Paste"), [Do::Typed(name, "onetwo".into())]);
+    assert_eq!(h.ctrl('Z'), [Do::Typed(name, "".into())], "and can be undone");
+
+    h.host.0 = "12a".into();
+    h.right("count");
+    assert!(h.word("Paste").is_empty(), "a number field lets in no letters");
+    h.right(("key", 2));
+    assert!(!h.v.has_popup(), "not where keys are picked");
+    // Something else is done: it closes, and that still counts.
+    h.right("name");
+    let r = h.v.rect_of("check").unwrap();
+    assert_eq!((h.at(r.l + 5, r.t + 5), h.v.has_popup()), (vec![Do::Left(name), Do::Check], false));
+    h.right("name");
+    assert!(!h.typed("x").is_empty() && !h.v.has_popup());
+    h.right("name");
+    h.v.set(&h.t, menu(room(20.0), 100.0, &T), 10);
+    assert!(!h.v.has_popup(), "it goes with its field");
+}
+
+#[test]
+fn the_small_menu_fits_and_leaves_nothing_behind() {
+    let (mut h, mut px) = (Hand::new(), vec![]);
+    h.v.motion = false;
+    h.v.open(&h.t, form("", "", ""), 0, false);
+    h.click("name");
+    h.v.set(&h.t, form("", "", ""), h.now);
+    h.paint(&mut px);
+    let (w, high) = h.v.size();
+    for id in ["name", "many", "count"] {
+        let r = h.v.rect_of(id).unwrap();
+        for x in [r.l + 1, r.r - 2] {
+            h.click(id);
+            h.put(Input::Leave);
+            px.clear();
+            h.paint(&mut px);
+            let before = px.clone();
+            h.put(Input::Menu { x, y: r.b - 2 });
+            for words in ["Cut", "Copy", "Paste"] { let p = h.v.popup_word(words).unwrap(); assert!(p.l > 0 && p.t > 0 && p.r < w && p.b < high, "{id} {words} {p:?}"); }
+            h.paint(&mut px);
+            assert!(px != before, "it can be seen");
+            let mut whole = vec![0; px.len()];
+            let now = h.now;
+            h.v.draw(&h.t, &mut whole, true, now);
+            assert!(whole == px, "drawn in part as in whole");
+            h.key(Key::Esc);
+            h.put(Input::Leave);
+            h.paint(&mut px);
+            assert!(px == before, "{id}: nothing stays behind");
+        }
+    }
+}
+
 #[test]
 fn numbers_keys_and_switches() {
     let mut h = Hand::new();
@@ -454,7 +533,8 @@ fn a_cat_on_the_keyboard() {
     for i in 0..2500 {
         let (w, high) = h.v.size();
         let (x, y) = (n(w + 40) - 20, n(high + 40) - 20);
-        let input = match n(12) {
+        let input = match n(13) {
+            12 => Input::Menu { x, y },
             0 | 1 => Input::Move { x, y }, 2 | 3 => Input::Down { x, y, clicks: 1 + n(3) as u8, shift: n(2) == 0 }, 4 => Input::Up { x, y }, 5 => Input::Wheel { x, y, by: n(5) as f32 - 2.0 }, 6 => Input::Leave,
             7 | 8 => Input::Text(["a", " ", "é", "👩‍👩‍👧", "שלום", "日本", "7", "0", "long words and more"][n(9) as usize].into()), 9 if n(20) == 0 => Input::Unfocus,
             _ => Input::Key([Key::Left, Key::Right, Key::Up, Key::Down, Key::Home, Key::End, Key::PageUp, Key::PageDown, Key::Back, Key::Delete, Key::Enter, Key::Tab, Key::Space, Key::Char('A'), Key::Char('C'), Key::Char('X'), Key::Char('V'), Key::Char('Z'), Key::Char('Y')][n(19) as usize], Mods { ctrl: n(3) == 0, alt: false, shift: n(3) == 0 }),

@@ -8,6 +8,7 @@ pub mod layout;
 mod lists;
 mod maxes;
 pub mod paint;
+mod popup;
 pub mod text;
 pub mod view;
 pub use bar::*;

@@ -1,5 +1,5 @@
 //! One tree in one window: lays it out, draws what changed, and turns mouse and keyboard into the caller's actions.
-use crate::{draw::Brush, edit::{line_at, Edit, Rule}, el::*, layout::*, paint::*, text::Text};
+use crate::{draw::Brush, edit::{line_at, Edit, Rule}, el::*, layout::*, paint::*, popup::{Popup, Word}, text::Text};
 use overlay_model::time::Ms;
 use std::collections::HashMap;
 
@@ -12,6 +12,7 @@ pub enum Key { Left, Right, Up, Down, Home, End, PageUp, PageDown, Back, Delete,
 pub enum Input {
     Move { x: i32, y: i32 }, /** The pointer left the window. */ Leave,
     /** The left button. `clicks`: 2 for a double click. */ Down { x: i32, y: i32, clicks: u8, shift: bool }, Up { x: i32, y: i32 },
+    /** The right button was let go: in a text field that opens Cut, Copy and Paste. */ Menu { x: i32, y: i32 },
     /** 1 for one notch up, -1 for one down; parts of that from a touchpad. */ Wheel { x: i32, y: i32, by: f32 },
     Key(Key, Mods), /** Letters as typed (WM_CHAR, or from an input method). */ Text(String), /** The window lost the keyboard. */ Unfocus,
 }
@@ -51,14 +52,14 @@ enum Drag { Thumb { id: Id, grab: f32 }, FieldThumb { id: Id, grab: f32 }, Marki
 pub struct View<A> {
     /// False when Windows has animations turned off.
     pub motion: bool,
-    root: Option<El<A>>, scale: f32, most: f32, scrolled: Scrolled, fields: HashMap<Id, Edit>, focus: Option<Id>, says: Option<&'static str>, owed: Vec<A>, drag: Option<Drag>, pressed: Option<A>,
+    root: Option<El<A>>, scale: f32, most: f32, scrolled: Scrolled, fields: HashMap<Id, Edit>, focus: Option<Id>, says: Option<&'static str>, popup: Option<Popup>, owed: Vec<A>, drag: Option<Drag>, pressed: Option<A>,
     mouse: Option<(f32, f32)>, /** The tip of what was clicked: not shown again until the pointer was elsewhere. */ quiet: Option<Tip>, tip_since: Option<(Tip, Ms)>, dirty: Option<Px>, opened: Option<Ms>, slides: bool, was_moving: bool, turning: Option<Ms>, blink: Ms, was_lit: bool,
 }
 
 impl<A: Clone + PartialEq> View<A> {
     /// `scale`: 1 at 96 dots per inch, 1.5 at 144.
     pub fn new(scale: f32) -> View<A> {
-        View { motion: true, root: None, scale, most: f32::INFINITY, scrolled: HashMap::new(), fields: HashMap::new(), focus: None, says: None, owed: vec![], drag: None, pressed: None, mouse: None, tip_since: None, quiet: None, dirty: None, opened: None, slides: false, was_moving: false, turning: None, blink: 0, was_lit: false }
+        View { motion: true, root: None, scale, most: f32::INFINITY, scrolled: HashMap::new(), fields: HashMap::new(), focus: None, says: None, popup: None, owed: vec![], drag: None, pressed: None, mouse: None, tip_since: None, quiet: None, dirty: None, opened: None, slides: false, was_moving: false, turning: None, blink: 0, was_lit: false }
     }
     pub fn scale(&self) -> f32 { self.scale }
     pub fn set_scale(&mut self, text: &Text, scale: f32) { if scale != self.scale { self.scale = scale; self.place(text, true); self.spoil(); } }
@@ -78,7 +79,7 @@ impl<A: Clone + PartialEq> View<A> {
     pub fn open_keeping(&mut self, text: &Text, tree: El<A>, now: Ms, slides: bool, keep: &[Id]) {
         self.scrolled.retain(|id, _| keep.contains(id));
         self.fields.clear();
-        self.focus = None; self.mouse = None; self.tip_since = None; self.pressed = None; self.drag = None; self.root = None;
+        self.popup = None; self.focus = None; self.mouse = None; self.tip_since = None; self.pressed = None; self.drag = None; self.root = None;
         self.opened = self.motion.then_some(now);
         self.slides = slides;
         self.set(text, tree, now);
@@ -111,7 +112,7 @@ impl<A: Clone + PartialEq> View<A> {
             // Its keys must not stay paused.
             let stop = self.field(id).and_then(|f| match &f.takes { Takes::Keys(k) => Some((k.turned)(id, KeyTold::Stop)), _ => None });
             self.owed.extend(stop);
-            self.focus = None; self.says = None;
+            self.focus = None; self.says = None; self.popup = None;
         }
         self.fields.retain(|id, _| seen.contains(id));
         self.root = Some(tree);
@@ -128,6 +129,7 @@ impl<A: Clone + PartialEq> View<A> {
         let (w, h) = root.laid.want;
         root.arrange(text, Rect::new(0.0, 0.0, w, h), &mut self.scrolled);
         for e in root.all() { if let Kind::Field(f) = &e.kind { if let Some(x) = self.fields.get_mut(&f.id) { lay_field(text, f, x, e.laid.at, self.focus == Some(f.id)); } } }
+        if let Some(m) = &mut self.popup { m.place(text, (w, h)); }
     }
     fn spoil(&mut self) { let (w, h) = self.size(); self.dirty = Some(Px::new(0, 0, w, h)); }
     fn mark(&mut self, r: Rect) { let p = self.px(r).grow(1); self.dirty = Some(self.dirty.map_or(p, |d| d.or(p))); }
@@ -147,11 +149,12 @@ impl<A: Clone + PartialEq> View<A> {
     /// Whether nothing under the pointer does anything: a menu can be taken there and dragged.
     pub fn is_free(&self) -> bool {
         let Some((x, y)) = self.mouse else { return false };
-        self.drag.is_none() && self.bar_at(x, y).is_none() && self.root.as_ref().is_some_and(|r| under(r, x, y, &|e| e.on.is_some() || e.cursor != Cursor::Arrow).is_none())
+        self.popup.is_none() && self.drag.is_none() && self.bar_at(x, y).is_none() && self.root.as_ref().is_some_and(|r| under(r, x, y, &|e| e.on.is_some() || e.cursor != Cursor::Arrow).is_none())
     }
     pub fn cursor(&self) -> Cursor {
         if let Some(d) = &self.drag { return match d { Drag::Marking => Cursor::Beam, Drag::Slide { .. } => Cursor::Hand, _ => Cursor::Arrow }; }
         let Some((x, y)) = self.mouse else { return Cursor::Arrow };
+        if let Some(m) = &self.popup { return if m.word_at((x, y)).is_some() { Cursor::Hand } else { Cursor::Arrow }; }
         if self.bar_at(x, y).is_some() { return Cursor::Arrow; }
         self.root.as_ref().and_then(|r| under(r, x, y, &|e| e.cursor != Cursor::Arrow)).map_or(Cursor::Arrow, |e| e.cursor)
     }
@@ -165,7 +168,9 @@ impl<A: Clone + PartialEq> View<A> {
         let mut out = Reply { actions: std::mem::take(&mut self.owed), close: false };
         let s = self.scale;
         let at = |x: i32, y: i32| ((x as f32 + 0.5) / s, (y as f32 + 0.5) / s);
+        if self.in_popup(text, host, &input, now, &mut out) { return out; }
         match input {
+            Input::Menu { x, y } => self.open_popup(text, host, at(x, y), now, &mut out.actions),
             Input::Move { x, y } => { let p = at(x, y); self.mouse = Some(p); self.dragged(text, p, &mut out.actions); if self.drag.is_none() { self.hover(now); } }
             Input::Leave => { self.mouse = None; self.hover(now); }
             Input::Down { x, y, clicks, shift } => { let p = at(x, y); self.mouse = Some(p); self.hover(now); self.quiet = self.tip_at(p); self.tip_since = None; self.down(text, p, clicks, shift, now, &mut out.actions); }
@@ -192,6 +197,62 @@ impl<A: Clone + PartialEq> View<A> {
         out
     }
 
+    // ---- Cut, Copy and Paste ----
+
+    /// The right button in a text field: the field takes the keyboard, and the small menu opens at the pointer.
+    fn open_popup(&mut self, text: &Text, host: &mut dyn Host, p: (f32, f32), now: Ms, out: &mut Vec<A>) {
+        if self.drag.is_some() || self.pressed.is_some() { return; }
+        self.mouse = Some(p);
+        let hit = self.root.as_ref().and_then(|r| under(r, p.0, p.1, &|e| e.on.is_some() || matches!(e.kind, Kind::Field(_) | Kind::Slider(_))));
+        let Some((id, theme)) = hit.and_then(|e| match &e.kind { Kind::Field(f) if matches!(f.takes, Takes::Text(_)) => Some((f.id, f.theme)), _ => None }) else { return };
+        self.take_focus(text, id, now, out);
+        let to = self.byte_at(id, p);
+        let Some(e) = self.fields.get_mut(&id) else { return };
+        // What is marked stays so when it is clicked; elsewhere the caret goes to the pointer.
+        let (a, b) = e.marked();
+        if let Some(to) = to.filter(|to| a == b || *to < a || *to > b) { e.go(to, false); }
+        let has_mark = !e.marked_text().is_empty();
+        self.popup = Some(Popup::new(p, has_mark, host.paste().is_some_and(|t| !t.is_empty()), &theme));
+        self.touched(text, id, now);
+        self.mark_popup();
+        self.hover(now);
+    }
+    fn mark_popup(&mut self) { if let Some(r) = self.popup.as_ref().map(Popup::rect) { self.mark(r); } }
+    fn close_popup(&mut self) { self.mark_popup(); self.popup = None; }
+    pub fn has_popup(&self) -> bool { self.popup.is_some() }
+    /// Where a word of the small menu is, in pixels. For tests.
+    #[doc(hidden)]
+    pub fn popup_word(&self, words: &str) -> Option<Px> { self.popup.as_ref()?.word_rect(words).map(|r| self.px(r)) }
+
+    /// True when the small menu took it. Anything done beside it closes it, and then does its own work.
+    fn in_popup(&mut self, text: &Text, host: &mut dyn Host, input: &Input, now: Ms, out: &mut Reply<A>) -> bool {
+        let s = self.scale;
+        let Some(m) = &mut self.popup else { return false };
+        let at = |x: i32, y: i32| ((x as f32 + 0.5) / s, (y as f32 + 0.5) / s);
+        let mut spoiled = vec![];
+        match *input {
+            Input::Move { x, y } => { let p = at(x, y); self.mouse = Some(p); light(&mut m.tree, Some(p), &mut spoiled); }
+            Input::Leave => { self.mouse = None; light(&mut m.tree, None, &mut spoiled); }
+            Input::Down { x, y, .. } if m.holds(at(x, y)) => { let p = at(x, y); self.mouse = Some(p); light(&mut m.tree, Some(p), &mut spoiled); m.pressed = m.word_at(p); }
+            Input::Up { x, y } => {
+                let p = at(x, y);
+                self.mouse = Some(p);
+                let Some(word) = m.pressed.take().filter(|w| m.word_at(p) == Some(*w)) else { return true };
+                self.close_popup();
+                // The same as with the keys, so undo and what a field lets in are the same too.
+                let key = Key::Char(match word { Word::Cut => 'X', Word::Copy => 'C', Word::Paste => 'V' });
+                self.key(text, host, key, Mods { ctrl: true, ..Mods::default() }, now, out);
+                self.hover(now);
+            }
+            Input::Menu { x, y } if m.holds(at(x, y)) => {}
+            // Esc closes only the small menu.
+            Input::Key(Key::Esc | Key::Enter, _) => { self.close_popup(); self.hover(now); }
+            _ => { self.close_popup(); return false; }
+        }
+        for r in spoiled { self.mark(r); }
+        true
+    }
+
     fn rule(&self, id: Id) -> Option<Rule> { self.field(id).filter(|f| matches!(f.takes, Takes::Text(_))).map(|f| Rule { most: f.most, has_lines: f.has_lines, digits_only: f.digits_only }) }
     fn changed(&mut self, text: &Text, id: Id, now: Ms, out: &mut Vec<A>) {
         let Some(words) = self.fields.get_mut(&id).map(|e| { e.told = e.text.clone(); e.text.clone() }) else { return };
@@ -203,6 +264,7 @@ impl<A: Clone + PartialEq> View<A> {
 
     fn blur(&mut self, out: &mut Vec<A>) {
         let Some(id) = self.focus.take() else { return };
+        self.close_popup();
         self.says = None;
         match self.field(id).map(|f| f.takes.clone()) { Some(Takes::Text(t)) => out.extend(t.left.map(|l| l(id))), Some(Takes::Keys(k)) => out.push((k.turned)(id, KeyTold::Stop)), None => {} }
         if let Some(e) = self.fields.get_mut(&id) { e.from = e.caret; e.by = 0.0; }
@@ -268,9 +330,11 @@ impl<A: Clone + PartialEq> View<A> {
     fn hover(&mut self, now: Ms) {
         let Some(mut root) = self.root.take() else { return };
         let mut spoiled = vec![];
-        light(&mut root, self.mouse, &mut spoiled);
+        // Under the small menu nothing lights up.
+        let mouse = self.mouse.filter(|_| self.popup.is_none());
+        light(&mut root, mouse, &mut spoiled);
         self.root = Some(root);
-        let mut tip = self.mouse.and_then(|p| self.tip_at(p));
+        let mut tip = mouse.and_then(|p| self.tip_at(p));
         if tip.is_some() && tip == self.quiet { tip = None; } else { self.quiet = None; }
         for r in spoiled { self.mark(r); }
         if self.tip_since.as_ref().map(|t| &t.0) != tip.as_ref() { self.tip_since = if self.pressed.is_some() { None } else { tip.map(|t| (t, now)) }; }
@@ -474,6 +538,7 @@ impl<A: Clone + PartialEq> View<A> {
         let turned = self.turning.map_or(1.0, |t| ease((now - t).max(0) as f32, 2600.0));
         let mut b = Brush { to, text, scale: self.scale, dy, grown, turned, scrolled: &self.scrolled, fields: &self.fields, focus: self.focus, says: self.says, is_lit };
         b.el(self.root.as_ref()?);
+        if let Some(m) = &self.popup { b.el(&m.tree); }
         if is_sliding { b.to.fade(ease(slide, 150.0)); }
         Some(d)
     }
@@ -498,7 +563,7 @@ pub fn tip_box<A>(words: &str, most: f32, theme: &Theme) -> El<A> {
 
 fn each<A>(e: &mut El<A>, f: &mut dyn FnMut(&mut El<A>)) { f(e); for c in e.children_mut() { each(c, f); } }
 /// The deepest and topmost element at a point that `wants`.
-fn under<'a, A>(e: &'a El<A>, x: f32, y: f32, wants: &dyn Fn(&El<A>) -> bool) -> Option<&'a El<A>> {
+pub(crate) fn under<'a, A>(e: &'a El<A>, x: f32, y: f32, wants: &dyn Fn(&El<A>) -> bool) -> Option<&'a El<A>> {
     if matches!(e.kind, Kind::Scroll { .. }) && !e.laid.at.holds(x, y) { return None; }
     for c in e.children().into_iter().rev() { if let Some(f) = under(c, x, y, wants) { return Some(f); } }
     (e.laid.at.holds(x, y) && wants(e)).then_some(e)
