@@ -258,7 +258,7 @@ class Pcs
             { "pc", Reader.Str(list, "pc") }, { "at", Reader.Num(list, "at") },
             { "chats", Reader.Items(list, "chats").Take(300).Select(c => (object)new Dictionary<string, object> {
                 { "id", Cut(Reader.Str(c, "id"), 100) }, { "title", Cut(Reader.Str(c, "title"), 300) }, { "project", Reader.Get(c, "project") is string ? Cut(Reader.Str(c, "project"), 300) : null }, { "status", Reader.Str(c, "status") },
-                { "tokens", Within(Reader.Num(c, "tokens"), 1e12) }, { "windowTokens", Within(Reader.Num(c, "windowTokens"), 1e12) }, { "totalTokens", Within(Reader.Num(c, "totalTokens"), 1e12) },
+                { "tokens", Within(Reader.Num(c, "tokens"), 1e12) }, { "windowTokens", Within(Reader.Num(c, "windowTokens"), 1e12) }, { "windowCost", Within(Reader.Num(c, "windowCost"), 1e14) }, { "totalTokens", Within(Reader.Num(c, "totalTokens"), 1e12) },
                 { "lastAt", Within(Reader.Num(c, "lastAt"), nowMs) } }).ToList() },
             { "counts", Cut(Reader.Str(list, "counts"), 10) }, { "limitsAt", isKnown ? limitsAt : 0 },
             { "limits", Reader.Items(list, "limits").Take(isKnown ? 10 : 0).Select(l => (object)new Dictionary<string, object> {

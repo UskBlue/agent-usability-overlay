@@ -53,7 +53,7 @@ static class ProjectT
         Is(at("a").Percent == 39, "800 of 1022 tokens at 50% used: " + at("a").Percent + "%");
 
         var many = new Snapshot(); many.Limits.Add(new Limit { Kind = "five_hour", Percent = 40 });
-        for (int i = 0; i < 100; i++) many.Chats.Add(new Chat { Id = "" + i, Title = "T" + i, Color = "#4C8DF6", Project = "P", ProjectId = "P", WindowTokens = 5, Percent = 0 });
+        for (int i = 0; i < 100; i++) many.Chats.Add(new Chat { Id = "" + i, Title = "T" + i, Color = "#4C8DF6", Project = "P", ProjectId = "P", WindowTokens = 5, WindowCost = 5, Percent = 0 });
         Is(many.Projects()[0].Percent == 40, "a hundred chats of 0.4% each make 40%: " + many.Projects()[0].Percent);
         Is(new Snapshot().Projects().Count == 0 && Words(new Snapshot(), new PanelState()).Contains("No Code chats in the last 24h"), "no chats");
 
