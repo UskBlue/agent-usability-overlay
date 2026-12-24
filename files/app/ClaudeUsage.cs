@@ -1988,12 +1988,12 @@ class Bar : Window
         if (Put(handle, claude, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - (mine.B - mine.T) / 2)) { logistics.Follow(); usage.Follow(); }
 
         if (at != null) taken.Add(new Span(at.Value - gap, at.Value + width + gap));
-        // Sync: as far left as it can be, beside the app's own Chat and Code buttons.
+        // Sync: as far left as it can be, beside the app's own Chat and Code buttons, with as much room there as above it.
         if (!left.IsVisible) left.Show();
         left.UpdateLayout();
         mine = Win.RealRect(leftHandle);
         width = mine.R - mine.L;
-        at = Span.Fit(taken, px(286), to, width, px(286), gap);
+        at = Span.FitSync(taken, px(286), to, width, y - (mine.B - mine.T) / 2 - frame.T);
         if (at == null) { syncMenu.Close(); settings.Close(); }
         else taken.Add(new Span(at.Value - gap, at.Value + width + gap));
         if (Put(leftHandle, middle.IsVisible ? middleHandle : handle, at == null ? -4000 : frame.L + at.Value, at == null ? -4000 : y - (mine.B - mine.T) / 2)) foreach (Fold f in new[] { logistics, usage, walk, fresh, saves, my, syncMenu, settings }) f.Follow();

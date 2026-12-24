@@ -13,6 +13,9 @@ struct Span
     public int L, R;
     public Span(int l, int r) { L = l; R = r; }
 
+    /// <summary>The place for Sync, whose left end is at the least "from": as far from the app's Code button, and from the sidebar's line, as it is from the top of the window.</summary>
+    public static int? FitSync(IEnumerable<Span> taken, int from, int to, int width, int top) { return Fit(taken, from, to, width, from, top); }
+
     /// <summary>The place for something this wide that is nearest to where it wants to be and covers nothing; null if there is none.</summary>
     public static int? Fit(IEnumerable<Span> taken, int from, int to, int width, int want, int gap)
     {
@@ -29,6 +32,8 @@ class Look
     /// <summary>False while the app does not tell what is on screen.</summary>
     public bool IsRead;
     public List<Span> Taken = new List<Span>();
+    /// <summary>The line at the right edge of the app's sidebar, which runs up through the title bar; null while there is no sidebar.</summary>
+    public Span? Line;
     /// <summary>How wide the window was then.</summary>
     public int Wide;
     /// <summary>What the window and its panes are called, the window first.</summary>
@@ -108,6 +113,10 @@ class Look
                     Taken.Add(new Span((int)r.Left - frame.L, (int)Math.Ceiling(r.Right) - frame.L));
             }
             if (isSolid) continue;
+            // The sidebar: from the top left corner down, and not as wide as the window.
+            if (isSized && type == ControlType.Group && Math.Abs(r.Left - frame.L) <= 2 * scale && Math.Abs(r.Top - frame.T) <= 2 * scale
+                && r.Height > (frame.B - frame.T) / 2.0 && r.Width < (frame.R - frame.L) * 0.7)
+                Line = new Span((int)Math.Floor(r.Right - scale) - frame.L, (int)Math.Ceiling(r.Right) - frame.L);
             // The built-in browser keeps its pages in the same window, at the top left also while it is closed.
             if (type == ControlType.Document && !IsApp(kid, r, frame, scale)) continue;
             if (type == ControlType.Document && k.Name != "") IsRead = true;
@@ -161,7 +170,7 @@ class Watch
                 if (Win.DwmGetWindowAttribute(h, 9, out now, 16) == 0 && !Same(now, frame)) continue;
                 // With a file or picture open on top, the app stops telling of its icons, though they are still there.
                 List<Span> before;
-                if (look.Taken.Count > 0) { if (icons.Count > 50) icons.Clear(); icons[frame.R - frame.L] = look.Taken; }
+                if (look.Taken.Count > 0) { if (look.Line != null) look.Taken.Add(look.Line.Value); if (icons.Count > 50) icons.Clear(); icons[frame.R - frame.L] = look.Taken; }
                 else if (icons.TryGetValue(frame.R - frame.L, out before)) look.Taken = before;
                 string key = h + look.Key;
                 if (key != last) { last = key; onChange(look); }
