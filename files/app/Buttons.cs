@@ -91,8 +91,10 @@ class Choices
     /// <summary>The styles picked. None means random.</summary>
     public List<string> Picked = new List<string> { "Visual", "Function" };
     public bool IsRemembering = true;
-    /// <summary>A new version of the buttons is put in place by itself when they start, which is when Claude starts.</summary>
-    public bool IsAutoSync;
+    /// <summary>A new version of the buttons is put in place by itself when they start, which is when Claude starts. On until the person turns it off.</summary>
+    public bool IsAutoSync { get { return autoSync ?? true; } set { autoSync = value; } }
+    /// <summary>What the person chose; null when they never touched the switch, and then it isn't saved either. Versions 2 to 11 saved "off" for both, so an "off" in the file stays off.</summary>
+    bool? autoSync;
     /// <summary>What can be left out of the title bar, in the order it has there. The three dots always show, or nothing could be brought back.</summary>
     public static readonly string[] Parts = { "Sync", "GalleryWalk", "Continue with New", "Save point", "My overlay buttons", "Logistics", "Usage" };
     public List<string> Hidden = new List<string>();
@@ -130,15 +132,17 @@ class Choices
         NewExtra = Reader.Str(map, "newExtra");
         if (Reader.Get(map, "remember") is bool) IsRemembering = (bool)Reader.Get(map, "remember");
         Hidden = Parts.Where(p => Reader.Items(map, "hidden").Contains(p)).ToList();
-        IsAutoSync = Reader.Get(map, "autoSync") is bool && (bool)Reader.Get(map, "autoSync");
+        autoSync = Reader.Get(map, "autoSync") as bool?;
     }
 
     public void Save()
     {
-        Settings.Write(file, new Dictionary<string, object> {
-            { "count", Count }, { "level", Level }, { "styles", Picked }, { "walkExtra", WalkExtra }, { "remember", IsRemembering }, { "autoSync", IsAutoSync }, { "hidden", Hidden },
+        var map = new Dictionary<string, object> {
+            { "count", Count }, { "level", Level }, { "styles", Picked }, { "walkExtra", WalkExtra }, { "remember", IsRemembering }, { "hidden", Hidden },
             { "detail", Detail }, { "agents", Agents }, { "action", Action }, { "newExtra", NewExtra },
-            { "own", Own.Select(o => new Dictionary<string, object> { { "name", o.Name }, { "icon", o.Icon }, { "text", o.Text } }).ToList() }, { "keys", Keys.Chosen } });
+            { "own", Own.Select(o => new Dictionary<string, object> { { "name", o.Name }, { "icon", o.Icon }, { "text", o.Text } }).ToList() }, { "keys", Keys.Chosen } };
+        if (autoSync != null) map["autoSync"] = autoSync.Value;
+        Settings.Write(file, map);
     }
 }
 
