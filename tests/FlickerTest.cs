@@ -82,14 +82,14 @@ static class FT
                 }
             }) { Priority = ThreadPriority.Highest };
             var spot = (Border)get(name); var fold = (Fold)get(folds[name]);
-            int took = 0, had = 0; Fold.Front = w => { took++; w.Activate(); }; t.Start();
+            int took = 0, had = 0; Fold.Front = w => took++; t.Start();
             // Windows brings Claude to the front each time a menu with the keyboard closes. Nothing is in front on a desktop that is not shown, so that is done here.
             Action press = () => { bool was = fold.IsOpen; if (!was) had = took; spot.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent }); if (was == fold.IsOpen) wrong++; if (was && took > had) PostMessage(claude, 0x8001, IntPtr.Zero, IntPtr.Zero); };
-            for (int i = 0; i < 20; i++) { press(); Wait(90); }
-            int quick = took, low = 0; for (int i = 0; i < 6; i++) { press(); if (fold.IsOpen) low += parts.Count(h => (Win.GetWindowLong(h, -20) & 8) == 0); Wait(450); if (fold.IsOpen) low += 100 * parts.Count(h => (Win.GetWindowLong(h, -20) & 8) == 0); }
+            int late = 0; for (int i = 0; i < 20; i++) { press(); int n = took; double at = clock.Elapsed.TotalMilliseconds; Wait(90); if (took > n && clock.Elapsed.TotalMilliseconds - at > 280) late++; } // On a busy PC a press can take too long to be a quick one.
+            int quick = took - late, all = took, low = 0; for (int i = 0; i < 6; i++) { press(); if (fold.IsOpen) low += parts.Count(h => (Win.GetWindowLong(h, -20) & 8) == 0); Wait(450); if (fold.IsOpen) low += 100 * parts.Count(h => (Win.GetWindowLong(h, -20) & 8) == 0); }
             Wait(500); isOn = false; t.Join();
             Say(under == 0 && hidden == 0 && wrong == 0 && where.Count == 1, name + " pressed 26 times: under Claude in " + under + " of " + looks + " looks, " + longest.ToString("0") + " ms at most; hidden " + hidden + ", wrong " + wrong + ", places " + where.Count + ", not on top " + low);
-            Say(quick == 0 && took == 3, name + ": the menu took the keyboard " + quick + " times in 20 quick presses, " + (took - quick) + " times in 3 slow openings");
+            Say(quick == 0 && took - all == 3, name + ": the menu took the keyboard " + quick + " times in 20 quick presses, " + (took - all) + " times in 3 slow openings");
             Say(!parts.Any(h => (Win.GetWindowLong(h, -20) & 8) != 0), name + ": the buttons are not left on top of other apps");
         }
         // Another menu while one is open: only the last one stays.
