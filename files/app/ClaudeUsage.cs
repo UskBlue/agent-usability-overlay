@@ -1275,6 +1275,7 @@ class Fold
         view.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), Menus.SlimBar);
         win.Content = view;
         win.Deactivated += delegate { Close(); };
+        front.Tick += delegate { TakeKeyboard(); };
         win.KeyDown += (s, e) => { if (e.Key == Key.Escape) Close(); };
     }
 
@@ -1285,10 +1286,14 @@ class Fold
     public bool IsOpen { get { return win.IsVisible; } }
     /// <summary>Goes along when its button moves.</summary>
     public void Follow() { if (win.IsVisible) Place(); }
-    public void Close() { if (!win.IsVisible) return; Keyboard.ClearFocus(); win.Hide(); view.Content = null; onChange(); } // Drawn anew when it opens, so nothing is kept.
+    public IntPtr Handle { get { return new WindowInteropHelper(win).Handle; } }
+    public void Close() { if (!win.IsVisible) return; front.Stop(); Keyboard.ClearFocus(); win.Hide(); view.Content = null; onChange(); } // Drawn anew when it opens, so nothing is kept.
     public void Redraw() { if (win.IsVisible) { view.Content = draw(); Place(); } }
-    /// <summary>One that opens by itself leaves the keyboard where it is.</summary>
-    public void Toggle(bool isAsked = true)
+    /// <summary>
+    /// One that opens by itself leaves the keyboard where it is. One that is clicked open takes it a moment later: Claude redraws itself each
+    /// time it loses and gets the keyboard, so with quick clicks on the same button it would flicker.
+    /// </summary>
+    public void Toggle(bool isAsked = true, bool isByKey = false)
     {
         if (win.IsVisible) { Close(); return; }
         // By a key, while there is no room for the button: it would open out of sight and take the keyboard.
@@ -1297,12 +1302,33 @@ class Fold
         UIElement content = draw();
         view.Content = content;
         view.ScrollToTop();
-        win.ShowActivated = isAsked;
+        Fold before = last != null && last != this && last.IsOpen ? last : null;
+        last = this;
+        bool isNow = isAsked && (isByKey || before != null && before.win.IsActive);
+        win.ShowActivated = isNow;
         win.Show();
         Place();
         Draw.Unfold(content);
-        if (isAsked) win.Activate();
+        if (isNow) Front(win); else if (isAsked) front.Start();
+        if (before != null) before.Close(); // One that never had the keyboard does not hear that it lost it.
         onChange();
+    }
+
+    /// <summary>Takes the keyboard. The tests count it: on a desktop that is not shown Windows gives it to nobody.</summary>
+    internal static Action<Window> Front = w => w.Activate();
+    static Fold last;
+    readonly DispatcherTimer front = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+
+    void TakeKeyboard()
+    {
+        front.Stop();
+        if (!win.IsVisible || win.IsActive) return;
+        Front(win);
+        // Windows refuses it once something else was clicked: then the menu is no longer wanted.
+        IntPtr now = Win.GetForegroundWindow();
+        uint pid;
+        Win.GetWindowThreadProcessId(now, out pid);
+        if (now != IntPtr.Zero && pid != Process.GetCurrentProcess().Id) Close();
     }
 
     /// <summary>Hangs the panel under its button, one edge in line with it, and all of it on the button's screen.</summary>
@@ -1425,20 +1451,20 @@ class Bar : Window
         dotSpot = Spot(far, 6, () => settings.Toggle());
         left.Content = far;
 
-        logistics = new Fold("Claude logistics", logisticsSpot, true, () => Menus.Logistics(shot.Files, Theme.Current()), Redraw);
-        usage = new Fold("Claude usage details", usageSpot, true, DrawUsage, Redraw);
+        logistics = new Fold("Claude logistics", logisticsSpot, true, () => Menus.Logistics(shot.Files, Theme.Current()), MenuTurned);
+        usage = new Fold("Claude usage details", usageSpot, true, DrawUsage, MenuTurned);
         walk = new Fold("GalleryWalk", walkSpot, false, () =>
         {
             Chat here = Here;
             return Menus.Walk(menu, here, here != null && here.CanTakePrompts, Ask.Past(here == null ? null : here.Folder), Theme.Current());
-        }, Redraw);
-        fresh = new Fold("Continue with New", newSpot, false, () => Menus.New(menu, Here, Theme.Current()), Redraw);
-        saves = new Fold("Save points", saveSpot, false, () => Menus.Saves(menu, Here, Theme.Current()), Redraw);
-        my = new Fold("My overlay buttons", moreSpot, false, () => Menus.Mine(menu, Here, Theme.Current()), Redraw);
+        }, MenuTurned);
+        fresh = new Fold("Continue with New", newSpot, false, () => Menus.New(menu, Here, Theme.Current()), MenuTurned);
+        saves = new Fold("Save points", saveSpot, false, () => Menus.Saves(menu, Here, Theme.Current()), MenuTurned);
+        my = new Fold("My overlay buttons", moreSpot, false, () => Menus.Mine(menu, Here, Theme.Current()), MenuTurned);
         menu.UpdateNow = () => StartUpdate(Here == null ? null : Here.Folder);
         menu.AddPc = AddPc;
-        syncMenu = new Fold("Sync", syncSpot, false, () => menu.IsOnPcs ? Menus.MyPcs(menu, reader.Pcs, reader.Link, Pcs.Here(), Theme.Current()) : Menus.SyncMenu(menu, Here, sync, Theme.Current()), Redraw);
-        settings = new Fold("Overlay settings", dotSpot, false, () => Menus.SettingsMenu(menu, Theme.Current()), Redraw);
+        syncMenu = new Fold("Sync", syncSpot, false, () => menu.IsOnPcs ? Menus.MyPcs(menu, reader.Pcs, reader.Link, Pcs.Here(), Theme.Current()) : Menus.SyncMenu(menu, Here, sync, Theme.Current()), MenuTurned);
+        settings = new Fold("Overlay settings", dotSpot, false, () => Menus.SettingsMenu(menu, Theme.Current()), MenuTurned);
         foreach (Fold f in new[] { logistics, usage, walk, fresh, saves, my, syncMenu }) f.Other = dotSpot;
         menu.PartsChanged = delegate
         {
@@ -1644,11 +1670,14 @@ class Bar : Window
         timer.Start();
     }
 
-    void SayWalk(string words, bool isLast) { walkSays = words; Redraw(); if (isLast) After(4, delegate { walkSays = ""; Redraw(); }); }
-    void SayNew(string words, bool isLast) { newSays = words; Redraw(); if (isLast) After(4, delegate { newSays = ""; Redraw(); }); }
+    /// <summary>Other words make the row wider or narrower: it goes to its new place at once, not at the next look.</summary>
+    void Resay() { Redraw(); if (!middle.IsVisible) return; middle.UpdateLayout(); Place(); }
 
-    void SaySave(string words, bool isLast) { saveSays = words; Redraw(); if (isLast) After(5, delegate { saveSays = ""; Redraw(); }); }
-    void SayOwn(string words, bool isLast) { ownSays = words; Redraw(); if (isLast) After(4, delegate { ownSays = ""; Redraw(); }); }
+    void SayWalk(string words, bool isLast) { walkSays = words; Resay(); if (isLast) After(4, delegate { walkSays = ""; Resay(); }); }
+    void SayNew(string words, bool isLast) { newSays = words; Resay(); if (isLast) After(4, delegate { newSays = ""; Resay(); }); }
+
+    void SaySave(string words, bool isLast) { saveSays = words; Resay(); if (isLast) After(5, delegate { saveSays = ""; Resay(); }); }
+    void SayOwn(string words, bool isLast) { ownSays = words; Resay(); if (isLast) After(4, delegate { ownSays = ""; Resay(); }); }
     public void SaySync(string words, bool isLast) { syncSays = words; Redraw(); if (isLast) After(5, delegate { syncSays = ""; Redraw(); }); }
 
     IntPtr OnMessage(IntPtr h, int message, IntPtr w, IntPtr l, ref bool isDone)
@@ -1669,8 +1698,8 @@ class Bar : Window
             case 1: StartNew(); break;
             case 2: StartSave(); break;
             case 3: StartSync(false); break;
-            case 4: logistics.Toggle(); break;
-            case 5: usage.Toggle(); break;
+            case 4: logistics.Toggle(true, true); break;
+            case 5: usage.Toggle(true, true); break;
             default: StartOwn(n - 6); break;
         }
     }
@@ -1941,12 +1970,51 @@ class Bar : Window
         ContextMenu.IsOpen = false;
     }
 
+    int turnedAt;
+    void MenuTurned() { turnedAt = Environment.TickCount; Redraw(); Raise(); }
+
+    static bool IsTopmost(IntPtr h) { return (Win.GetWindowLong(h, -20) & 8) != 0; }
+
+    /// <summary>
+    /// While a menu is open the buttons are on top, right under it. Once it closes, Windows puts Claude in front, and so over the buttons:
+    /// they would be gone until the next look. Place puts them back, directly over Claude, when that is done.
+    /// </summary>
+    void Raise()
+    {
+        Fold open = Menu();
+        if (open == null) return;
+        foreach (IntPtr h in new[] { handle, middleHandle, leftHandle })
+            if (h != IntPtr.Zero && !IsTopmost(h)) Win.SetWindowPos(h, open.Handle, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+    }
+
+    void Lower()
+    {
+        var mine = new[] { handle, middleHandle, leftHandle };
+        if (Menu() != null || !mine.Any(IsTopmost)) return;
+        // Claude may still be on its way to the front, and would then land over them. Another app never has to wait.
+        if (unchecked(Environment.TickCount - turnedAt) < 200 && !IsOtherInFront()) return;
+        IntPtr above = Win.GetWindow(claude, 3);
+        while (above != IntPtr.Zero && mine.Contains(above)) above = Win.GetWindow(above, 3);
+        if (above == IntPtr.Zero || IsTopmost(above)) above = new IntPtr(-2);
+        foreach (IntPtr h in mine) if (IsTopmost(h)) Win.SetWindowPos(h, above, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+    }
+
+    bool IsOtherInFront()
+    {
+        IntPtr front = Win.GetForegroundWindow();
+        uint pid;
+        Win.GetWindowThreadProcessId(front, out pid);
+        return front != IntPtr.Zero && pid != ownPid && pid != heardPid;
+    }
+
+    Fold Menu() { return new[] { logistics, usage, walk, fresh, saves, my, syncMenu, settings }.FirstOrDefault(f => f.IsOpen); }
+
     /// <summary>Puts a window directly over another one, never over other apps.</summary>
     static bool Put(IntPtr h, IntPtr under, int x, int y)
     {
         Win.Rect mine = Win.RealRect(h);
         IntPtr above = Win.GetWindow(under, 3);
-        bool isOver = above == h;
+        bool isOver = above == h || IsTopmost(h); // On top while a menu is open: only its place counts then.
         if (isOver && mine.L == x && mine.T == y) return false;
         IntPtr after = IntPtr.Zero;
         if (!isOver)
@@ -1968,6 +2036,7 @@ class Bar : Window
         double scale = Win.GetDpiForWindow(claude) / 96.0;
         if (Snap.IsNow(claude, frame, scale)) { SetShown(false); return; }
         SetShown(true);
+        Lower();
         Func<double, int> px = v => (int)Math.Round(v * scale);
         int y = frame.T + px(22), gap = px(8), wide = frame.R - frame.L;
         // Windows' three buttons take 46 pixels each; the app's own reach about 300 in from the left.
