@@ -485,6 +485,8 @@ class Sync
         try
         {
             using (var zip = new ZipArchive(new MemoryStream(download(repo)), ZipArchiveMode.Read))
+            {
+                if (zip.Entries.Sum(e => e.Length) > 1L << 30) throw new Trouble("That project is over 1 GB, too big for the overlay"); // A small zip can hold a huge project.
                 foreach (ZipArchiveEntry e in zip.Entries)
                 {
                     int cut = e.FullName.IndexOf('/'); // GitHub puts all in one folder, named after the project.
@@ -510,6 +512,7 @@ class Sync
                     if (mine != last && !takeAll) { done.Kept.Add(at); continue; }
                     write[at] = data;
                 }
+            }
         }
         catch (InvalidDataException) { throw new Trouble("The download was broken. Nothing was changed"); }
         catch (ArgumentException) { throw new Trouble("This project has a file name that Windows can't use. Nothing was changed"); }

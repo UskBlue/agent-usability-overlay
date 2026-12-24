@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 static class Update
 {
     /// <summary>Raised by one with each version put on GitHub. Only a higher number replaces what is installed.</summary>
-    public const int Version = 14;
+    public const int Version = 15;
     public const string Home = "https://github.com/UskBlue/claude-usability-overlay";
     const string Exe = "ClaudeUsage.exe", OldExe = "ClaudeUsage.old.exe", FreshExe = "ClaudeUsage.new.exe";
     const int MostText = 200 * 1024;
@@ -108,7 +108,17 @@ static class Update
         }
         catch (IOException) { throw new Trouble("Some files were in use. Try again"); }
         catch (UnauthorizedAccessException) { throw new Trouble("Windows didn't let me replace the overlay"); }
-        finally { try { Directory.Delete(work, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+        finally { Clear(work); }
+    }
+
+    /// <summary>The virus scanner may still look at the new program for a moment.</summary>
+    static void Clear(string work)
+    {
+        for (int turn = 0; turn < 10 && Directory.Exists(work); turn++)
+        {
+            try { Directory.Delete(work, true); return; } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            System.Threading.Thread.Sleep(200);
+        }
     }
 
     static void Build(string folder)
