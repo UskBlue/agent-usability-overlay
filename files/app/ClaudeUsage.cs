@@ -34,6 +34,8 @@ class Chat
     public string Id, Title, Color;
     /// <summary>Tokens in the last 24 hours, in the current 5-hour window, and since the chat began.</summary>
     public long Tokens, WindowTokens, TotalTokens;
+    /// <summary>What the tokens in the current 5-hour window weigh for the limit: see Price.</summary>
+    public double WindowCost;
     /// <summary>Estimated percent of the 5-hour limit; null while that is not known.</summary>
     public int? Percent;
     public bool IsOpen, IsWaiting, IsBusy;
@@ -55,6 +57,49 @@ class Chat
     public List<string> Doing = new List<string>();
 }
 
+/// <summary>
+/// What a model's tokens weigh for the usage limits, in dollars for a million: Anthropic's list prices. Measured on a day of readings, the 5-hour
+/// limit goes up with these, not with the number of tokens. What Claude reads again on each reply is most of the tokens, but costs the least.
+/// </summary>
+class Price
+{
+    readonly double sent, again, written;
+    readonly bool isMoreWhenLong;
+    Price(double sent, double again, double written, bool isMoreWhenLong = false) { this.sent = sent; this.again = again; this.written = written; this.isMoreWhenLong = isMoreWhenLong; }
+
+    // From platform.claude.com/docs/en/about-claude/pricing, 24 December 2026. The newest of a family comes first, and stands for any newer one.
+    static readonly KeyValuePair<string, Price>[] List = {
+        P("fable 5.2", 8, 0.2, 40), P("fable 5.1", 10, 0.25, 50), P("fable 5.0", 10, 1, 50), P("mythos 5.2", 8, 0.2, 40), P("mythos 5.1", 10, 0.25, 50), P("mythos 5.0", 10, 1, 50),
+        P("opus 5.5", 4, 0.2, 20), P("opus 4.5", 5, 0.5, 25), P("opus 0.0", 15, 1.5, 75),
+        P("sonnet 5.5", 2, 0.1, 10), P("sonnet 5.0", 2, 0.2, 10), P("sonnet 0.0", 3, 0.3, 15),
+        new KeyValuePair<string, Price>("haiku 5.5", new Price(0.1, 0.01, 0.5, true)), P("haiku 0.0", 1, 0.1, 5) };
+    static KeyValuePair<string, Price> P(string from, double sent, double again, double written) { return new KeyValuePair<string, Price>(from, new Price(sent, again, written)); }
+    static readonly Price Usual = List.First(p => p.Key == "opus 5.5").Value;
+    static readonly Regex Name = new Regex("(fable|mythos|opus|sonnet|haiku)-(\\d{1,2})(?!\\d)(?:-(\\d{1,2})(?!\\d))?");
+    static readonly Dictionary<string, Price> known = new Dictionary<string, Price>();
+
+    /// <summary>The price from a model's id, such as claude-opus-5-6. One it does not know counts as the usual model.</summary>
+    public static Price Of(string model)
+    {
+        Price price;
+        lock (known)
+        {
+            if (known.TryGetValue(model, out price)) return price;
+            Match m = Name.Match(model);
+            double version = !m.Success ? 0 : int.Parse(m.Groups[2].Value) + (m.Groups[3].Success ? int.Parse(m.Groups[3].Value) / 10.0 : 0);
+            price = !m.Success ? null : List.Where(p => p.Key.StartsWith(m.Groups[1].Value + " ") && double.Parse(p.Key.Substring(p.Key.IndexOf(' ')), CultureInfo.InvariantCulture) <= version + 0.001).Select(p => p.Value).FirstOrDefault();
+            if (known.Count < 100) known[model] = price ?? Usual;
+            return price ?? Usual;
+        }
+    }
+
+    /// <summary>What a reply cost, in millionths of a dollar. To save text for reading it again costs a quarter more than to send it, or twice as much when it is kept for an hour.</summary>
+    public double Cost(double fresh, double saved, double savedLong, double read, double wrote)
+    {
+        return (sent * (fresh + 1.25 * saved + 2 * savedLong) + again * read + written * wrote) * (isMoreWhenLong && fresh + saved + savedLong + read > 100000 ? 5 : 1);
+    }
+}
+
 /// <summary>The chats of one project on one PC, as a row of the usage list.</summary>
 class Project
 {
@@ -65,6 +110,7 @@ class Project
     public long Tokens { get { return Chats.Sum(c => c.Tokens); } }
     public long WindowTokens { get { return Chats.Sum(c => c.WindowTokens); } }
     public long TotalTokens { get { return Chats.Sum(c => c.TotalTokens); } }
+    public double WindowCost { get { return Chats.Sum(c => c.WindowCost); } }
     public int Waiting { get { return Chats.Count(c => c.IsWaiting); } }
     public int Busy { get { return Chats.Count(c => c.IsBusy && !c.IsWaiting); } }
     public bool IsOpen { get { return Chats.Any(c => c.IsOpen); } }
@@ -121,20 +167,20 @@ class Snapshot
 
     public void Sort()
     {
-        Chats = Chats.OrderBy(c => c.Pc ?? "", StringComparer.Ordinal).ThenByDescending(c => c.IsWaiting).ThenByDescending(c => c.IsOpen).ThenByDescending(c => c.WindowTokens).ThenByDescending(c => c.Tokens).ToList();
+        Chats = Chats.OrderBy(c => c.Pc ?? "", StringComparer.Ordinal).ThenByDescending(c => c.IsWaiting).ThenByDescending(c => c.IsOpen).ThenByDescending(c => c.WindowCost).ThenByDescending(c => c.WindowTokens).ThenByDescending(c => c.Tokens).ToList();
     }
     /// <summary>The chats by project, this PC's first. In each PC, one with a chat that waits or is on screen goes first, then the most used.</summary>
     public List<Project> Projects()
     {
-        long total = Chats.Sum(c => c.WindowTokens);
+        double total = Chats.Sum(c => c.WindowCost);
         // From the tokens, not the chats' own percents: those are rounded, and many small ones would add up to nothing.
         bool isKnown = Five != null && Chats.Any(c => c.Percent != null);
         var all = Chats.GroupBy(c => (c.Pc ?? "") + "|" + (c.Project == null ? "?" : c.ProjectId ?? c.Project), StringComparer.OrdinalIgnoreCase).Select(g => new Project
         {
             Key = g.Key, Pc = g.First().Pc, Chats = g.ToList(), Name = g.First().Project == null ? "Chats" : g.First().Project == "" ? "No project" : g.First().Project,
-            Percent = !isKnown ? (int?)null : total == 0 ? 0 : (int)Math.Round(Five.Percent * g.Sum(c => c.WindowTokens) / total)
+            Percent = !isKnown ? (int?)null : total == 0 ? 0 : (int)Math.Round(Five.Percent * g.Sum(c => c.WindowCost) / total)
         }).ToList();
-        return all.OrderBy(p => p.Pc ?? "", StringComparer.Ordinal).ThenByDescending(p => p.Waiting > 0).ThenByDescending(p => p.IsOpen).ThenByDescending(p => p.WindowTokens).ThenByDescending(p => p.Tokens).ToList();
+        return all.OrderBy(p => p.Pc ?? "", StringComparer.Ordinal).ThenByDescending(p => p.Waiting > 0).ThenByDescending(p => p.IsOpen).ThenByDescending(p => p.WindowCost).ThenByDescending(p => p.WindowTokens).ThenByDescending(p => p.Tokens).ToList();
     }
     public int Waiting { get { return Chats.Count(c => c.IsWaiting && c.Pc == null); } }
     public bool IsBusy { get { return Chats.Any(c => c.IsBusy && c.Pc == null); } }
@@ -153,13 +199,22 @@ class Snapshot
 /// <summary>Reads what Claude Code and the desktop app save on this PC.</summary>
 class Reader
 {
+    /// <summary>One reply of Claude: when, all its tokens, those it was sent, and what they weigh for the limit.</summary>
+    struct Reply
+    {
+        public DateTime At;
+        public long Tokens, Sent;
+        public double Cost;
+        public Price Price;
+        public override string ToString() { return At.Ticks + " " + Tokens + " " + Cost.ToString("R", CultureInfo.InvariantCulture); }
+    }
     class Tally
     {
         public long Offset;
         /// <summary>The file's size and time when it was last opened.</summary>
         public long Size = -1;
         public DateTime Stamp;
-        public Dictionary<string, KeyValuePair<DateTime, long>> Replies = new Dictionary<string, KeyValuePair<DateTime, long>>();
+        public Dictionary<string, Reply> Replies = new Dictionary<string, Reply>();
         public string Title = "";
         /// <summary>The name Claude gave it, for a chat the app keeps no record of.</summary>
         public string OwnTitle = "";
@@ -267,14 +322,31 @@ class Reader
             tally.Files[path] = new KeyValuePair<DateTime, bool>(at.Value, isMade);
             return;
         }
+        if (Get(row, "isCompactSummary") is bool && (bool)Get(row, "isCompactSummary") && at != null) CountSummary(tally, at.Value);
         // A summary when the chat got too long, or word that a helper is done, comes in the middle of a request.
         bool isAside = Get(row, "isCompactSummary") is bool && (bool)Get(row, "isCompactSummary") || (Get(message, "content") as string ?? "").StartsWith("<task-notification>", StringComparison.Ordinal);
         if (Str(row, "type") == "user" && at != null && !isAside && !(Get(row, "isMeta") is bool && (bool)Get(row, "isMeta"))) tally.AskedAt = at.Value;
         if (Str(row, "type") != "assistant" || usage == null || at == null) return;
         string id = Str(message, "id");
         if (id == "") id = Str(row, "uuid");
-        long tokens = (long)(Num(usage, "input_tokens") + Num(usage, "cache_creation_input_tokens") + Num(usage, "cache_read_input_tokens") + Num(usage, "output_tokens"));
-        tally.Replies[id] = new KeyValuePair<DateTime, long>(at.Value, tokens);
+        double fresh = Num(usage, "input_tokens"), saved = Num(usage, "cache_creation_input_tokens"), again = Num(usage, "cache_read_input_tokens"), written = Num(usage, "output_tokens");
+        double savedLong = Math.Min(saved, Num(Get(usage, "cache_creation"), "ephemeral_1h_input_tokens"));
+        Price price = Price.Of(Str(message, "model"));
+        double cost = price.Cost(fresh, saved - savedLong, savedLong, again, written) * (Str(usage, "speed") == "fast" ? 2 : 1);
+        tally.Replies[id] = new Reply { At = at.Value, Tokens = (long)(fresh + saved + again + written), Sent = (long)(fresh + saved + again), Cost = cost, Price = price };
+    }
+
+    /// <summary>
+    /// When a chat gets too long, Claude reads all of it once more to write a summary. The chat's file has the summary but not
+    /// what it took. It read as much as the last reply before it. The other two numbers come from Claude's own totals of a chat with 8 summaries.
+    /// </summary>
+    static void CountSummary(Tally tally, DateTime at)
+    {
+        const double Asked = 7000, Written = 8000;
+        // The line can come minutes after the summary was made, with newer replies in between.
+        Reply last = tally.Replies.Values.Where(r => r.At <= at && r.Sent > 0).OrderByDescending(r => r.At).FirstOrDefault();
+        if (last.Price == null) return;
+        tally.Replies["summary " + at.Ticks] = new Reply { At = at, Tokens = last.Sent + (long)(Asked + Written), Cost = last.Price.Cost(Asked, 0, 0, last.Sent, Written), Price = last.Price };
     }
 
     /// <summary>A word to look for in bytes, and how far to move on when a byte is not its last one.</summary>
@@ -511,7 +583,7 @@ class Reader
     {
         return json.Serialize(new Dictionary<string, object> {
             { "chats", shot.Chats.Where(c => c.Pc == null).Select(c => (object)new Dictionary<string, object> {
-                { "id", c.Id }, { "title", c.Title }, { "project", c.Project }, { "tokens", c.Tokens }, { "windowTokens", c.WindowTokens }, { "totalTokens", c.TotalTokens },
+                { "id", c.Id }, { "title", c.Title }, { "project", c.Project }, { "tokens", c.Tokens }, { "windowTokens", c.WindowTokens }, { "windowCost", Math.Round(c.WindowCost) }, { "totalTokens", c.TotalTokens },
                 { "lastAt", Ms(c.LastAt) }, { "status", c.IsWaiting ? "waiting" : c.IsBusy ? "busy" : "idle" } }).ToList() },
             { "counts", "all" }, { "limitsAt", Ms(shot.LimitsAt) },
             { "limits", shot.Limits.Select(l => (object)new Dictionary<string, object> { { "kind", l.Kind }, { "percentUsed", l.Percent },
@@ -593,7 +665,7 @@ class Reader
         else if (five != null && five.ResetsAt != null && five.ResetsAt > windowStart) windowStart = five.ResetsAt.Value;
 
         var begun = new Dictionary<string, Tally>();
-        var lastAsk = new Dictionary<string, KeyValuePair<DateTime, long>>();
+        var lastAsk = new Dictionary<string, KeyValuePair<DateTime, double[]>>(); // Its tokens and their cost.
         var files = new Dictionary<string, FileUse>(StringComparer.OrdinalIgnoreCase);
         // A copy of a chat holds the same replies again. They count for the oldest file.
         var counted = new HashSet<string>();
@@ -603,15 +675,15 @@ class Reader
                 if (file.LastWriteTimeUtc < since && !(tallies.ContainsKey(file.FullName) && Files(helpers, "*.jsonl").Any(f => f.LastWriteTimeUtc >= since))) continue;
                 var parts = new List<Tally> { Count(file) };
                 foreach (FileInfo agent in Files(helpers, "*.jsonl")) parts.Add(Count(agent));
-                var all = parts.SelectMany(p => p.Replies).Where(r => r.Value.Key >= since).ToList();
+                var all = parts.SelectMany(p => p.Replies).Where(r => r.Value.At >= since).ToList();
                 begun[id] = parts[0];
                 if (all.Count == 0) continue;
                 var recent = all.Where(r => counted.Add(r.Key)).Select(r => r.Value).ToList();
                 AppChat app = appChats.Values.FirstOrDefault(c => c.Id == id);
                 string title = app != null && app.Title != "" ? app.Title : parts[0].Title != "" ? parts[0].Title : parts[0].OwnTitle;
                 DateTime asked = parts[0].AskedAt;
-                if (asked != default(DateTime)) lastAsk[id] = new KeyValuePair<DateTime, long>(asked, recent.Where(r => r.Key >= asked).Sum(r => r.Value));
-                var chat = new Chat { Folder = parts[0].Folder, SavedAt = file.FullName, Id = id, AppId = app == null || app.AppId == "" ? null : app.AppId, LastAt = all.Max(r => r.Value.Key), Title = title == "" ? "Untitled chat" : title, Tokens = recent.Sum(r => r.Value), TotalTokens = parts.SelectMany(p => p.Replies).GroupBy(r => r.Key).Sum(g => g.First().Value.Value), WindowTokens = recent.Where(r => r.Key >= windowStart).Sum(r => r.Value) };
+                if (asked != default(DateTime)) lastAsk[id] = new KeyValuePair<DateTime, double[]>(asked, new[] { recent.Where(r => r.At >= asked).Sum(r => (double)r.Tokens), recent.Where(r => r.At >= asked).Sum(r => r.Cost) });
+                var chat = new Chat { Folder = parts[0].Folder, SavedAt = file.FullName, Id = id, AppId = app == null || app.AppId == "" ? null : app.AppId, LastAt = all.Max(r => r.Value.At), Title = title == "" ? "Untitled chat" : title, Tokens = recent.Sum(r => r.Tokens), TotalTokens = parts.SelectMany(p => p.Replies).GroupBy(r => r.Key).Sum(g => g.First().Value.Tokens), WindowTokens = recent.Where(r => r.At >= windowStart).Sum(r => r.Tokens), WindowCost = recent.Where(r => r.At >= windowStart).Sum(r => r.Cost) };
                 Place(chat, app, parts[0]);
                 shot.Chats.Add(chat);
                 foreach (var pair in parts.SelectMany(p => p.Files).Where(p => p.Value.Key >= since))
@@ -631,6 +703,9 @@ class Reader
             shot.Chats.Add(chat);
         }
         TellApart(shot.Chats);
+        // An older version on another PC does not tell the cost. Its tokens are then taken to cost as much as these here, or as was usual in a day of long chats.
+        long mine = shot.Chats.Sum(c => c.WindowTokens);
+        double perToken = mine > 0 ? shot.Chats.Sum(c => c.WindowCost) / mine : 0.55;
         foreach (object pc in others)
         {
             DateTime at = Epoch.AddMilliseconds(Num(pc, "at"));
@@ -640,35 +715,36 @@ class Reader
             {
                 DateTime last = Epoch.AddMilliseconds(Num(c, "lastAt"));
                 if (last < since || shot.Chats.Any(known => known.Id == Str(c, "id"))) continue;
+                double windowTokens = at >= windowStart ? Num(c, "windowTokens") : 0;
                 bool isNew = (now - at).Duration() < TimeSpan.FromMinutes(1);
                 shot.Chats.Add(new Chat
                 {
                     Id = Str(c, "id"), Pc = Str(pc, "pc"), Title = OneLine(Str(c, "title")), Project = Get(c, "project") is string ? OneLine(Str(c, "project")) : null, LastAt = last, Tokens = (long)Num(c, "tokens"),
-                    TotalTokens = (long)Num(c, "totalTokens"), WindowTokens = at >= windowStart ? (long)Num(c, "windowTokens") : 0,
+                    TotalTokens = (long)Num(c, "totalTokens"), WindowTokens = (long)windowTokens, WindowCost = windowTokens <= 0 ? 0 : Num(c, "windowCost") > 0 ? Num(c, "windowCost") : windowTokens * perToken,
                     IsWaiting = isNew && Str(c, "status") == "waiting", IsBusy = isNew && Str(c, "status") == "busy"
                 });
             }
         }
 
         AppChat open = appChats.Values.Where(c => c.FocusedAt > 0).OrderByDescending(c => c.FocusedAt).FirstOrDefault();
-        long total = shot.Chats.Sum(c => c.WindowTokens);
+        double total = shot.Chats.Sum(c => c.WindowCost);
         var colors = Colors(shot.Chats.Select(c => c.Id));
         foreach (Chat chat in shot.Chats)
         {
             chat.Color = colors[chat.Id];
-            // An estimate: the used part of the limit, split by tokens. Use elsewhere is spread over these chats too.
-            if (isKnown) chat.Percent = total == 0 ? 0 : (int)Math.Round(five.Percent * chat.WindowTokens / total);
+            // An estimate: the used part of the limit, split by what the tokens cost. Use elsewhere is spread over these chats too.
+            if (isKnown) chat.Percent = total == 0 ? 0 : (int)Math.Round(five.Percent * chat.WindowCost / total);
             chat.IsOpen = open != null && open.Id == chat.Id;
             object s = live.FirstOrDefault(l => Str(l, "id") == chat.Id && Math.Abs(nowMs - Num(l, "at")) < 70000);
             if (s != null) { ReadDoing(chat, s); chat.CanTakePrompts = Get(s, "takesPrompts") is bool && (bool)Get(s, "takesPrompts"); chat.CanTakeOwn = Get(s, "takesOwn") is bool && (bool)Get(s, "takesOwn"); }
-            KeyValuePair<DateTime, long> ask;
+            KeyValuePair<DateTime, double[]> ask;
             if (s != null && Str(s, "status") == "idle" && chat.Doing.Count == 0 && now - chat.LastAt < TimeSpan.FromMinutes(10)
-                && lastAsk.TryGetValue(chat.Id, out ask) && ask.Value > 0)
+                && lastAsk.TryGetValue(chat.Id, out ask) && ask.Value[0] > 0)
             {
-                string cost = "Last request: " + Draw.Tokens(ask.Value);
+                string cost = "Last request: " + Draw.Tokens((long)ask.Value[0]);
                 if (isKnown && total > 0 && ask.Key >= windowStart)
                 {
-                    double part = five.Percent * ask.Value / total;
+                    double part = five.Percent * ask.Value[1] / total;
                     cost += part < 1 ? ", under 1%" : ", about " + Math.Round(part) + "%";
                 }
                 chat.Doing.Add(cost);

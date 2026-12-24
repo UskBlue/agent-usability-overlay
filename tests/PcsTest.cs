@@ -92,6 +92,17 @@ static class PT
             home.Stop();
         }
         File.Delete(kept);
+        {
+            int p1 = Free(), p2 = Free();
+            var home = make("HOME", p1, p2); home.Turn();
+            var other = make("OTHER", p2, p1); other.Answer = "{\"counts\":\"all\",\"chats\":[{\"id\":\"new\",\"lastAt\":" + at + ",\"windowTokens\":1000,\"windowCost\":7},{\"id\":\"old\",\"lastAt\":" + at + ",\"windowTokens\":1000}]}";
+            other.Add("127.0.0.1");
+            Snapshot shot = new Reader { Pcs = home }.Read();
+            Is(shot.Chats.Single(c => c.Id == "new").WindowCost == 7, "what another PC's tokens cost comes over");
+            Is(shot.Chats.Single(c => c.Id == "old").WindowCost > 0, "an older version that does not tell the cost still gets its share");
+            home.Stop(); other.Stop();
+        }
+        File.Delete(kept);
         var viaTailscale = Pcs.Merge(new object[] { new Dictionary<string, object> { { "pc", "X" }, { "at", now }, { "limitsAt", 1e300 } } });
         Is(Reader.Num(viaTailscale[0], "limitsAt") == 0, "a list that came over Tailscale is cleaned too");
 
