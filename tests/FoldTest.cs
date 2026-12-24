@@ -151,6 +151,18 @@ static class F3
             var t = new System.Threading.Thread(() => l = Look.At(h, frame, scale)); t.Start(); while (t.IsAlive) Pump(5); w.Close();
             return l.IsRead + " " + string.Join(",", l.Taken.ConvertAll(s => s.L + "-" + s.R));
         };
+        // Claude's sidebar ends in a line that runs up through the title bar.
+        Func<double, double, string> line = (width, height) =>
+        {
+            var all = new Grid(); all.Children.Add(new Page("https://claude.ai/epitaxy/x", 60, 600));
+            if (width > 0) all.Children.Add(new GroupBox { Width = width, Height = height, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top });
+            var w = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowActivated = false, Width = 900, Height = 500, Left = 50, Top = 50, Content = all }; w.Show(); Pump(200);
+            IntPtr h = new WindowInteropHelper(w).Handle; Win.Rect frame = R(h); double scale = Win.GetDpiForWindow(h) / 96.0; Look l = null;
+            var t = new System.Threading.Thread(() => l = Look.At(h, frame, scale)); t.Start(); while (t.IsAlive) Pump(5); w.Close();
+            return l.Line == null ? "none" : Math.Round(l.Line.Value.R / scale) + ", " + l.Taken.Count + " icons";
+        };
+        Is(line(288, 500) == "288, 2 icons", "the sidebar's line is found: " + line(288, 500));
+        Is(line(0, 0) == "none" && line(288, 40) == "none" && line(900, 500) == "none", "no line without a sidebar, or for something short or as wide as the window");
         Func<string, Page> small = a => new Page(a, 200, 300) { Width = 500, Height = 300, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
         string app = "https://claude.ai/epitaxy/x", one = look(new[] { new Page(app, 60, 600) });
         Is(one == "True 60-92,600-632", "Claude's own page: its icons count: " + one);
