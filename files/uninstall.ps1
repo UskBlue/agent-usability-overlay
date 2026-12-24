@@ -10,7 +10,7 @@ if ($claude) {
 }
 foreach ($link in @($MenuLink, $StartLink) + $OldLinks) { if (Test-Path $link) { Remove-Item $link } }
 # Only what Install put there, or the overlay wrote.
-foreach ($name in 'mod', 'app\ClaudeUsage.cs', 'app\Buttons.cs', 'app\Look.cs', 'app\Extras.cs', 'app\Update.cs', 'app\Pcs.cs', 'app\choices.json', 'app\sync.json', 'app\pcs.json', 'app\last-error.txt', 'app\ClaudeUsage.exe', 'app\ClaudeUsage.old.exe', 'app\ClaudeUsage.new.exe', 'app\app.manifest', 'app\build.ps1', 'app\limits.json', 'app\history.json', 'app\linking-off', 'app\choices.json.old', 'app\choices.json.new', 'app\sync.json.old', 'app\sync.json.new', 'app\pcs.json.old', 'app\pcs.json.new') {
+foreach ($name in 'mod', 'app\ClaudeUsage.cs', 'app\Buttons.cs', 'app\Look.cs', 'app\Extras.cs', 'app\Update.cs', 'app\Pcs.cs', 'app\choices.json', 'app\sync.json', 'app\pcs.json', 'app\last-error.txt', 'app\ClaudeUsage.exe', 'app\ClaudeUsage.old.exe', 'app\ClaudeUsage.new.exe', 'app\app.manifest', 'app\ClaudeUsage.exe.config', 'app\build.ps1', 'app\limits.json', 'app\history.json', 'app\linking-off', 'app\choices.json.old', 'app\choices.json.new', 'app\sync.json.old', 'app\sync.json.new', 'app\pcs.json.old', 'app\pcs.json.new') {
     $path = Join-Path $Target $name
     if (Test-Path $path) { Remove-Item $path -Recurse -Force }
 }
