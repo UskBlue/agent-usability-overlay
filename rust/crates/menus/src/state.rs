@@ -178,8 +178,11 @@ pub struct Here {
     pub has_claude: bool,
 }
 
+/// What the person can say of an old idea, and how that is put to the app.
+pub const MARKS: [(&str, &str); 3] = [("Picked", "picked"), ("Built", "built"), ("Not for me", "no")];
+/// `mark` is the second word of one of MARKS, or "".
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Idea { pub walk: String, pub name: String, pub what: String, pub page: String, pub number: i64 }
+pub struct Idea { pub walk: String, pub name: String, pub what: String, pub page: String, pub number: i64, pub mark: String }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SavePoint {

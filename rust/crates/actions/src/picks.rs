@@ -243,6 +243,19 @@ mod tests {
         assert_eq!(Walks::new(&d.join("walks.json")).take(&t, 2000), Got::Again, "also after a restart");
     }
 
+    /// As the page itself wrote it, in a browser.
+    #[test]
+    fn from_the_page() {
+        let d = test_dir("from-the-page");
+        let mut w = Walks::new(&d.join("walks.json"));
+        w.add(CODE, "2026-12-25-a3f1", d.to_str().unwrap(), "c", 1000);
+        for (id, more) in [("my2arezvksvpe4xl", ""), ("my2arf5yguzu10rc", r#"{"n":115,"name":"First one"}"#)] {
+            let t = text(&(format!("{{\"id\":\"{id}\",\"title\":\"A walk\",\"more\":[{more}],") + r#""build":[{"n":118,"name":"Ready page","go":1},{"n":119,"name":"Send","note":"yes, <b>\"but\"</b> blue é","go":2}],"explain":[{"n":116,"name":"Ranking"}],"no":[{"n":117,"name":"Tabs"}],"notes":[],"mix":[{"a":{"n":120,"name":"Memory"},"b":{"n":121,"name":"Pick"},"note":"both please"}],"top":[115,118,120]}"#));
+            let Got::Picks(_, p) = w.take(&t, 2000) else { panic!("{t}") };
+            assert_eq!((p.build.len(), p.mix.len(), p.more.is_some(), p.build[1].note.as_str()), (2, 1, !more.is_empty(), "yes, <b>\"but\"</b> blue é"));
+        }
+    }
+
     #[test]
     fn more_like_this() {
         let (_, id, mut w, _) = walk("more");

@@ -275,6 +275,21 @@ fn picks_of_a_walk_in_a_new_chat() {
 }
 
 #[test]
+fn marks_on_old_ideas() {
+    let mut r = rig();
+    fs::create_dir(r.folder.join("gallery-walk")).unwrap();
+    fs::write(r.folder.join("gallery-walk/ideas.jsonl"), "{\"walk\":\"Monday\",\"n\":3,\"name\":\"Bells\",\"what\":\"They ring\"}\n").unwrap();
+    r.press(Menu::Walk);
+    r.choose("Past ideas (1)");
+    r.choose("3  Bells");
+    assert!(r.all().contains("They ring"));
+    r.act(menus::MenuAction::MarkIdea { number: 3, name: "Bells".into(), mark: "no" });
+    assert!(r.all().contains("not for me") && fs::read_to_string(r.folder.join("gallery-walk/marks.json")).unwrap().contains("\"no\""));
+    r.act(menus::MenuAction::MarkIdea { number: 3, name: "Bells".into(), mark: "" });
+    assert!(!r.all().contains("not for me"));
+}
+
+#[test]
 fn a_new_project() {
     let mut r = rig();
     let idea = |r: &Rig| (r.core.state.choices.idea.clone(), actions::Choices::new(&r.core.paths.choices()).idea);

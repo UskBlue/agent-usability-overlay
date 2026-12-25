@@ -238,7 +238,7 @@ impl Core {
             app: self.app, caps: self.caps(), has_new: self.has_new, version: net::update::VERSION, local_now: actions::local::Local::now().0,
             has_picks: self.waiting.is_some(),
             here: self.here().map(|c| menus::Here { title: c.title.clone(), can_take_prompts: c.can_take_prompts, has_agents: !folder.is_empty() && ask::has(&folder, "AGENTS.md"), has_claude: !folder.is_empty() && (ask::has(&folder, "CLAUDE.md") || ask::has(&folder, ".claude/CLAUDE.md")), folder: folder.clone() }),
-            past: if folder.is_empty() || !self.is_drawing(Menu::Walk) { vec![] } else { ask::past(&folder).into_iter().map(|i| menus::Idea { walk: i.walk, name: i.name, what: i.what, page: i.page, number: i.number.into() }).collect() },
+            past: if folder.is_empty() || !self.is_drawing(Menu::Walk) { vec![] } else { ask::past(&folder).into_iter().map(|i| menus::Idea { walk: i.walk, name: i.name, what: i.what, page: i.page, number: i.number.into(), mark: i.mark }).collect() },
             saves: if folder.is_empty() || !self.is_drawing(Menu::Saves) { vec![] } else { SavePoint::list(&self.paths, &folder).into_iter().map(|s| menus::SavePoint { file: s.file.to_string_lossy().into_owned(), label: s.label, local: s.at.0 }).collect() },
             link: self.sync.url_for(&folder), left_out: if folder.is_empty() { None } else { self.sync.left_out(&folder) },
             pcs: match &self.pcs {
@@ -589,6 +589,7 @@ impl Core {
             match effect {
                 Effect::Save => { from_menus(&self.state.choices, &mut self.choices); self.choices.save(); self.is_bar_old = true; }
                 Effect::Redraw | Effect::PartsChanged => { self.is_bar_old = true; self.redraw_sheet(); }
+                Effect::MarkIdea { number, name, mark, folder } => { let _ = gallery::mark(&folder, &[(number as i32, name, mark)]); }
                 Effect::SendPicks => { self.close(Menu::Walk, desk); self.send_picks(0, desk); }
                 Effect::Walk => { self.close(Menu::Walk, desk); self.start_walk(desk); }
                 Effect::New => { self.close(Menu::New, desk); self.start_new(desk); }

@@ -41,17 +41,17 @@ fn menus(theme: &Theme) -> Vec<El<MenuAction>> {
 fn more(theme: &Theme) -> Vec<El<MenuAction>> {
     let here = Here { title: "Holiday plan with quite a long name that has to be cut somewhere".into(), folder: "C:\\Made up\\Shop".into(), has_agents: true, ..Default::default() };
     let folder = here.folder.clone();
-    let idea = |walk: &str, n, name: &str, page: &str| Idea { walk: walk.into(), name: name.into(), what: "What it does".into(), page: page.into(), number: n };
+    let idea = |walk: &str, n, name: &str, page: &str| Idea { walk: walk.into(), name: name.into(), what: "What it does".into(), page: page.into(), number: n, mark: ["", "picked", "", "built", "no"][n as usize % 5].into() };
     let day = 86_400_000;
     let mut facts = Facts {
         version: 26,
-        here: Some(here), link: "https://github.com/someone/web-shop".into(), left_out: Some(vec!["Claude skills".into(), "images".into()]), has_new: true, local_now: 20_000 * day + 60_000_000,
+        here: Some(here), has_picks: true, link: "https://github.com/someone/web-shop".into(), left_out: Some(vec!["Claude skills".into(), "images".into()]), has_new: true, local_now: 20_000 * day + 60_000_000,
         past: (1..=16).map(|n| if n < 14 { idea("Monday, colors", n, "Dark mode", "https://claude.ai/x/1") } else { idea("Tuesday, sounds", n, "A bell when it is done, and quite a few more words than fit on one line", "gallery-walk/t.html") }).collect(),
         saves: (0..8).map(|n| SavePoint { file: n.to_string(), label: if n % 3 == 1 { "before sync".into() } else { String::new() }, local: 20_000 * day - n * day + 50_000_000 }).collect(),
         pcs: Pcs { name: "MY-LAPTOP".into(), here: "192.168.1.20".into(), code: "ABCDE-FGHJK-MNPQR-STUVW".into(), all: vec![Pc { id: 1, address: "HOME".into(), name: "HOME".into(), is_near: true }, Pc { id: 2, address: "192.168.1.9".into(), ..Default::default() }], is_tailscale_on: true, found: vec!["WORK-PC".into()] },
         ..Default::default()
     };
-    let mut s = MenuState { is_on_past: true, pc_words: "Connected to HOME. It shows your chats too.".into(), asked: Some(Asked::Save("1".into())), ..Default::default() };
+    let mut s = MenuState { is_on_past: true, open_idea: Some((16, "A bell when it is done, and quite a few more words than fit on one line".into())), pc_words: "Connected to HOME. It shows your chats too.".into(), asked: Some(Asked::Save("1".into())), ..Default::default() };
     let mut out = vec![draw(Menu::Walk, &s, &facts, theme), draw(Menu::Saves, &s, &facts, theme), draw(Menu::New, &s, &facts, theme)];
     s.asked = Some(Asked::TakeAll);
     s.synced = Synced { folder: Some(folder.clone()), words: "2 new, 1 changed, 0 removed.".into(), kept: (0..12).map(|n| format!("src/page{n}.html")).collect(), unsafes: vec![".mcp.json".into(), ".claude/settings.json".into()] };
