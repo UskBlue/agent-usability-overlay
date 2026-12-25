@@ -147,6 +147,35 @@ fn checks(places: &Places, said: &Mutex<fs::File>, folder: &std::path::Path) {
     click(0);
     say(until(3000, || menu().is_none()), "its button puts it away".into());
     wait(600);
+    // Every other menu the same.
+    for (n, name) in ALL.iter().enumerate().skip(1) {
+        click(n);
+        until(3000, || menu().is_some());
+        wait(400);
+        let Some(h) = menu() else { say(false, format!("{name:?} opens to be dragged off")); continue };
+        let (at, x) = (rect(h), 180);
+        for (m, x, y) in [(WM_MOUSEMOVE, x, 7), (WM_LBUTTONDOWN, x, 7), (WM_MOUSEMOVE, x - 60, 57), (WM_LBUTTONUP, x, 7)] { post(h, m, x, y); wait(60); }
+        wait(200);
+        let now = rect(h);
+        say(is_visible(h) && common::is_topmost(h) && (now.l - at.l, now.t - at.t) == (-60, 50), format!("{name:?} dragged off its button: moved {} and {}", now.l - at.l, now.t - at.t));
+        if *name == Menu::New {
+            // A desktop that is never shown gives no window the keyboard, so what counts is that it is asked for: by the text box only.
+            let fronts = || overlay_platform::testing::FRONTS.load(std::sync::atomic::Ordering::Relaxed);
+            let press = |y: i32| for m in [WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP] { post(h, m, 100, y); };
+            let (before, high) = (fronts(), now.b - now.t);
+            press(7);
+            wait(200);
+            let beside = fronts() - before;
+            press(high - 109);
+            say(until(2000, || fronts() > before) && beside == 0, format!("a text box in it asks for the keyboard, a click beside it does not ({beside})"));
+            unsafe { _ = PostMessageW(h, WM_KEYDOWN, WPARAM(0x1B), LPARAM(0)); }
+            wait(200);
+            say(is_visible(h), "Esc leaves the menu open".into());
+        }
+        click(n);
+        say(until(3000, || menu().is_none()), format!("{name:?}: its button puts it away"));
+        wait(550);
+    }
     // Follows, hides and comes back.
     let before = rect(find(Part::Right).unwrap());
     unsafe { _ = PostMessageW(app, common::PLACE, WPARAM(300), LPARAM(200)); }

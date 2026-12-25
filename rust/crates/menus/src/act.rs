@@ -73,6 +73,26 @@ pub enum MenuAction {
     KeyTurned(usize, bool),
     /// A good combination, or "" for none.
     KeyPressed(usize, String),
+    /// The cross of a menu that was dragged off its button: the app closes it.
+    PutAway,
+}
+impl MenuAction {
+    /// The menu it comes from. Several can be open at once, and one must leave what is typed in another alone.
+    pub fn menu(&self) -> Option<Menu> {
+        use MenuAction as A;
+        Some(match self {
+            A::Typed(slot, _) | A::Left(slot) => slot.menu(),
+            A::Pick(Pick::Detail | Pick::Agents | Pick::Action, _) | A::StartNew => Menu::New,
+            A::Pick(Pick::GitHub | Pick::Start, _) | A::StartProject => Menu::Project,
+            A::PutBack(_) | A::MakeSave => Menu::Saves,
+            A::SyncTab { .. } | A::OpenIssues | A::Update | A::AutoSync | A::ChooseParts(_) | A::TakeAll(_) | A::SyncNow(_) | A::TurnPart(_) | A::TakeParts { .. } | A::CancelParts
+                | A::Tailscale | A::CopyCode | A::NewCode | A::Connect | A::RemovePc(_) => Menu::Sync,
+            A::TurnShown(_) | A::ShowAll => Menu::Settings,
+            A::OwnTab { .. } | A::PressOwn(_) | A::Up(_) | A::Change(_) | A::AddStarter(_) | A::MakeOwn | A::OwnIcon(_) | A::SaveOwn | A::BackOwn | A::DeleteOwn | A::KeyTurned(..) | A::KeyPressed(..) => Menu::Mine,
+            A::PutAway => return None,
+            _ => Menu::Walk,
+        })
+    }
 }
 
 /// What the app has to do, in this order.
@@ -136,6 +156,11 @@ pub struct Editing {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MenuState {
     pub choices: Choices,
+    /// Those that were dragged off their button, and stay open.
+    pub torn: Vec<Menu>,
+    /// Whose boxes are emptied when it is drawn anew.
+    #[doc(hidden)]
+    pub turning: Option<Menu>,
     pub is_on_past: bool,
     pub is_on_keys: bool,
     pub is_on_pcs: bool,
@@ -181,6 +206,7 @@ impl MenuState {
 
     /// Call it before a menu opens.
     pub fn opened(&mut self, menu: Menu) {
+        self.turning = Some(menu);
         self.forget_boxes();
         match menu {
             Menu::Saves => self.asked = None,
@@ -194,13 +220,22 @@ impl MenuState {
     pub fn closed(&mut self, menu: Menu, facts: &Facts) -> Vec<Effect> {
         let mut out = vec![];
         if let Some(f) = self.typing.filter(|f| f.menu() == menu) { out = self.act(MenuAction::Left(f), facts); out.retain(|e| *e != Effect::Redraw); }
-        if self.picking.take().is_some() { out.push(Effect::KeysChanged); }
+        if menu == Menu::Mine { self.stop_picking(&mut out); }
+        self.turning = Some(menu);
         self.forget_boxes();
         out
     }
 
     /// The address and code go to nothing when the menu is drawn anew, as do links that were not kept.
-    fn forget_boxes(&mut self) { self.turn = self.turn.wrapping_add(1); self.typing = None; self.count_box = None; self.link_box = None; self.code_box = None; self.address_box.clear(); }
+    /// Only those of the menu it is about: what is typed in another one that is open stays.
+    fn forget_boxes(&mut self) {
+        if self.typing.is_some_and(|f| Some(f.menu()) == self.turning) { self.typing = None; }
+        match self.turning {
+            Some(Menu::Walk) => self.count_box = None,
+            Some(Menu::Sync) => { self.turn = self.turn.wrapping_add(1); self.link_box = None; self.code_box = None; self.address_box.clear(); }
+            _ => {}
+        }
+    }
 
     pub fn copied(&mut self, is_fine: bool) {
         self.pc_words = if is_fine { "Copied. Paste it here on the other PC, under Sync, My PCs." } else { "Couldn't copy it. Try again" }.into();
@@ -222,9 +257,10 @@ impl MenuState {
         use Effect as E;
         use MenuAction as A;
         let mut out = vec![];
+        self.turning = action.menu();
         match &action { A::Typed(f, _) => self.typing = Some(*f), A::Left(f) if self.typing == Some(*f) => self.typing = None, _ => {} }
         // The Sync menu's boxes are emptied when it is drawn anew: a good link or code in them is kept first.
-        if !matches!(action, A::Typed(..) | A::Left(_) | A::SyncNow(_) | A::Connect | A::CopyCode | A::ChooseParts(_)) { self.keep_link(facts, &mut out); self.keep_code(&mut out); }
+        if self.turning == Some(Menu::Sync) && !matches!(action, A::Typed(..) | A::Left(_) | A::SyncNow(_) | A::Connect | A::CopyCode | A::ChooseParts(_)) { self.keep_link(facts, &mut out); self.keep_code(&mut out); }
         let c = &mut self.choices;
         match action {
             A::Typed(field, text) => match field {
@@ -372,6 +408,7 @@ impl MenuState {
                 if let Some(at) = self.editing.take().and_then(|e| e.at).filter(|at| *at < c.own.len()) { c.own.remove(at); }
                 self.done(&mut out);
             }
+            A::PutAway => {}
             A::KeyTurned(at, true) => { self.picking = Some(at); out.push(E::KeysChanged); }
             A::KeyTurned(at, false) => if self.picking == Some(at) { self.stop_picking(&mut out); },
             A::KeyPressed(at, combo) => {

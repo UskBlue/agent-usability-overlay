@@ -24,7 +24,7 @@ A small overlay in the title bar of the Claude app on Windows: see your usage pe
 | **Three dots** | Settings, next to Sync. Choose which overlay buttons show in the title bar. |
 | **My PCs** | Under the Sync arrow. Shows the chats and tokens from all your PCs in one list. |
 
-**Usage** and **Logistics** can be dragged off their button and stay open where you drop them. The overlay moves aside when Claude shows its own icons in the title bar.
+The menu of every button can be moved: drag it by the small handle at its top and it stays open where you drop it, until you press its cross or its button. You can have several open at once. The overlay moves aside when Claude shows its own icons in the title bar.
 
 This project was called Claude Usability Overlay before. Old links still lead here. The overlay is written in Rust. Support for Google Antigravity is only partly tried, and it does not run on Linux yet.
 

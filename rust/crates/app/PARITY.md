@@ -154,9 +154,9 @@ Files without a folder are in `src`.
 | Goes on by itself after the reset, or once the max is raised | Claude only, when a turn was cut off, up to 6 hours late. Same | `stop.ts` |
 | The same in Antigravity | a hook of its plugin system ends the turn before the next call of the model. The command answers in about 30 ms; **never tried in the app, and nothing installs the plugin yet**. It does not go on by itself | `main.rs` `--antigravity-hook`; `antigravity/src/lib.rs` `hook_files` |
 | Only while the overlay runs is the use looked at | a chat that is stopped stays so until the reset, also without the overlay | `core.rs` `look_caps` |
-| Typing in a list that was torn off | it takes the keyboard while its field is used, and gives it back; not tried on a real window | `platform/src/windows/mod.rs` `type_torn` |
+| Typing in a menu that was torn off | it takes the keyboard while its field is used, and gives it back with Esc; on a real window only the asking for it was tried | `platform/src/windows/mod.rs` `type_torn` |
 | Chats of other PCs | are not stopped, and a max does not count them | `model/src/cap.rs` |
-| Usage and Logistics can be dragged off their button | they stay on top, also while the app is minimized, until the cross or the button. Where they stood is forgotten when the overlay closes. The other menus belong to the open chat and stay with their button | `core.rs` `pull`; `platform/src/windows/mod.rs` `tear_menu` |
+| Every button's menu can be dragged off it | they stay on top, also while the app is minimized, until the cross or the button. Where they stood is forgotten when the overlay closes. The menus that are about the open chat follow it. An update only waits for one while something is typed in it. The menu of the right mouse button stays where it is | `core.rs` `pull`; `platform/src/windows/mod.rs` `tear_menu` |
 
 ## Antigravity
 
