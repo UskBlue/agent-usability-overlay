@@ -51,6 +51,7 @@ Files without a folder are in `src`.
 |---|---|---|
 | Acts only on the chat on screen on this PC | same | `core.rs` `here` |
 | GalleryWalk: "Sending...", "Sent to Claude"; else `next-walk.md` and "Press Enter there" | same, but the words are `walk.md` beside the walk's page; the mod was not run | `core.rs` `start_walk`, `walk_in_new` |
+| Send my picks | New here. The Claude app and its mod were not run | `core.rs` `copied`, `send_picks` |
 | Not a second walk while the first is on its way | same | `core.rs` `start_walk` |
 | Continue with New: "Writing note...", `HANDOFF.md`, "Press Enter there" | same | `core.rs` `start_new` |
 | New project | new, not in the C# version | `core.rs` `start_project` |

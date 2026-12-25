@@ -33,6 +33,10 @@ fn walk(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     let c = &state.choices;
     let past = if facts.past.is_empty() { "Past ideas".to_string() } else { format!("Past ideas ({})", facts.past.len()) };
     let mut all = vec![row(vec![tab("New walk", !state.is_on_past, theme, A::WalkTab { is_past: false }), tab(&past, state.is_on_past, theme, A::WalkTab { is_past: true })])];
+    if facts.has_picks {
+        all.push(wrapped("Your picks are not in the chat yet. Try again, or paste them there.", theme.dim).gap(9.0));
+        all.push(go("Send my picks", A::SendPicks));
+    }
     if state.is_on_past {
         all.push(past_list(facts, theme));
         return menu(column(all), 360.0, theme);

@@ -1,0 +1,300 @@
+//! "Send my picks" in a gallery. The page can only put text on the clipboard, so that text is the way in, and it is not trusted: it has to carry the
+//! code that the overlay made for that one walk, within its time, in a strict form and only once. The words for the chat are made anew from what was read.
+use crate::{gallery::{self, NO, PICKED}, settings};
+use overlay_model::{json::{items, str}, one_line, time::{Ms, DAY}};
+use serde_json::{json, Map, Value};
+use std::{collections::HashMap, fs, path::{Path, PathBuf}};
+
+/// What such a text begins with. Nothing else on the clipboard is read further than this.
+pub const START: &str = "GalleryWalk picks ";
+/// In letters. A walk of 200 ideas with a note on each stays below it.
+pub const MOST: usize = 200_000;
+/// A walk takes picks for this long, and this many times.
+const OPEN_FOR: Ms = 7 * DAY;
+const MOST_SENDS: usize = 30;
+const MOST_WALKS: usize = 20;
+/// Where the last picks of a walk are kept to read, in its folder.
+pub const KEPT: &str = "picks.md";
+
+/// A walk that still takes picks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Walk {
+    pub code: String,
+    /// Its folder in the project's gallery-walk.
+    pub id: String,
+    pub folder: String,
+    /// The chat it was sent to; "" while it began in a new chat that is not known yet.
+    pub chat: String,
+    pub at: Ms,
+    /// The sends that came in already.
+    seen: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct Walks { file: PathBuf, all: Vec<Walk> }
+
+/// What a text turned out to be.
+#[derive(Debug, PartialEq)]
+pub enum Got {
+    /// Not from a walk that is open: leave it alone.
+    Nothing,
+    /// The same press again.
+    Again,
+    /// From a walk, but not in good form.
+    Broken,
+    Picks(Walk, Box<Picks>),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pick { pub number: i32, pub name: String, pub note: String, pub go: i32 }
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Picks {
+    title: String,
+    /// Ten more like this one. The rest only tells the taste then.
+    pub more: Option<Pick>,
+    pub build: Vec<Pick>, pub explain: Vec<Pick>, pub no: Vec<Pick>, pub notes: Vec<Pick>,
+    pub mix: Vec<(Pick, Pick, String)>,
+    /// The person's own order, from comparing two at a time.
+    pub top: Vec<Pick>,
+}
+
+fn is_code(s: &str) -> bool { (16..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric()) }
+
+impl Walks {
+    pub fn new(file: &Path) -> Walks {
+        let map = Value::Object(settings::read(file).unwrap_or_default());
+        let all = items(&map, "walks").iter().map(|w| Walk {
+            code: str(w, "code").into(), id: str(w, "id").into(), folder: str(w, "folder").into(), chat: str(w, "chat").into(), at: w.get("at").and_then(Value::as_i64).unwrap_or(0),
+            seen: items(w, "seen").iter().filter_map(Value::as_str).map(String::from).collect(),
+        }).filter(|w| is_code(&w.code) && gallery::is_id(&w.id) && !w.folder.is_empty()).collect();
+        Walks { file: file.into(), all }
+    }
+    fn save(&self) {
+        let all: Vec<Value> = self.all.iter().map(|w| json!({ "code": w.code, "id": w.id, "folder": w.folder, "chat": w.chat, "at": w.at, "seen": w.seen })).collect();
+        settings::write(&self.file, &json!({ "walks": all }));
+    }
+    /// Forgets those whose time is over.
+    fn clean(&mut self, now: Ms) { self.all.retain(|w| w.at <= now + DAY && now - w.at < OPEN_FOR && w.seen.len() < MOST_SENDS); }
+    /// Whether to look at what is copied at all.
+    pub fn is_open(&mut self, now: Ms) -> bool { self.clean(now); !self.all.is_empty() }
+    pub fn add(&mut self, code: &str, id: &str, folder: &str, chat: &str, now: Ms) {
+        if !is_code(code) { return; }
+        self.clean(now);
+        self.all.push(Walk { code: code.into(), id: id.into(), folder: folder.into(), chat: chat.into(), at: now, seen: vec![] });
+        let n = self.all.len();
+        self.all.drain(..n.saturating_sub(MOST_WALKS));
+        self.save();
+    }
+    /// The chat a walk went on in, once that is known.
+    pub fn found(&mut self, id: &str, chat: &str) { for w in &mut self.all { if w.id == id { w.chat = chat.into(); } } self.save(); }
+
+    /// Reads a text that was copied. Each press counts once.
+    pub fn take(&mut self, text: &str, now: Ms) -> Got {
+        self.clean(now);
+        if text.len() > MOST * 4 || text.encode_utf16().count() > MOST { return Got::Nothing; }
+        let Some((code, rest)) = text.strip_prefix(START).and_then(|t| t.split_once('\n')) else { return Got::Nothing };
+        let Some(walk) = self.all.iter_mut().find(|w| w.code == code.trim_end_matches('\r')) else { return Got::Nothing };
+        let names = gallery::names(&walk.folder, &walk.id);
+        let Some((id, picks)) = parse(rest, &names) else { return Got::Broken };
+        if walk.seen.contains(&id) { return Got::Again; }
+        walk.seen.push(id);
+        let walk = walk.clone();
+        self.save();
+        Got::Picks(walk, Box::new(picks))
+    }
+}
+
+/// Only an object with exactly these parts. The names are those of the walk's own ideas, where they can be read.
+fn parse(text: &str, names: &HashMap<i32, String>) -> Option<(String, Picks)> {
+    let Value::Object(all) = serde_json::from_str(text.trim()).ok()? else { return None };
+    fn only(map: &Map<String, Value>, keys: &[&str]) -> bool { map.keys().all(|k| keys.contains(&k.as_str())) }
+    fn words(v: Option<&Value>, most: usize) -> Option<String> { match v { None => Some(String::new()), Some(Value::String(s)) if s.encode_utf16().count() <= most => Some(one_line(s)), _ => None } }
+    let one = |v: &Value| -> Option<Pick> {
+        let map = v.as_object().filter(|m| only(m, &["n", "name", "note", "go"]))?;
+        let number = map.get("n")?.as_i64().filter(|n| (1..=2_000_000).contains(n))? as i32;
+        let name = words(map.get("name"), 200)?;
+        let name = if names.is_empty() { name } else { names.get(&number)?.clone() };
+        let go = map.get("go").map_or(Some(0), |g| g.as_i64().filter(|g| (1..=500).contains(g)))? as i32;
+        (!name.is_empty()).then_some(Pick { number, name, note: words(map.get("note"), 2000)?, go })
+    };
+    let rows = |key: &str| -> Option<Vec<Pick>> {
+        match all.get(key) { None => Some(vec![]), Some(Value::Array(a)) if a.len() <= 500 => a.iter().map(one).collect(), _ => None }
+    };
+    if !only(&all, &["id", "title", "more", "build", "explain", "no", "notes", "mix", "top"]) { return None; }
+    let id = all.get("id")?.as_str().filter(|s| (8..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric()))?.to_string();
+    let mix = match all.get("mix") {
+        None => vec![],
+        Some(Value::Array(a)) if a.len() <= 100 => a.iter().map(|m| {
+            let map = m.as_object().filter(|m| only(m, &["a", "b", "note"]))?;
+            Some((one(map.get("a")?)?, one(map.get("b")?)?, words(map.get("note"), 2000)?))
+        }).collect::<Option<_>>()?,
+        _ => return None,
+    };
+    let mut more = rows("more")?;
+    if more.len() > 1 { return None; }
+    let (build, explain, no, notes) = (rows("build")?, rows("explain")?, rows("no")?, rows("notes")?);
+    // Only numbers: the names are known from the walk, or from the picks themselves.
+    let mut top = vec![];
+    for n in match all.get("top") { None => &[][..], Some(Value::Array(a)) if a.len() <= 10 => a, _ => return None } {
+        let n = n.as_i64()? as i32;
+        let known = [&build, &explain, &no, &notes].into_iter().flatten().find(|p| p.number == n).map(|p| p.name.clone());
+        if let Some(name) = names.get(&n).cloned().or(known) { top.push(Pick { number: n, name, ..Default::default() }); }
+    }
+    let p = Picks { title: words(all.get("title"), 300)?, more: more.pop(), build, explain, no, notes, mix, top };
+    (p.more.is_some() || !(p.build.is_empty() && p.explain.is_empty() && p.no.is_empty() && p.notes.is_empty() && p.mix.is_empty())).then_some((id, p))
+}
+
+impl Pick {
+    fn plain(&self) -> String { format!("{}, \"{}\"", self.number, self.name.replace('"', "'")) }
+    fn noted(&self) -> String { if self.note.is_empty() { self.plain() } else { format!("{}. My note: {}", self.plain(), self.note) } }
+}
+fn list(of: &[Pick]) -> String { of.iter().map(Pick::plain).collect::<Vec<_>>().join("; ") }
+
+impl Picks {
+    /// The words for the chat. The first line begins as the mod wants it.
+    pub fn words(&self, id: &str) -> String {
+        let at = format!("{}/{id}", crate::ask::IDEAS);
+        let again = format!("Then publish it again to the same artifact, whose link is in {at}/link.txt, and give me the link.");
+        let title = if self.title.is_empty() { String::new() } else { format!(" \"{}\"", self.title.replace('"', "'")) };
+        if let Some(like) = &self.more {
+            let mut s = format!("GalleryWalk: brainstorm ten more ideas in the direction of idea {}, for the same gallery{title}.\n\n", like.noted());
+            s += &format!("- Read {at}/ideas.json, and don't repeat what is in it. Add the ten at the end of \"more\" as {{\"like\":{},\"ideas\":[...]}}, best first, in the same form. Leave all else in it as it is.\n", like.number);
+            if !self.build.is_empty() { s += &format!("- What I picked so far, so lean toward it: {}\n", list(&self.build)); }
+            if !self.no.is_empty() { s += &format!("- Not for me, so stay away from what is like it: {}\n", list(&self.no)); }
+            return s + &format!("- {again} Do not build any of them until I have picked.\n");
+        }
+        let mut s = format!("GalleryWalk: my picks from the gallery{title}. All its ideas are in {at}/ideas.json.\n");
+        if !self.build.is_empty() {
+            s += "\nBuild these, in this order:\n";
+            let goes = self.build.iter().any(|p| p.go > 1);
+            let mut last = 0;
+            for p in &self.build {
+                if goes && p.go != last { s += &format!("Part {}:\n", p.go); last = p.go; }
+                s += &format!("- {}\n", p.noted());
+            }
+            if goes { s += "Do one part at a time: finish and test it, tell me in short, then go on with the next.\n"; }
+        }
+        if !self.mix.is_empty() {
+            s += "\nMix each two of these into one, and build that too:\n";
+            for (a, b, note) in &self.mix { s += &format!("- {} with {}{}\n", a.plain(), b.plain(), if note.is_empty() { String::new() } else { format!(". My note: {note}") }); }
+        }
+        if !self.explain.is_empty() {
+            s += "\nExplain these more, and don't build them yet:\n";
+            for p in &self.explain { s += &format!("- {}\n", p.noted()); }
+            s += &format!("Put the longer story of each in \"details\" in {at}/ideas.json, by its number. {again}\n");
+        }
+        if !self.notes.is_empty() { s += "\nNotes on ideas I did not pick:\n"; for p in &self.notes { s += &format!("- {}\n", p.noted()); } }
+        if !self.no.is_empty() {
+            s += &format!("\nNot for me: {}\n", list(&self.no));
+            for p in self.no.iter().filter(|p| !p.note.is_empty()) { s += &format!("- {}\n", p.noted()); }
+        }
+        if !self.top.is_empty() { s += &format!("\nMy own order, best first: {}\n", list(&self.top)); }
+        if !self.build.is_empty() { s += &format!("\nEach time one is built and works, add its number to {at}/built.txt.\n"); }
+        s
+    }
+
+    /// Keeps them to read in the walk's folder, and what they say about the ideas. Gives the words to send: a long text stays in the file.
+    pub fn keep(&self, walk: &Walk) -> String {
+        let all = self.words(&walk.id);
+        let is_kept = gallery::folder_of(&walk.folder, &walk.id).is_some_and(|d| crate::paths::write(&d.join(KEPT), all.as_bytes()).is_ok());
+        let marks: Vec<(i32, String, &str)> = self.build.iter().chain(self.mix.iter().flat_map(|m| [&m.0, &m.1])).map(|p| (p.number, p.name.clone(), PICKED)).chain(self.no.iter().map(|p| (p.number, p.name.clone(), NO))).collect();
+        let _ = gallery::mark(&walk.folder, &marks);
+        if is_kept && all.encode_utf16().count() > crate::courier::MOST_PROMPT { format!("GalleryWalk: my picks are in {}/{}/{KEPT}. Read that file and do what it says.", crate::ask::IDEAS, walk.id) } else { all }
+    }
+}
+
+/// Whether a chat began with this walk: its first words name the walk's folder.
+pub fn began(saved: &Path, id: &str) -> bool {
+    use std::io::Read;
+    let mut start = vec![];
+    fs::File::open(saved).is_ok_and(|f| f.take(400_000).read_to_end(&mut start).is_ok()) && gallery::is_id(id) && String::from_utf8_lossy(&start).lines().take(60).any(|l| l.contains("\"user\"") && l.contains(&format!("{}/{id}/{}", crate::ask::IDEAS, gallery::WORDS)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ask, choices::Choices, courier::MOST_PROMPT, test_dir};
+    const CODE: &str = "ABCDEFGHJKMNPQRSTUVW";
+
+    fn walk(name: &str) -> (PathBuf, String, Walks, String) {
+        let d = test_dir(name);
+        let p = d.to_str().unwrap().to_string();
+        let r = gallery::prepare(&p, &Choices::new(Path::new("")), CODE).unwrap();
+        fs::write(d.join(ask::IDEAS).join(&r.id).join("ideas.json"), r#"{"title":"T","ideas":[["One"],["Two"],["Three"],["Four"]]}"#).unwrap();
+        let mut w = Walks::new(&d.join("walks.json"));
+        w.add(CODE, &r.id, &p, "chat-1", 1000);
+        (d, r.id, w, p)
+    }
+    fn text(json: &str) -> String { format!("{START}{CODE}\n{json}") }
+
+    #[test]
+    fn good_picks() {
+        let (d, id, mut w, p) = walk("picks");
+        assert!(w.is_open(2000));
+        let t = text(r#"{"id":"abcdefgh1","title":"T","more":[],"build":[{"n":2,"name":"Lies","note":"make it\nblue","go":1},{"n":1,"name":"One","go":2}],"explain":[{"n":3,"name":"Three"}],"no":[{"n":4,"name":"Four"}],"notes":[],"mix":[{"a":{"n":1,"name":"One"},"b":{"n":3,"name":"Three"},"note":"both"}],"top":[2,1]}"#);
+        let Got::Picks(walk, picks) = w.take(&t, 2000) else { panic!() };
+        assert_eq!((walk.chat.as_str(), walk.id.as_str()), ("chat-1", id.as_str()));
+        let s = picks.keep(&walk);
+        assert_eq!(s, format!("GalleryWalk: my picks from the gallery \"T\". All its ideas are in gallery-walk/{id}/ideas.json.\n\nBuild these, in this order:\nPart 1:\n- 2, \"Two\". My note: make it blue\nPart 2:\n- 1, \"One\"\nDo one part at a time: finish and test it, tell me in short, then go on with the next.\n\nMix each two of these into one, and build that too:\n- 1, \"One\" with 3, \"Three\". My note: both\n\nExplain these more, and don't build them yet:\n- 3, \"Three\"\nPut the longer story of each in \"details\" in gallery-walk/{id}/ideas.json, by its number. Then publish it again to the same artifact, whose link is in gallery-walk/{id}/link.txt, and give me the link.\n\nNot for me: 4, \"Four\"\n\nMy own order, best first: 2, \"Two\"; 1, \"One\"\n\nEach time one is built and works, add its number to gallery-walk/{id}/built.txt.\n"));
+        assert!(!s.contains(CODE) && fs::read_to_string(d.join(ask::IDEAS).join(&id).join(KEPT)).unwrap() == s);
+        gallery::collect(&p).unwrap();
+        assert_eq!(ask::past(&p).iter().map(|i| i.mark.clone()).collect::<Vec<_>>(), [PICKED, PICKED, PICKED, NO]);
+        assert_eq!(w.take(&t, 2000), Got::Again);
+        assert_eq!(Walks::new(&d.join("walks.json")).take(&t, 2000), Got::Again, "also after a restart");
+    }
+
+    #[test]
+    fn more_like_this() {
+        let (_, id, mut w, _) = walk("more");
+        let Got::Picks(_, p) = w.take(&text(r#"{"id":"abcdefgh2","title":"","more":[{"n":2,"name":"Two","note":"wilder"}],"build":[{"n":1,"name":"One"}],"no":[{"n":4,"name":"Four"}]}"#), 2000) else { panic!() };
+        let s = p.words(&id);
+        assert!(s.starts_with("GalleryWalk: brainstorm ten more ideas in the direction of idea 2, \"Two\". My note: wilder, for the same gallery.\n"), "{s}");
+        assert!(s.contains("{\"like\":2,\"ideas\":[...]}") && s.contains("lean toward it: 1, \"One\"") && s.contains("stay away from what is like it: 4, \"Four\"") && !s.contains("Build these"));
+    }
+
+    #[test]
+    fn bad_texts() {
+        let (_, _, mut w, _) = walk("bad-picks");
+        for t in ["", "hello", START, "GalleryWalk picks \n{}", &format!("{START}WRONGWRONGWRONGWRONG\n{{}}"), &format!(" {}", text("{}")), &format!("{START}{CODE}")] { assert_eq!(w.take(t, 2000), Got::Nothing, "{t}"); }
+        assert_eq!(w.take(&text(&" ".repeat(MOST)), 2000), Got::Nothing);
+        let long = format!(r#"{{"id":"abcdefgh","build":[{{"n":1,"name":"One","note":"{}"}}]}}"#, "x".repeat(2001));
+        for j in ["", "[]", "{}", r#"{"id":"abcdefgh"}"#, r#"{"id":"x","build":[{"n":1,"name":"One"}]}"#, r#"{"id":"abcd efgh","build":[{"n":1,"name":"One"}]}"#, r#"{"id":"abcdefgh","build":[{"n":9,"name":"Not there"}]}"#,
+            r#"{"id":"abcdefgh","build":[{"n":-1,"name":"One"}]}"#, r#"{"id":"abcdefgh","build":[{"n":1,"name":5}]}"#, r#"{"id":"abcdefgh","build":[{"n":1,"name":"One","run":"x"}]}"#, r#"{"id":"abcdefgh","build":[{"n":1,"name":"One"}],"also":"do this"}"#,
+            r#"{"id":"abcdefgh","build":"One"}"#, r#"{"id":"abcdefgh","more":[{"n":1,"name":"One"},{"n":2,"name":"Two"}]}"#, r#"{"id":"abcdefgh","mix":[{"a":{"n":1,"name":"One"}}]}"#, r#"{"id":"abcdefgh","build":[{"n":1,"name":"One","go":0}]}"#, &long] { assert_eq!(w.take(&text(j), 2000), Got::Broken, "{j}"); }
+        assert!(matches!(w.take(&text(r#"{"id":"abcdefgh","build":[{"n":1,"name":"One"}]}"#), 2000), Got::Picks(..)), "none of those used it up");
+    }
+
+    #[test]
+    fn walks_end() {
+        let (d, id, mut w, p) = walk("ends");
+        let t = text(r#"{"id":"abcdefgh","build":[{"n":1,"name":"One"}]}"#);
+        assert_eq!(w.take(&t, 1000 + OPEN_FOR), Got::Nothing, "a week later");
+        assert!(!w.is_open(1000 + OPEN_FOR));
+        for i in 0..30 { w.add(&format!("{CODE}{i}"), &id, &p, "", 5000); }
+        assert_eq!(Walks::new(&d.join("walks.json")).all.len(), MOST_WALKS);
+        w.add("short", &id, &p, "", 5000);
+        assert!(w.all.iter().all(|w| w.code != "short"));
+        for n in 0..MOST_SENDS { assert!(matches!(w.take(&format!("{START}{CODE}29\n{{\"id\":\"abcdefgh{n}\",\"no\":[{{\"n\":1,\"name\":\"One\"}}]}}"), 6000), Got::Picks(..)), "{n}"); }
+        assert_eq!(w.take(&format!("{START}{CODE}29\n{{\"id\":\"abcdefghx\",\"no\":[{{\"n\":1,\"name\":\"One\"}}]}}"), 6000), Got::Nothing, "enough is enough");
+        fs::write(d.join("walks.json"), r#"{"walks":[{"code":"x"},5,{"code":"ABCDEFGHJKMNPQRSTUVW","id":"../..","folder":"C:/"}]}"#).unwrap();
+        assert!(Walks::new(&d.join("walks.json")).all.is_empty());
+    }
+
+    #[test]
+    fn long_ones_stay_in_the_file() {
+        let (_, id, mut w, _) = walk("long-picks");
+        let note = "y".repeat(1900);
+        let Got::Picks(walk, p) = w.take(&text(&format!(r#"{{"id":"abcdefgh","build":[{}]}}"#, (1..=4).map(|n| format!(r#"{{"n":{n},"name":"x","note":"{note}"}}"#)).collect::<Vec<_>>().join(","))), 2000) else { panic!() };
+        let s = p.keep(&walk);
+        assert_eq!(s, format!("GalleryWalk: my picks are in gallery-walk/{id}/picks.md. Read that file and do what it says."));
+        assert!(p.words(&id).len() > MOST_PROMPT);
+    }
+
+    #[test]
+    fn the_chat_it_began_in() {
+        let d = test_dir("began");
+        let f = d.join("c.jsonl");
+        fs::write(&f, "{\"type\":\"user\",\"message\":\"Do the GalleryWalk described in gallery-walk/2026-12-25-a3f1/walk.md\"}\n").unwrap();
+        assert!(began(&f, "2026-12-25-a3f1") && !began(&f, "2026-12-25-a3f2") && !began(&f, "") && !began(&d.join("no"), "2026-12-25-a3f1"));
+    }
+}

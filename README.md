@@ -15,7 +15,7 @@ A small overlay in the title bar of the Claude app on Windows: see your usage pe
 | **Usage** | Your 5-hour and weekly limits, and the tokens of each project from the last 24 hours. Click a project to see each of its chats. Shows which chat is waiting for you. |
 | **Set a max** | In the Usage menu: how much of your 5-hour limit a chat or a project may use, with a slider or in tokens. At its max the chat is stopped until the limit resets. |
 | **Logistics** | Files that two chats both changed, and all files your chats made or changed in the last 24 hours. |
-| **GalleryWalk** | Asks Claude for a gallery of ideas about what you are working on. Choose how many, how thorough and which styles, or pick no style and be surprised. The overlay brings the gallery page, so Claude only writes the ideas. In it you sort them, pick, ask for more detail, turn ideas down, add notes and set the build order. |
+| **GalleryWalk** | Asks Claude for a gallery of ideas about what you are working on. Choose how many, how thorough and which styles, or pick no style and be surprised. The overlay brings the gallery page, so Claude only writes the ideas. In it you sort them, pick, ask for more detail, turn ideas down, add notes and set the build order. **Send my picks** puts them right in the chat. |
 | **Continue with New** | Writes a `HANDOFF.md` from the open chat and opens a new chat that reads it. It can also have `AGENTS.md` and `CLAUDE.md` set up. |
 | **New project** | Starts a new project with its work sorted from day one: each task in its own named thread, and for GitHub a branch with tests for each feature, merged when they pass. Say under the arrow what you want to make, whether it goes on GitHub, and where it starts: a new chat, the open chat, or copied to paste in a Claude project. |
 | **Save point** | Saves a copy of the open chat's project. Put it back with a click if something goes wrong. |
@@ -112,6 +112,7 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 - It reads the chat files Claude Code and the Claude app save on your PC, to count tokens, show names, list files and write `HANDOFF.md`.
 - `HANDOFF.md` and the `continue-notes` folder hold parts of your chat, word for word, in your project folder. Look through them before you share the project or put it on GitHub.
 - It uses the Windows feature made for screen readers to find the icons and the chat name at the top of the Claude window.
+- **Send my picks** in a gallery works through the clipboard. For 7 days after you start a walk, the overlay checks whether newly copied text begins with "GalleryWalk picks" and has that walk's own code. It keeps and sends nothing else you copy. The code is in the gallery page, so share a gallery only with people you trust.
 - It has no account and no tracking.
 - It goes online by itself for one thing: shortly after it starts, and then once an hour, it looks at this project's version number on GitHub. It sends nothing about you. Like any website, GitHub sees your internet address.
 - Sync downloads from GitHub when you press it, and when you open Claude and there is a newer version, unless you turned off Auto sync.

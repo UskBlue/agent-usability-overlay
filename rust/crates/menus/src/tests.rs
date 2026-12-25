@@ -135,6 +135,14 @@ fn gallery_walk() {
 }
 
 #[test]
+fn picks_that_wait() {
+    let (mut s, mut f) = (MenuState::default(), facts());
+    assert!(!has(Menu::Walk, &s, &f, "Send my picks"));
+    f.has_picks = true;
+    assert_eq!(press(Menu::Walk, &mut s, &f, "Send my picks"), [E::SendPicks]);
+}
+
+#[test]
 fn earlier_walks() {
     let idea = |walk: &str, n, name: &str, page: &str| Idea { walk: walk.into(), name: name.into(), what: "What it does".into(), page: page.into(), number: n };
     let (mut s, mut f) = (MenuState::default(), facts());
