@@ -8,7 +8,7 @@ The buttons act on the chat on screen: `chats` with `is_open` and no `pc`. None 
 ## Buttons in the title bar
 | Click or key | Do |
 |---|---|
-| GalleryWalk | Nothing while it says something or a prompt is being sent. `ask::walk(&choices)`; if `chat.can_take_prompts`: `courier.send(&chat.id, &text, Kind::Walk)`, say "Sending...", then a `Wait`: `look()` once a second until `Some(is_sent)`; "Sent to Claude". If it can't, `send` fails, or `Some(false)`: `menu::walk_in_new(chat, &text)` gives a link to open; "Press Enter there", or `DIDNT_WORK` |
+| GalleryWalk | Nothing while it says something or a prompt is being sent. `gallery::prepare(folder, &choices, code)` puts the page in the project's folder, and `gallery::walk(&choices, &ready)` gives the words; if it fails, `ask::walk(&choices)`, for a page that Claude makes itself. If `chat.can_take_prompts`: `courier.send(&chat.id, &text, Kind::Walk)`, say "Sending...", then a `Wait`: `look()` once a second until `Some(is_sent)`; "Sent to Claude". If it can't, `send` fails, or `Some(false)`: `menu::walk_in_new(chat, &text, id)` gives a link to open; "Press Enter there", or `DIDNT_WORK` |
 | Continue with New | "Writing note...", slow `menu::continue_with_new(chat, &choices, &snapshot.files)` gives a link to open; "Press Enter there" or `DIDNT_WORK` (with `OPEN_A_CHAT` as it is) |
 | New project | Nothing while it says something or a prompt is being sent. By `choices.start`: "New chat" opens `ask::project_chat(&choices)`, "Press Enter there"; when that is None the words are too long for a link, so copy `ask::project(&choices)` and open an empty chat, "Copied, paste it there". "Open chat" sends it as an own button does. "Copy" copies it. Then empty `choices.idea` and save |
 | Save point | Not while something is saved, put back or synced. "Saving...", slow `SavePoint::save(&paths, folder, "", None)`, then `menu::saved(p.left.len())` |
@@ -18,7 +18,22 @@ The buttons act on the chat on screen: `chats` with `is_open` and no `pc`. None 
 Words stay 4 seconds, those of Save point 5. The first `OwnButton::ON_BAR` own buttons are on the bar. `choices.shows(part)` for each of `choices::PARTS`.
 
 ## GalleryWalk menu
-`choices::{COUNTS, LEVELS, STYLES, MOST_IDEAS}`; after setting `count` or `level`: `choices.save()`. `menu::type_count` for the box of an own number (save on leaving it), `menu::pick_style`, `menu::style_tip`, `menu::level_hint`. Past ideas: `ask::past(folder)`, `menu::walks`; a click on a walk: `menu::page(&page, folder)`.
+`choices::{COUNTS, LEVELS, STYLES, MOST_IDEAS}`; after setting `count` or `level`: `choices.save()`. `menu::type_count` for the box of an own number (save on leaving it), `menu::pick_style`, `menu::style_tip`, `menu::level_hint`. `LOOKS`, `is_short`, `is_plain`, `has_colors`; `HELPERS` and `MODELS` for `help_mut()`, which is that of the chosen level. When the menu opens: `gallery::collect(folder)`. Past ideas: `ask::past(folder)`, `menu::walks`; a click on a walk: `menu::page(&page, folder)`.
+
+## The files of a walk
+In the project's `gallery-walk` folder:
+
+| File | By | What |
+|---|---|---|
+| `<date>-<4 signs>/index.html` | overlay | `gallery.html` with its settings filled in. Claude reads it, as it must before it publishes it, and leaves it as it is |
+| `<same>/ideas.json` | Claude | The ideas, best first. Its form is told at the top of the page. A page alone also works, with the ideas in its empty script |
+| `<same>/link.txt`, `built.txt` | Claude | The artifact's link; the numbers of ideas that are built |
+| `<same>/walk.md` | overlay | The words, when the walk starts in a new chat |
+| `ideas.jsonl` | both | Every idea there ever was, one a line. `collect` adds those of new walks and never changes a line |
+| `old-ideas.txt` | overlay | Only the names of the newest 600, with + or -: what Claude reads in place of the full list |
+| `marks.json` | overlay | What the person thought of old ideas: picked, built, not for me |
+
+All of it can come with someone else's project: it is read with limits, and links out of the folder are not followed.
 
 ## Continue with New menu
 `choices::{SIZES, ACTIONS}` for `detail`, `agents`, `action`; `menu::{detail_hint, agents_hint, action_hint}`; `menu::agents_there(folder)` stands in place of the AGENTS.md sizes when it is `Some`.

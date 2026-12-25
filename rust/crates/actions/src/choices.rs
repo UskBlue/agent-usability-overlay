@@ -19,6 +19,13 @@ pub const STYLES: [(&str, &str); 10] = [
     ("Connections", "working together with other apps, files and devices"),
     ("Cleanup", "what to simplify, merge or take away"),
 ];
+/// How the gallery looks at first.
+pub const LOOKS: [&str; 3] = ["Wall", "Minimal", "Slide show"];
+/// How many helper agents a level has, and on which model.
+pub const HELPERS: [&str; 5] = ["0", "2", "4", "6", "8"];
+pub const MODELS: [&str; 3] = ["Same", "Sonnet", "Haiku"];
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Help { pub count: String, pub model: String }
 pub const SIZES: [&str; 3] = ["Short", "Medium", "Long"];
 pub const ACTIONS: [&str; 3] = ["Just catch up", "Next step", "Keep going"];
 /// Whether a new project goes on GitHub, and where its first words go.
@@ -56,6 +63,11 @@ pub struct Choices {
     /// The styles picked. None means random.
     pub picked: Vec<String>,
     pub is_remembering: bool,
+    pub look: String,
+    /// Only names first; no big words; the project's own colors.
+    pub is_short: bool, pub is_plain: bool, pub has_colors: bool,
+    /// In the order of LEVELS.
+    pub help: [Help; 3],
     pub hidden: Vec<String>,
     /// What the person chose; None when they never touched the switch, and then it isn't saved either. Versions 2 to 11 saved "off" for both, so an "off" in the file stays off.
     auto_sync: Option<bool>,
@@ -69,6 +81,7 @@ impl Choices {
     pub fn new(file: &Path) -> Choices {
         let map = settings::read(file).map_or(Value::Null, Value::Object);
         let picks = |key: &str, name: &str| items(&map, key).iter().any(|v| v.as_str() == Some(name));
+        let is = |key: &str| map.get(key).and_then(Value::as_bool).unwrap_or(false);
         let mut c = Choices {
             count: "50".into(), level: one_of(&map, "level", &LEVELS, "Normal"), walk_extra: str(&map, "walkExtra").into(), detail: one_of(&map, "detail", &SIZES, "Medium"),
             agents: one_of(&map, "agents", &SIZES, "Short"), action: one_of(&map, "action", &ACTIONS, "Next step"), new_extra: str(&map, "newExtra").into(),
@@ -76,10 +89,13 @@ impl Choices {
             own: items(&map, "own").iter().take(OwnButton::MOST).filter(|r| !str(r, "name").is_empty() && !str(r, "text").is_empty())
                 .map(|r| OwnButton { name: str(r, "name").into(), icon: str(r, "icon").into(), text: str(r, "text").into() }).collect(),
             keys: Keys::of(&map), picked: STYLES.iter().filter(|s| picks("styles", s.0)).map(|s| s.0.into()).collect(),
+            look: one_of(&map, "galleryLook", &LOOKS, "Wall"), is_short: is("galleryShort"), is_plain: is("galleryPlain"), has_colors: is("galleryColors"),
+            help: ["0", "0", "4"].map(|n| Help { count: n.into(), model: "Same".into() }),
             is_remembering: map.get("remember").and_then(Value::as_bool).unwrap_or(true), hidden: PARTS.iter().filter(|p| picks("hidden", p)).map(|p| p.to_string()).collect(),
             auto_sync: map.get("autoSync").and_then(Value::as_bool), file: file.into(),
         };
         c.set_count(str(&map, "count"));
+        for (i, level) in LEVELS.iter().enumerate() { if let Some(kept) = map.get("helpers").and_then(|h| h.get(level)) { c.help[i] = Help { count: one_of(kept, "count", &HELPERS, &c.help[i].count), model: one_of(kept, "model", &MODELS, "Same") }; } }
         if c.picked.is_empty() && map.get("styles").is_none_or(Value::is_null) { c.picked = vec!["Visual".into(), "Function".into()]; }
         c
     }
@@ -90,6 +106,8 @@ impl Choices {
             "count": self.count, "level": self.level, "styles": self.picked, "walkExtra": self.walk_extra, "remember": self.is_remembering, "hidden": self.hidden,
             "detail": self.detail, "agents": self.agents, "action": self.action, "newExtra": self.new_extra,
             "projectIdea": self.idea, "projectGitHub": self.github, "projectStart": self.start,
+            "galleryLook": self.look, "galleryShort": self.is_short, "galleryPlain": self.is_plain, "galleryColors": self.has_colors,
+            "helpers": LEVELS.iter().zip(&self.help).map(|(l, h)| (l.to_string(), json!({ "count": h.count, "model": h.model }))).collect::<serde_json::Map<_, _>>(),
             "own": self.own.iter().map(|o| json!({ "name": o.name, "icon": o.icon, "text": o.text })).collect::<Vec<_>>(), "keys": self.keys.json() });
         if let Some(on) = self.auto_sync { map["autoSync"] = on.into(); }
         settings::write(&self.file, &map)
@@ -102,6 +120,9 @@ impl Choices {
         self.count = (n as u32).min(MOST_IDEAS).to_string();
         true
     }
+    /// Who helps on the level that is chosen.
+    pub fn help(&self) -> &Help { &self.help[LEVELS.iter().position(|l| *l == self.level).unwrap_or(1)] }
+    pub fn help_mut(&mut self) -> &mut Help { &mut self.help[LEVELS.iter().position(|l| *l == self.level).unwrap_or(1)] }
     pub fn shows(&self, part: &str) -> bool { !self.hidden.iter().any(|h| h == part) }
     /// A new version of the buttons is put in place by itself when they start, which is when Claude starts. On until the person turns it off.
     pub fn is_auto_sync(&self) -> bool { self.auto_sync.unwrap_or(true) }
@@ -145,7 +166,13 @@ mod tests {
         (kept.idea, kept.github, kept.start) = ("a \"shop\"".into(), "Yes".into(), "Copy".into()); kept.save();
         let kept = Choices::new(&p);
         assert_eq!((kept.idea.as_str(), kept.github.as_str(), kept.start.as_str()), ("a \"shop\"", "Yes", "Copy"));
-        fs::write(&p, r#"{"detail":"Full"}"#).unwrap();
+        let mut g = Choices::new(&p);
+        assert_eq!((g.look.as_str(), g.is_short || g.is_plain || g.has_colors, g.help[2].count.as_str()), ("Wall", false, "4"), "new choices begin as it was");
+        (g.look, g.is_plain, g.level) = ("Minimal".into(), true, "Deep".into()); g.help_mut().model = "Haiku".into(); g.save();
+        let g = Choices::new(&p);
+        assert_eq!((g.look.as_str(), g.is_plain, g.is_short, g.help().model.as_str(), g.help[0].model.as_str()), ("Minimal", true, false, "Haiku", "Same"));
+        fs::write(&p, r#"{"detail":"Full","galleryLook":5,"galleryPlain":"x","helpers":{"Deep":{"count":"99","model":"Evil"},"Quick":7}}"#).unwrap();
+        assert!(Choices::new(&p).look == "Wall" && Choices::new(&p).help[2] == Help { count: "4".into(), model: "Same".into() });
         assert!(Choices::new(&p).detail == "Medium" && Choices::new(&p).agents == "Short", "older choices still open");
     }
 

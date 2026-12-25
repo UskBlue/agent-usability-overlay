@@ -1,6 +1,6 @@
 //! What the overlay does. Everything here runs on one thread; slow work goes to others, which send back what to do next.
 use crate::{outside::*, sheet::*};
-use overlay_actions::{self as actions, ask, courier::{Kind, Wait}, keys::Action, menu::Page, Courier, SavePoint, DIDNT_WORK};
+use overlay_actions::{self as actions, ask, courier::{Kind, Wait}, gallery, keys::Action, menu::Page, Courier, SavePoint, DIDNT_WORK};
 use overlay_menus::{self as menus, Effect, Facts, MenuState};
 use overlay_model::{time::{self, Ms}, App, Chat, Snapshot, Trouble};
 use overlay_net as net;
@@ -402,6 +402,8 @@ impl Core {
             Some(Menu::Logistics) => { self.lists.opened(); let mut d = Drawn::new(scale); open!(d, ui::logistics(&self.shot, &self.lists, &self.theme, &Clock::system()), &[]); (Body::List(d), Facts::default()) }
             Some(menu) => {
                 self.state.opened(menu);
+                // Ideas that Claude wrote since are added to the list.
+                if menu == Menu::Walk { if let Some(folder) = self.here().and_then(|c| c.folder.clone()) { let _ = gallery::collect(&folder); } }
                 if std::mem::take(&mut self.wants_pcs) && menu == Menu::Sync { self.state.is_on_pcs = true; self.state.pc_words.clear(); }
                 let facts = self.facts();
                 let mut d = Drawn::new(scale);
@@ -674,14 +676,17 @@ impl Core {
         self.check_open();
         from_menus(&self.state.choices, &mut self.choices); // Also what is still being typed.
         let here = self.here().cloned();
-        let text = ask::walk(&self.choices);
+        // The page goes in the project's folder. Without it Claude makes one itself, as it always did.
+        let ready = here.as_ref().and_then(|c| c.folder.as_deref()).and_then(|f| gallery::prepare(f, &self.choices, "").ok());
+        let text = ready.as_ref().map_or_else(|| ask::walk(&self.choices), |r| gallery::walk(&self.choices, r));
+        let id = ready.map(|r| r.id);
         let is_sent = here.as_ref().is_some_and(|c| c.can_take_prompts && self.courier.send(&c.id, &text, Kind::Walk).is_ok());
-        if !is_sent { self.walk_in_new(here, &text, desk); return; }
+        if !is_sent { self.walk_in_new(here, &text, id, desk); return; }
         self.say(Says::Walk, "Sending...", false, desk);
-        self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| if is_sent { c.say(Says::Walk, "Sent to Claude", true, d); } else { c.walk_in_new(here, &text, d); }));
+        self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| if is_sent { c.say(Says::Walk, "Sent to Claude", true, d); } else { c.walk_in_new(here, &text, id, d); }));
     }
-    fn walk_in_new(&mut self, here: Option<Chat>, text: &str, desk: &mut dyn Desk) {
-        let link = actions::menu::walk_in_new(here.as_ref(), text);
+    fn walk_in_new(&mut self, here: Option<Chat>, text: &str, id: Option<String>, desk: &mut dyn Desk) {
+        let link = actions::menu::walk_in_new(here.as_ref(), text, id.as_deref());
         self.open_new(Says::Walk, link, desk);
     }
     fn open_new(&mut self, on: Says, link: Result<String, Trouble>, desk: &mut dyn Desk) {
@@ -920,7 +925,8 @@ fn key_input(key: platform::Key, held: platform::Held) -> Option<Input> {
 /// The menus have plain data of their own; the file is kept by the actions.
 fn to_menus(c: &actions::Choices) -> menus::Choices {
     menus::Choices {
-        count: c.count.clone(), level: c.level.clone(), picked: c.picked.clone(), walk_extra: c.walk_extra.clone(), is_remembering: c.is_remembering, detail: c.detail.clone(), agents: c.agents.clone(), action: c.action.clone(), new_extra: c.new_extra.clone(),
+        count: c.count.clone(), level: c.level.clone(), picked: c.picked.clone(), walk_extra: c.walk_extra.clone(), is_remembering: c.is_remembering,
+        look: c.look.clone(), is_short: c.is_short, is_plain: c.is_plain, has_colors: c.has_colors, help: c.help.clone().map(|h| menus::Help { count: h.count, model: h.model }), detail: c.detail.clone(), agents: c.agents.clone(), action: c.action.clone(), new_extra: c.new_extra.clone(),
         idea: c.idea.clone(), github: c.github.clone(), start: c.start.clone(),
         own: c.own.iter().map(|o| menus::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect(), keys: menus::Keys { chosen: std::array::from_fn(|i| c.keys.chosen(i).into()), ..Default::default() },
         hidden: c.hidden.clone(), is_auto_sync: c.is_auto_sync(), touched_auto_sync: false,
@@ -928,6 +934,8 @@ fn to_menus(c: &actions::Choices) -> menus::Choices {
 }
 fn from_menus(m: &menus::Choices, c: &mut actions::Choices) {
     (c.count, c.level, c.picked, c.walk_extra, c.is_remembering) = (m.count.clone(), m.level.clone(), m.picked.clone(), m.walk_extra.clone(), m.is_remembering);
+    (c.look, c.is_short, c.is_plain, c.has_colors) = (m.look.clone(), m.is_short, m.is_plain, m.has_colors);
+    c.help = m.help.clone().map(|h| actions::choices::Help { count: h.count, model: h.model });
     (c.detail, c.agents, c.action, c.new_extra, c.hidden) = (m.detail.clone(), m.agents.clone(), m.action.clone(), m.new_extra.clone(), m.hidden.clone());
     (c.idea, c.github, c.start) = (m.idea.clone(), m.github.clone(), m.start.clone());
     c.own = m.own.iter().map(|o| actions::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect();

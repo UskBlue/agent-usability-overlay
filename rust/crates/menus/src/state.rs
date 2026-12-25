@@ -16,6 +16,13 @@ pub const STYLES: [(&str, &str); 10] = [
     ("Connections", "working together with other apps, files and devices"),
     ("Cleanup", "what to simplify, merge or take away"),
 ];
+/// How the gallery looks at first.
+pub const LOOKS: [&str; 3] = ["Wall", "Minimal", "Slide show"];
+/// How many helpers a level has, and on which model.
+pub const HELPERS: [&str; 5] = ["0", "2", "4", "6", "8"];
+pub const MODELS: [&str; 3] = ["Same", "Sonnet", "Haiku"];
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Help { pub count: String, pub model: String }
 pub const SIZES: [&str; 3] = ["Short", "Medium", "Long"];
 pub const ACTIONS: [&str; 3] = ["Just catch up", "Next step", "Keep going"];
 /// Whether a new project goes on GitHub, and where its first words go.
@@ -113,6 +120,11 @@ pub struct Choices {
     pub picked: Vec<String>,
     pub walk_extra: String,
     pub is_remembering: bool,
+    pub look: String,
+    /// Only names first; no big words; the project's own colors.
+    pub is_short: bool, pub is_plain: bool, pub has_colors: bool,
+    /// In the order of LEVELS.
+    pub help: [Help; 3],
     pub detail: String,
     pub agents: String,
     pub action: String,
@@ -132,6 +144,7 @@ impl Default for Choices {
     fn default() -> Self {
         Choices {
             count: "50".into(), level: "Normal".into(), picked: vec!["Visual".into(), "Function".into()], walk_extra: String::new(), is_remembering: true,
+            look: "Wall".into(), is_short: false, is_plain: false, has_colors: false, help: ["0", "0", "4"].map(|n| Help { count: n.into(), model: "Same".into() }),
             detail: "Medium".into(), agents: "Short".into(), action: "Next step".into(), new_extra: String::new(), idea: String::new(), github: "Ask me".into(), start: "New chat".into(), own: vec![], keys: Keys::default(), hidden: vec![],
             is_auto_sync: true, touched_auto_sync: false,
         }
@@ -139,6 +152,9 @@ impl Default for Choices {
 }
 impl Choices {
     pub fn shows(&self, part: &str) -> bool { !self.hidden.iter().any(|h| h == part) }
+    /// Who helps on the level that is chosen.
+    pub fn help(&self) -> &Help { &self.help[LEVELS.iter().position(|l| *l == self.level).unwrap_or(1)] }
+    pub fn help_mut(&mut self) -> &mut Help { &mut self.help[LEVELS.iter().position(|l| *l == self.level).unwrap_or(1)] }
     pub fn has_usual_count(&self) -> bool { COUNTS.contains(&self.count.as_str()) }
     /// Takes a typed number of ideas, at most 200. Anything else changes nothing.
     pub fn set_count(&mut self, text: &str) -> bool {

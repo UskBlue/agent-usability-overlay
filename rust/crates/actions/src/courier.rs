@@ -64,7 +64,7 @@ impl Wait {
 }
 
 /// A number no other press has, in the form of a GUID. The hasher's keys are random.
-fn new_number() -> String {
+pub(crate) fn new_number() -> String {
     let some = || { let mut h = std::collections::hash_map::RandomState::new().build_hasher(); h.write_i64(time::now()); h.finish() };
     let (a, b) = (some(), some());
     format!("{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}", a >> 32, a >> 16 & 0xFFFF, a & 0xFFF, b >> 48 & 0x3FFF | 0x8000, b & 0xFFFF_FFFF_FFFF)

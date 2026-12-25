@@ -11,7 +11,8 @@ Done means: ported, with a test. "Same bytes" was checked against the C# code it
 | Settings files: `.old`, waiting for a locked one, cut-off ones | Done. Each version read the other's choices.json |
 | Choices, own buttons, hidden parts, Auto sync kept only when touched | Done |
 | Keys: names, first ones, rules, names of the first version | Done. Taking them from the system is the platform crate's |
-| GalleryWalk, AGENTS.md/CLAUDE.md, "Continue from" words, HANDOFF.md | Done. Same bytes |
+| GalleryWalk | New here: the page is ready-made, see `gallery`. `ask::walk` is only for when it can't be put in place |
+| AGENTS.md/CLAUDE.md, "Continue from" words, HANDOFF.md | Done. Same bytes |
 | Past ideas | Done |
 | Courier and the wait for the mod | Done. The mod itself was not run |
 | The link of a new chat | Done. `!*'()` are escaped too; it reads the same. Opening it is the ui's |
