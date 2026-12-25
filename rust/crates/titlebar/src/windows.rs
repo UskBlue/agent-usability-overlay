@@ -123,11 +123,11 @@ impl Drop for Lent {
 }
 
 /// The app's window, for `project::make`. To be made by the thread that uses it.
-pub struct Buttons { reader: IUIAutomation, id: WindowId, lent: RefCell<Option<Lent>>, window: IUIAutomationElement, app: &'static crate::TargetApp }
+pub struct Buttons { reader: IUIAutomation, id: WindowId, lent: RefCell<Option<Lent>>, /** What was found last, as looking through the whole window takes some 30 ms. */ known: RefCell<Vec<(Part, IUIAutomationElement)>>, page: RefCell<Option<IUIAutomationElement>>, window: IUIAutomationElement, app: &'static crate::TargetApp }
 impl Buttons {
     pub fn new(window: WindowId, app: &'static crate::TargetApp) -> windows::core::Result<Buttons> {
         let reader = Uia::new()?.reader;
-        Ok(Buttons { id: window, lent: RefCell::default(), window: unsafe { reader.ElementFromHandle(hwnd(window)) }?, reader, app })
+        Ok(Buttons { id: window, lent: RefCell::default(), known: RefCell::default(), page: RefCell::default(), window: unsafe { reader.ElementFromHandle(hwnd(window)) }?, reader, app })
     }
     fn all(&self, kind: UIA_CONTROLTYPE_ID) -> windows::core::Result<Vec<IUIAutomationElement>> {
         unsafe {
@@ -152,6 +152,16 @@ impl Buttons {
     fn is_app(&self, address: &str) -> bool { address.starts_with("https://") && self.app.is_own(address) }
     /// The first one that can be used now. Another thing with the same name, such as a button that opens a list, cannot be pressed.
     fn find(&self, part: Part) -> Option<IUIAutomationElement> {
+        // One that is gone from the page gives an error, or another name.
+        let known = self.known.borrow().iter().find(|k| k.0 == part).map(|k| k.1.clone());
+        if let Some(e) = known.filter(|e| unsafe { e.CurrentName().is_ok_and(|n| part.is_called(&n.to_string())) && e.CurrentIsEnabled().is_ok_and(|b| b.as_bool()) && e.CurrentBoundingRectangle().is_ok_and(|r| r.right > r.left) }) { return Some(e); }
+        let e = self.search(part);
+        let mut known = self.known.borrow_mut();
+        known.retain(|k| k.0 != part);
+        known.extend(e.clone().map(|e| (part, e)));
+        e
+    }
+    fn search(&self, part: Part) -> Option<IUIAutomationElement> {
         let is_right = |e: &IUIAutomationElement| unsafe {
             e.CurrentIsEnabled().is_ok_and(|b| b.as_bool()) && if part.is_box() { value(e).is_some() } else { invoke(e).is_some() } && self.is_own(e)
         };
@@ -170,12 +180,16 @@ fn invoke(e: &IUIAutomationElement) -> Option<IUIAutomationInvokePattern> { unsa
 
 impl Hands for Buttons {
     fn path(&self) -> Option<String> {
-        self.all(UIA_DocumentControlTypeId).ok()?.iter().find_map(|d| {
+        let read = |d: &IUIAutomationElement| {
             let address = unsafe { value(d)?.CurrentValue() }.ok()?.to_string();
             if !self.is_app(&address) { return None; }
             let path = &address[address[8..].find('/')? + 8..];
             Some(path[..path.find(['?', '#']).unwrap_or(path.len())].to_string())
-        })
+        };
+        if let Some(path) = self.page.borrow().as_ref().and_then(read) { return Some(path); }
+        let (page, path) = self.all(UIA_DocumentControlTypeId).ok()?.into_iter().find_map(|d| read(&d).map(|p| (d, p)))?;
+        self.page.replace(Some(page));
+        Some(path)
     }
     fn has(&self, part: Part) -> bool { self.find(part).is_some() }
     fn press(&self, part: Part) -> bool { self.find(part).and_then(|e| invoke(&e)).is_some_and(|p| unsafe { p.Invoke() }.is_ok()) }

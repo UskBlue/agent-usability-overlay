@@ -53,16 +53,16 @@ pub trait Hands {
 }
 
 /// Short, so that the next step begins as soon as the app is ready for it.
-const STEP: u64 = 20;
+const STEP: u64 = 5;
 /// Tries again until it works, or the time is over.
 fn wait(h: &dyn Hands, most: u64, mut done: impl FnMut() -> bool) -> bool {
     for _ in 0..most / STEP { if done() { return true; } h.pause(STEP); }
     done()
 }
 fn same(a: &str, b: &str) -> bool { a.split_whitespace().eq(b.split_whitespace()) }
-/// Writes, and looks whether it is really in there: the app may still be drawing.
+/// Writes, and looks whether it is really in there: the app may still be drawing. Not again at once, as it takes some ms to show.
 fn fill(h: &dyn Hands, part: Part, words: &str) -> bool {
-    wait(h, 4000, || h.words(part).is_some_and(|w| same(&w, words)) || { h.write(part, words); false })
+    (0..8).any(|_| h.write(part, words) && wait(h, 500, || h.words(part).is_some_and(|w| same(&w, words))) || { h.pause(STEP * 10); false })
 }
 fn is_list(path: &str) -> bool { path.trim_end_matches('/').ends_with("/projects/browse") }
 fn is_project(path: &str) -> bool { path.split_once("/project/").is_some_and(|(_, id)| !id.is_empty()) }
@@ -85,7 +85,7 @@ pub fn make(h: &dyn Hands, new: &NewProject) -> Made {
 
 /// While the app still makes the project, its address has another id. When the ids of the app begin with something else one day, it counts after this many looks at the same one.
 const REAL: &str = "/project/chan_";
-const STILL: u32 = 50;
+const STILL: u32 = 200;
 
 /// The first message, on the page of a project that was just made.
 fn begin(h: &dyn Hands, words: &str) -> Made {

@@ -231,9 +231,44 @@ fn new_project() {
     assert!(tree(Menu::Settings, &s, &f).click("New project") == Some(A::TurnShown("New project".into())));
     let keys = words(Menu::Mine, &MenuState { is_on_keys: true, ..Default::default() }, &f);
     let at = |w: &str| keys.iter().position(|k| k == w).unwrap();
-    assert!(at("Continue with New") < at("New project") && at("New project") < at("Save point") && keys[at("New project") - 1] == "Ctrl+Alt+P", "{keys:?}");
+    assert!(at("Continue with New") < at("New project") && at("New project") < at("Progress report") && at("Progress report") < at("Save point") && keys[at("New project") - 1] == "Ctrl+Alt+P", "{keys:?}");
     f.caps.project = false;
     assert!(!has(Menu::Settings, &s, &f, "New project"));
+}
+
+#[test]
+fn progress_report() {
+    let (mut s, mut f) = (MenuState::default(), facts());
+    assert!(has(Menu::Report, &s, &f, "Sends to: Holiday plan") && !has(Menu::Report, &s, &f, "On a schedule"));
+    for (name, what) in TEMPLATES {
+        assert_eq!(press(Menu::Report, &mut s, &f, name), [E::Save, E::Redraw]);
+        assert!(s.choices.report == name && has(Menu::Report, &s, &f, what), "{name}");
+    }
+    assert_eq!(press(Menu::Report, &mut s, &f, "Ask once now"), [E::Save, E::Report]);
+    assert_eq!(press(Menu::Report, &mut s, &f, "Ask every 30 minutes"), [E::Save, E::StartAsking(1_800_000), E::Redraw]);
+    s.act(A::Typed(Slot::Often, "2".into()), &f);
+    assert!(has(Menu::Report, &s, &f, "The shortest is 5 minutes") && has(Menu::Report, &s, &f, "Ask every 5 minutes"));
+    press(Menu::Report, &mut s, &f, "Hours");
+    assert_eq!(press(Menu::Report, &mut s, &f, "Ask every 2 hours"), [E::Save, E::StartAsking(7_200_000), E::Redraw]);
+    press(Menu::Report, &mut s, &f, "Days");
+    s.act(A::Typed(Slot::Often, "90".into()), &f);
+    assert!(has(Menu::Report, &s, &f, "The longest is 30 days") && has(Menu::Report, &s, &f, "Ask every 30 days"));
+    s.act(A::Typed(Slot::Often, "1".into()), &f);
+    assert!(has(Menu::Report, &s, &f, "Ask every day"));
+    // Emptied, or nonsense: the last good number stands.
+    for odd in ["", "0", "000", "x"] { s.act(A::Typed(Slot::Often, odd.into()), &f); assert_eq!(s.choices.often, "1", "{odd}"); }
+    assert_eq!(s.act(A::Left(Slot::Often), &f), [E::Save, E::Redraw]);
+    assert!(s.often_box.is_none());
+    s.act(A::Typed(Slot::ReportExtra, "in Dutch".into()), &f);
+    assert_eq!(s.closed(Menu::Report, &f), [E::Save], "kept when the menu closes");
+
+    f.asks = vec![Asks { chat: "x".into(), title: "Holiday plan".into(), every: 3_600_000, next: 50_400_000, is_here: true, ..Default::default() }, Asks { chat: "y".into(), every: 1_800_000, waits: "waits for your answer".into(), ..Default::default() }];
+    for w in ["On a schedule", "every hour, next at 14:00", "New chat", "every 30 minutes, waits for your answer", "Change it to every day"] { assert!(has(Menu::Report, &s, &f, w), "{w}: {:?}", words(Menu::Report, &s, &f)); }
+    assert_eq!(press(Menu::Report, &mut s, &f, "Stop"), [E::StopAsking("x".into()), E::Redraw]);
+    f.here = None;
+    assert!(has(Menu::Report, &s, &f, "Open a Code chat first") && !has(Menu::Report, &s, &f, "Ask every day"), "a schedule belongs to a chat");
+    f.caps.report = false;
+    assert!(!has(Menu::Settings, &s, &f, "Progress report"));
 }
 
 #[test]
@@ -394,7 +429,7 @@ fn what_an_app_lacks_is_not_there() {
     f.caps = Caps { walk: false, ..Caps::ALL };
     assert!(!has(Menu::Mine, &s, &f, "GalleryWalk") && has(Menu::Mine, &s, &f, "Save point"));
     f.here = None;
-    for m in [Menu::Walk, Menu::New, Menu::Saves, Menu::Mine, Menu::Settings] { for w in words(m, &MenuState::default(), &f) { assert!(!w.contains("Claude"), "{w}"); } }
+    for m in [Menu::Walk, Menu::New, Menu::Report, Menu::Saves, Menu::Mine, Menu::Settings] { for w in words(m, &MenuState::default(), &f) { assert!(!w.contains("Claude"), "{w}"); } }
 }
 
 #[test]
@@ -407,7 +442,7 @@ fn every_menu_draws_with_odd_contents() {
     s.choices.own = vec![OwnButton::default(); 20];
     for page in [false, true] {
         s.is_on_pcs = page; s.is_on_keys = page; s.is_on_past = page;
-        for m in [Menu::Walk, Menu::New, Menu::Project, Menu::Saves, Menu::Sync, Menu::Mine, Menu::Settings] { assert!(kinds(|e| e.words().is_some(), &tree(m, &s, &f)) > 0); }
+        for m in [Menu::Walk, Menu::New, Menu::Project, Menu::Report, Menu::Saves, Menu::Sync, Menu::Mine, Menu::Settings] { assert!(kinds(|e| e.words().is_some(), &tree(m, &s, &f)) > 0); }
     }
     for a in [A::SaveOwn, A::DeleteOwn, A::Up(40), A::Change(40), A::AddStarter(9), A::KeyPressed(40, "x".into()), A::TurnPart("none".into())] { s.act(a, &f); }
 }
@@ -501,7 +536,7 @@ fn one_menu_leaves_the_boxes_of_another_alone() {
 
 #[test]
 fn every_menu_has_a_handle_or_a_cross() {
-    let all = [Menu::Walk, Menu::New, Menu::Project, Menu::Saves, Menu::Mine, Menu::Settings, Menu::Sync];
+    let all = [Menu::Walk, Menu::New, Menu::Project, Menu::Report, Menu::Saves, Menu::Mine, Menu::Settings, Menu::Sync];
     let (mut s, f) = (MenuState::default(), facts());
     let crosses = |m, s: &MenuState| kinds(|e| e.on == Some(A::PutAway), &tree(m, s, &f));
     for m in all { assert_eq!(crosses(m, &s), 0, "{m:?}"); }

@@ -34,7 +34,7 @@ pub struct Tip { pub text: String, pub most: f32, pub after_ms: i64, pub for_ms:
 
 /// The drawn icons (14 by 14), as the C# version had them. GitHub's own mark is 16 by 16.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Icon { Road, Frames, Baton, Folder, Disk, Arrows, Plus, GitHub }
+pub enum Icon { Road, Frames, Baton, Folder, Report, Disk, Arrows, Plus, GitHub }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {
@@ -333,8 +333,12 @@ pub fn dots<A>(theme: &Theme) -> El<A> { shape(Shape::Dots { color: theme.dim.wi
 pub fn arrow<A>(is_open: bool, theme: &Theme) -> El<A> { shape(Shape::Path { data: if is_open { "M0,3.5 L3.5,0 L7,3.5" } else { "M0,0 L3.5,3.5 L7,0" }.into(), color: theme.dim, thick: 1.2, is_round: false }, 7.42, if is_open { 3.92 } else { 4.35 }) }
 /// A small red dot at the top right of an icon.
 pub fn dotted<A>(icon: El<A>, is_on: bool) -> El<A> {
+    dot(icon, is_on.then_some(RED))
+}
+/// The same in a color of your own.
+pub fn dot<A>(icon: El<A>, color: Option<Color>) -> El<A> {
     let mut all = vec![icon];
-    if is_on { all.push(shape(Shape::Disc { color: RED }, 6.0, 6.0).across(Align::End).down(Align::Start).margin(0.0, -2.0, -4.0, 0.0)); }
+    if let Some(color) = color { all.push(shape(Shape::Disc { color }, 6.0, 6.0).across(Align::End).down(Align::Start).margin(0.0, -2.0, -4.0, 0.0)); }
     layers(all).down(Align::Middle)
 }
 /// Three dots, one above the other.

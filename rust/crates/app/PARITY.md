@@ -55,6 +55,7 @@ Files without a folder are in `src`.
 | Not a second walk while the first is on its way | same | `core.rs` `start_walk` |
 | Continue with New: "Writing note...", `HANDOFF.md`, "Press Enter there" | same | `core.rs` `start_new` |
 | New project | new, not in the C# version | `core.rs` `start_project` |
+| Progress report, once and on a schedule | new, not in the C# version | `core.rs` `start_report`, `ask_by_schedule` |
 | Save point: "Saving...", "Saved", "Saved, n files left out" | same | `core.rs` `start_save` |
 | Put back: asks twice, checks the chat again, "Put back" or "n files not put back" | same | `core.rs` `put_back` |
 | Own buttons: sent, or "Copied, paste it in", or "Didn't work" | same; over 6000 letters it is copied at once, on purpose | `core.rs` `send_own` |

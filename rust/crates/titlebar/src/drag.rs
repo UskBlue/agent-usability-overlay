@@ -43,10 +43,10 @@ impl Spot {
     }
     /// Until the press arrives.
     fn is_pressed(&self) -> bool {
-        for _ in 0..60 {
+        for _ in 0..300 {
             let mut m = MSG::default();
             while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() { if m.hwnd == self.0 && m.message == WM_LBUTTONDOWN { return true; } unsafe { DispatchMessageW(&m); } }
-            sleep(Duration::from_millis(5));
+            sleep(Duration::from_millis(1));
         }
         false
     }
@@ -66,7 +66,7 @@ fn drop_it(path: &HSTRING, window: WindowId, (x, y): (i32, i32)) -> windows::cor
         if GetAncestor(WindowFromPoint(POINT { x: x - 12, y }), GA_ROOT) != spot.0 { let _ = SetCursorPos(was.x, was.y); return Ok(false); }
         button(true);
         let is_over = Arc::new(AtomicBool::new(false));
-        let mover = spot.is_pressed().then(|| { let is_over = is_over.clone(); std::thread::spawn(move || { let (mut n, start) = (0, Instant::now()); while !is_over.load(Relaxed) && start.elapsed() < MOST * 2 { n += 1; let _ = SetCursorPos(x + n % 2, y); sleep(Duration::from_millis(8)); } }) });
+        let mover = spot.is_pressed().then(|| { let is_over = is_over.clone(); std::thread::spawn(move || { let (mut n, start) = (0, Instant::now()); while !is_over.load(Relaxed) && start.elapsed() < MOST * 2 { n += 1; let _ = SetCursorPos(x + n % 2, y); sleep(Duration::from_millis(4)); } }) });
         let mut effect = DROPEFFECT_NONE;
         let mut is_dropped = false;
         if let Some(mover) = mover {

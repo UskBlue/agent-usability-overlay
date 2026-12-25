@@ -1,6 +1,6 @@
 //! What the overlay does. Everything here runs on one thread; slow work goes to others, which send back what to do next.
 use crate::{outside::*, sheet::*};
-use overlay_actions::{self as actions, ask, courier::{Kind, Wait}, gallery, keys::Action, menu::Page, picks::{self, Got, Walks}, Courier, SavePoint, DIDNT_WORK};
+use overlay_actions::{self as actions, ask, courier::{Kind, Wait}, gallery, keys::Action, menu::Page, picks::{self, Got, Walks}, reports::{self, Schedule, Schedules, Waits}, Courier, SavePoint, DIDNT_WORK};
 use overlay_menus::{self as menus, Effect, Facts, MenuState};
 use overlay_model::{time::{self, Ms}, App, Chat, Snapshot, Trouble};
 use overlay_net as net;
@@ -23,11 +23,11 @@ impl Post {
 
 /// The buttons that say how it goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Says { Walk, New, Save, Own, Sync, Project }
+enum Says { Walk, New, Save, Own, Sync, Project, Report }
 
-const MENUS: [Menu; 9] = [Menu::Logistics, Menu::Usage, Menu::Walk, Menu::New, Menu::Saves, Menu::Mine, Menu::Sync, Menu::Settings, Menu::Project];
+const MENUS: [Menu; 10] = [Menu::Logistics, Menu::Usage, Menu::Walk, Menu::New, Menu::Saves, Menu::Mine, Menu::Sync, Menu::Settings, Menu::Project, Menu::Report];
 /// The menu of the right mouse button.
-const CONTEXT: MenuId = 9;
+const CONTEXT: MenuId = 10;
 /// A menu that was dragged off its button has its menu's number and this.
 const TORN: MenuId = 16;
 /// So far the pointer goes, in pixels at 100%, before a menu comes along.
@@ -48,8 +48,8 @@ pub struct Core {
     ask_reader: mpsc::Sender<()>, is_reading: bool, read_at: Ms,
     shot: Snapshot, recent: Recent, last_open: String, names: Option<Vec<String>>, window: Option<u64>,
     choices: actions::Choices, state: MenuState, lists: Lists, sync: Arc<GitSync>, courier: Courier,
-    walks: Walks, /** Picks that no chat took yet: the walk they are from, and the words. */ waiting: Option<(picks::Walk, String)>,
-    says: ui::Says, turns: [u32; 6], is_sending: bool, is_quitting: bool, is_alone: bool, make_project: MakeProject, is_replaced: bool, has_new: bool, wants_pcs: bool,
+    walks: Walks, /** Picks that no chat took yet: the walk they are from, and the words. */ waiting: Option<(picks::Walk, String)>, schedules: Schedules,
+    says: ui::Says, turns: [u32; 7], is_sending: bool, is_quitting: bool, is_alone: bool, make_project: MakeProject, is_replaced: bool, has_new: bool, wants_pcs: bool,
 
     text: Text, theme: Theme, scale: f32, strips: [Strip; 3], is_bar_old: bool,
     caps: actions::Caps, torn: Vec<Sheet>, /** Where a menu is held to drag it. */ grab: Option<(MenuId, i32, i32)>,
@@ -93,11 +93,11 @@ impl Core {
         let sync = Arc::new(GitSync::new(paths.sync(), sync::Places { big, saves: paths.saves.clone() }));
         let caps = actions::Caps::new(&paths, o.app);
         Core {
-            caps, torn: vec![], grab: None, app: o.app, courier: Courier::new(&paths), walks: Walks::new(&paths.walks()), waiting: None, post, inbox, open: o.open, title: o.title, is_in_front: o.is_in_front, is_shift: o.is_shift, watch, download: o.download, published: o.published, update: o.update,
+            caps, torn: vec![], grab: None, app: o.app, courier: Courier::new(&paths), walks: Walks::new(&paths.walks()), waiting: None, schedules: Schedules::new(&paths, time::now()), post, inbox, open: o.open, title: o.title, is_in_front: o.is_in_front, is_shift: o.is_shift, watch, download: o.download, published: o.published, update: o.update,
             can_update: o.can_update, bad_version: o.bad_version, hand_over: o.hand_over, stands: o.stands, pcs: o.pcs, is_updated: o.is_updated, tries: o.tries,
             ask_reader, is_reading: false, read_at: 0, shot: { let mut s = Snapshot::default(); (s.app, s.is_reading) = (o.app, true); s }, recent: Recent::default(), last_open: String::new(), names: None, window: None,
             state: MenuState { choices: to_menus(&choices), ..Default::default() }, choices, lists: Lists::default(), sync, paths,
-            says: ui::Says::default(), turns: [0; 6], is_sending: false, is_quitting: false, is_alone: false, make_project: o.make_project, is_replaced: false, has_new: false, wants_pcs: false,
+            says: ui::Says::default(), turns: [0; 7], is_sending: false, is_quitting: false, is_alone: false, make_project: o.make_project, is_replaced: false, has_new: false, wants_pcs: false,
             text: Text::new(), theme: Theme::DARK, scale: 1.0, strips: std::array::from_fn(|_| Strip::new(1.0)), is_bar_old: true,
             sheet: None, context: None, usage_view: None, hover: None, tip: None, cursor: ui::Cursor::Arrow, clicked_at: 0, last_down: None, later: HashMap::new(), next_later: FIRST_LATER,
         }
@@ -187,8 +187,10 @@ impl Core {
         let theme = Theme::of(!desk.is_dark());
         if theme != self.theme { self.theme = theme; }
         self.look_caps();
+        self.schedules.look(&self.shot, time::now());
         self.find_open();
         self.redraw_torn_menus();
+        self.ask_by_schedule(desk);
     }
     /// Which chats are at their max. Told to the app's side, which stops them.
     fn look_caps(&mut self) {
@@ -226,12 +228,12 @@ impl Core {
 
     fn caps(&self) -> menus::Caps {
         // Walks and new chats go through links and a mod of Claude's own.
-        if self.app == App::Claude { menus::Caps::ALL } else { menus::Caps { walk: false, handoff: false, project: false, pcs: false, ..menus::Caps::ALL } }
+        if self.app == App::Claude { menus::Caps::ALL } else { menus::Caps { walk: false, handoff: false, project: false, report: false, pcs: false, ..menus::Caps::ALL } }
     }
     fn shown(&self) -> Shown {
         let (caps, c) = (self.caps(), &self.state.choices);
         let is = |part: &str| caps.has(part) && c.shows(part);
-        Shown { sync: is("Sync"), walk: is("GalleryWalk"), new: is("Continue with New"), project: is("New project"), save: is("Save point"), own: is("My overlay buttons"), logistics: is("Logistics"), usage: is("Usage") }
+        Shown { sync: is("Sync"), walk: is("GalleryWalk"), new: is("Continue with New"), project: is("New project"), report: is("Progress report"), save: is("Save point"), own: is("My overlay buttons"), logistics: is("Logistics"), usage: is("Usage") }
     }
     fn facts(&self) -> Facts {
         let folder = self.folder().unwrap_or_default();
@@ -242,6 +244,7 @@ impl Core {
             here: self.here().map(|c| menus::Here { title: c.title.clone(), can_take_prompts: c.can_take_prompts, has_agents: !folder.is_empty() && ask::has(&folder, "AGENTS.md"), has_claude: !folder.is_empty() && (ask::has(&folder, "CLAUDE.md") || ask::has(&folder, ".claude/CLAUDE.md")), folder: folder.clone() }),
             past: if folder.is_empty() || !self.is_drawing(Menu::Walk) { vec![] } else { ask::past(&folder).into_iter().map(|i| menus::Idea { walk: i.walk, name: i.name, what: i.what, page: i.page, number: i.number.into(), mark: i.mark }).collect() },
             saves: if folder.is_empty() || !self.is_drawing(Menu::Saves) { vec![] } else { SavePoint::list(&self.paths, &folder).into_iter().map(|s| menus::SavePoint { file: s.file.to_string_lossy().into_owned(), label: s.label, local: s.at.0 }).collect() },
+            asks: if self.is_drawing(Menu::Report) { self.asks() } else { vec![] },
             link: self.sync.url_for(&folder), left_out: if folder.is_empty() { None } else { self.sync.left_out(&folder) },
             pcs: match &self.pcs {
                 Some((pcs, link)) if self.is_drawing(Menu::Sync) => menus::Pcs {
@@ -274,14 +277,14 @@ impl Core {
         let c = &self.state.choices;
         ui::Bar {
             shot: self.shot.clone(), here: self.here().cloned(), shown: self.shown(), says: self.says.clone(), ideas: c.count.clone(), own: c.own.iter().take(2).map(|o| (o.name.clone(), o.icon.clone())).collect(),
-            has_new: self.has_new, has_link: self.folder().is_some_and(|f| sync::Repo::parse(&self.sync.url_for(&f)).is_some()), open: self.sheet.as_ref().and_then(|s| s.menu),
+            asks: self.here().and_then(|c| self.schedules.of(&c.id)).map_or(String::new(), |s| menus::every(s.every)), has_new: self.has_new, has_link: self.folder().is_some_and(|f| sync::Repo::parse(&self.sync.url_for(&f)).is_some()), open: self.sheet.as_ref().and_then(|s| s.menu),
         }
     }
 
     fn build_bar(&mut self, now: Ms) {
         self.is_bar_old = false;
         let bar = self.bar();
-        let is_saying = [&bar.says.walk, &bar.says.new, &bar.says.project, &bar.says.save, &bar.says.own].iter().any(|s| !s.is_empty());
+        let is_saying = [&bar.says.walk, &bar.says.new, &bar.says.project, &bar.says.report, &bar.says.save, &bar.says.own].iter().any(|s| !s.is_empty());
         let usual = is_saying.then(|| {
             let mut v = ui::View::new(self.scale);
             v.set(&self.text, ui::Bar { says: ui::Says::default(), ..bar.clone() }.row(Row::Middle, false, &self.theme), now);
@@ -347,7 +350,7 @@ impl Core {
     }
     /// For tests on a real window: where a click opens this menu, in its part's own pixels. Buttons that also start something have an arrow right after them.
     #[doc(hidden)]
-    pub fn button_of(&self, menu: Menu, desk: &dyn Desk) -> Option<(Part, i32, i32)> { self.anchor(menu, desk).map(|a| (a.part, if matches!(menu, Menu::Walk | Menu::New | Menu::Project | Menu::Saves | Menu::Sync) { a.button.r + 12 } else { (a.button.l + a.button.r) / 2 }, (a.button.t + a.button.b) / 2)) }
+    pub fn button_of(&self, menu: Menu, desk: &dyn Desk) -> Option<(Part, i32, i32)> { self.anchor(menu, desk).map(|a| (a.part, if matches!(menu, Menu::Walk | Menu::New | Menu::Project | Menu::Report | Menu::Saves | Menu::Sync) { a.button.r + 12 } else { (a.button.l + a.button.r) / 2 }, (a.button.t + a.button.b) / 2)) }
     fn toggle(&mut self, menu: Menu, by: By, desk: &mut dyn Desk) {
         if self.close_torn(menu, desk) { return; }
         if let Some(at) = self.anchor(menu, desk) { desk.toggle_menu(id_of(menu), at, by); }
@@ -584,6 +587,7 @@ impl Core {
             BarAction::StartWalk => self.start_walk(desk),
             BarAction::StartNew => self.start_new(desk),
             BarAction::StartProject => self.start_project(desk),
+            BarAction::StartReport => self.start_report(desk),
             BarAction::StartSave => self.start_save(desk),
             BarAction::StartSync => self.start_sync(false, false, desk),
             BarAction::PressOwn(n) => self.press_own(n, desk),
@@ -615,6 +619,7 @@ impl Core {
             Some(Action::Walk) if self.caps().walk => self.start_walk(desk),
             Some(Action::New) if self.caps().handoff => self.start_new(desk),
             Some(Action::Project) if self.caps().project => self.start_project(desk),
+            Some(Action::Report) if self.caps().report => self.start_report(desk),
             Some(Action::Save) => self.start_save(desk),
             Some(Action::Sync) => self.start_sync(false, false, desk),
             Some(Action::Logistics) => self.toggle(Menu::Logistics, By::Key, desk),
@@ -639,6 +644,9 @@ impl Core {
                 Effect::Walk => { self.close(Menu::Walk, desk); self.start_walk(desk); }
                 Effect::New => { self.close(Menu::New, desk); self.start_new(desk); }
                 Effect::Project => self.start_project(desk),
+                Effect::Report => { self.close(Menu::Report, desk); self.start_report(desk); }
+                Effect::StartAsking(every) => self.start_asking(every, desk),
+                Effect::StopAsking(chat) => { self.schedules.stop(&chat); self.is_bar_old = true; }
                 Effect::Press(n) => { self.close(Menu::Mine, desk); self.press_own(n, desk); }
                 Effect::MakeSave => self.start_save(desk),
                 Effect::PutBack(file) => self.put_back(file, desk),
@@ -672,7 +680,7 @@ impl Core {
 
     // ---- What a button says ----
 
-    fn words(&mut self, on: Says) -> &mut String { let s = &mut self.says; match on { Says::Walk => &mut s.walk, Says::New => &mut s.new, Says::Save => &mut s.save, Says::Own => &mut s.own, Says::Sync => &mut s.sync, Says::Project => &mut s.project } }
+    fn words(&mut self, on: Says) -> &mut String { let s = &mut self.says; match on { Says::Walk => &mut s.walk, Says::New => &mut s.new, Says::Save => &mut s.save, Says::Own => &mut s.own, Says::Sync => &mut s.sync, Says::Project => &mut s.project, Says::Report => &mut s.report } }
     /// The last words go away after a while.
     fn say(&mut self, on: Says, words: &str, is_last: bool, desk: &mut dyn Desk) {
         *self.words(on) = words.into();
@@ -844,6 +852,51 @@ impl Core {
         from_menus(&self.state.choices, &mut self.choices);
         self.choices.save();
         if self.is_drawing(Menu::Project) { self.redraw_menus(); }
+    }
+
+    // ---- Progress reports ----
+
+    /// Asks the open chat for one, once.
+    fn start_report(&mut self, desk: &mut dyn Desk) {
+        if !self.says.report.is_empty() || self.is_sending { return; }
+        self.check_open();
+        let c = &self.state.choices;
+        let text = reports::words(&c.report, &c.report_extra);
+        self.send_own(text, Says::Report, desk);
+    }
+    /// From now on the open chat is asked again and again, also while another one is on screen.
+    fn start_asking(&mut self, every: Ms, desk: &mut dyn Desk) {
+        self.check_open();
+        let Some((chat, title)) = self.here().map(|c| (c.id.clone(), c.title.clone())) else { let words = self.no_chat(); self.say(Says::Report, words, true, desk); return };
+        let c = &self.state.choices;
+        let new = Schedule { chat, title, every, template: c.report.clone(), extra: c.report_extra.clone(), ..Default::default() };
+        if !self.schedules.start(new, time::now()) { self.say(Says::Report, DIDNT_WORK, true, desk); }
+        self.is_bar_old = true;
+        self.ask_by_schedule(desk);
+    }
+    fn is_at_max(&self, chat: &str) -> bool { let now = time::now(); self.caps.stops.iter().any(|s| s.until > now && (s.chat == chat || s.helpers.iter().any(|h| h == chat))) }
+    /// Asks the chat whose time has come, one at a time. Nobody pressed anything, so nothing is copied when it can't be sent: it is tried again later.
+    fn ask_by_schedule(&mut self, desk: &mut dyn Desk) {
+        if !self.caps().report || self.is_sending || self.is_quitting || self.is_alone || self.is_replaced { return; }
+        let Some(s) = self.schedules.due(&self.shot, |chat| self.is_at_max(chat), time::now()) else { return };
+        let (chat, text) = (s.chat.clone(), reports::words(&s.template, &s.extra));
+        let was_busy = self.shot.chats.iter().any(|c| c.id == chat && c.is_busy);
+        if self.courier.send(&chat, &text, Kind::Own).is_err() { self.schedules.asked(&chat, false, was_busy, time::now()); return; }
+        self.say(Says::Report, "Asking...", false, desk);
+        self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| {
+            c.schedules.asked(&chat, is_sent, was_busy, time::now());
+            c.say(Says::Report, if is_sent { "Asked" } else { "Asks again soon" }, true, d);
+            if c.is_drawing(Menu::Report) { c.redraw_menus(); }
+        }));
+    }
+    fn asks(&self) -> Vec<menus::Asks> {
+        let (now, here) = (time::now(), self.here().map(|c| &c.id));
+        self.schedules.all.iter().map(|s| menus::Asks {
+            is_here: here == Some(&s.chat), chat: s.chat.clone(), title: s.title.clone(), every: s.every, next: actions::local::Local::of(s.next).0,
+            waits: if s.next > now { "" } else { match Schedules::waits(s, &self.shot, self.is_at_max(&s.chat), now) {
+                Waits::No => "asking now", Waits::Chat => "waits until the chat is open", Waits::Person => "waits for your answer there", Waits::Limit => "waits for your limit to reset", Waits::Max => "waits, the chat is at its max",
+            } }.into(),
+        }).collect()
     }
 
     // ---- Save points ----
@@ -1054,7 +1107,7 @@ fn to_menus(c: &actions::Choices) -> menus::Choices {
         look: c.look.clone(), is_short: c.is_short, is_plain: c.is_plain, has_colors: c.has_colors, help: c.help.clone().map(|h| menus::Help { count: h.count, model: h.model }), detail: c.detail.clone(), agents: c.agents.clone(), action: c.action.clone(), new_extra: c.new_extra.clone(),
         idea: c.idea.clone(), project_name: c.project_name.clone(), project_prompt: c.project_prompt.clone(), github: c.github.clone(), start: c.start.clone(),
         own: c.own.iter().map(|o| menus::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect(), keys: menus::Keys { chosen: std::array::from_fn(|i| c.keys.chosen(i).into()), ..Default::default() },
-        hidden: c.hidden.clone(), is_auto_sync: c.is_auto_sync(), touched_auto_sync: false,
+        report: c.report.clone(), report_extra: c.report_extra.clone(), often: c.often.clone(), unit: c.unit.clone(), hidden: c.hidden.clone(), is_auto_sync: c.is_auto_sync(), touched_auto_sync: false,
     }
 }
 fn from_menus(m: &menus::Choices, c: &mut actions::Choices) {
@@ -1063,6 +1116,7 @@ fn from_menus(m: &menus::Choices, c: &mut actions::Choices) {
     c.help = m.help.clone().map(|h| actions::choices::Help { count: h.count, model: h.model });
     (c.detail, c.agents, c.action, c.new_extra, c.hidden) = (m.detail.clone(), m.agents.clone(), m.action.clone(), m.new_extra.clone(), m.hidden.clone());
     (c.idea, c.project_name, c.project_prompt, c.github, c.start) = (m.idea.clone(), m.project_name.clone(), m.project_prompt.clone(), m.github.clone(), m.start.clone());
+    (c.report, c.report_extra, c.often, c.unit) = (m.report.clone(), m.report_extra.clone(), m.often.clone(), m.unit.clone());
     c.own = m.own.iter().map(|o| actions::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect();
     for (i, k) in m.keys.chosen.iter().enumerate() { c.keys.set(i, k); }
     if m.touched_auto_sync { c.set_auto_sync(m.is_auto_sync); }
