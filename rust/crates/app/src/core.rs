@@ -7,7 +7,7 @@ use overlay_net as net;
 use overlay_platform::{self as platform, Anchor, By, Desk, Edge, Event, MenuId, Mouse, Part, Pixels, Place, Shape, Size, Taken, TimerId, Waker};
 use overlay_setup::life::{Doing, Restart};
 use overlay_sync::{self as sync, GitSync};
-use overlay_titlebar::{Look, Recent, TargetApp};
+use overlay_titlebar::{project::{Made, NewProject, PROJECTS_PAGE}, Look, Recent, TargetApp};
 use overlay_ui::{self as ui, BarAction, Clock, Input, ListAction, Lists, Menu, Row, Shown, Text, Theme};
 use std::{collections::HashMap, panic::{catch_unwind, AssertUnwindSafe}, path::{Path, PathBuf}, sync::{mpsc, Arc}, thread, time::Duration};
 
@@ -28,7 +28,7 @@ enum Says { Walk, New, Save, Own, Sync, Project }
 const MENUS: [Menu; 9] = [Menu::Logistics, Menu::Usage, Menu::Walk, Menu::New, Menu::Saves, Menu::Mine, Menu::Sync, Menu::Settings, Menu::Project];
 /// The menu of the right mouse button.
 const CONTEXT: MenuId = 9;
-/// A list that was dragged off its button has its menu's number and this.
+/// A menu that was dragged off its button has its menu's number and this.
 const TORN: MenuId = 16;
 /// So far the pointer goes, in pixels at 100%, before a menu comes along.
 const PULL: f32 = 8.0;
@@ -49,7 +49,7 @@ pub struct Core {
     shot: Snapshot, recent: Recent, last_open: String, names: Option<Vec<String>>, window: Option<u64>,
     choices: actions::Choices, state: MenuState, lists: Lists, sync: Arc<GitSync>, courier: Courier,
     walks: Walks, /** Picks that no chat took yet: the walk they are from, and the words. */ waiting: Option<(picks::Walk, String)>,
-    says: ui::Says, turns: [u32; 6], is_sending: bool, is_quitting: bool, is_alone: bool, is_replaced: bool, has_new: bool, wants_pcs: bool,
+    says: ui::Says, turns: [u32; 6], is_sending: bool, is_quitting: bool, is_alone: bool, make_project: MakeProject, is_replaced: bool, has_new: bool, wants_pcs: bool,
 
     text: Text, theme: Theme, scale: f32, strips: [Strip; 3], is_bar_old: bool,
     caps: actions::Caps, torn: Vec<Sheet>, /** Where a menu is held to drag it. */ grab: Option<(MenuId, i32, i32)>,
@@ -97,7 +97,7 @@ impl Core {
             can_update: o.can_update, bad_version: o.bad_version, hand_over: o.hand_over, stands: o.stands, pcs: o.pcs, is_updated: o.is_updated, tries: o.tries,
             ask_reader, is_reading: false, read_at: 0, shot: { let mut s = Snapshot::default(); (s.app, s.is_reading) = (o.app, true); s }, recent: Recent::default(), last_open: String::new(), names: None, window: None,
             state: MenuState { choices: to_menus(&choices), ..Default::default() }, choices, lists: Lists::default(), sync, paths,
-            says: ui::Says::default(), turns: [0; 6], is_sending: false, is_quitting: false, is_alone: false, is_replaced: false, has_new: false, wants_pcs: false,
+            says: ui::Says::default(), turns: [0; 6], is_sending: false, is_quitting: false, is_alone: false, make_project: o.make_project, is_replaced: false, has_new: false, wants_pcs: false,
             text: Text::new(), theme: Theme::DARK, scale: 1.0, strips: std::array::from_fn(|_| Strip::new(1.0)), is_bar_old: true,
             sheet: None, context: None, usage_view: None, hover: None, tip: None, cursor: ui::Cursor::Arrow, clicked_at: 0, last_down: None, later: HashMap::new(), next_later: FIRST_LATER,
         }
@@ -124,7 +124,7 @@ impl Core {
             Event::ShortcutsRefused { taken, typing } => {
                 let keys = &mut self.state.choices.keys;
                 (keys.taken, keys.typing) = (std::array::from_fn(|i| taken.contains(&i)), std::array::from_fn(|i| typing.contains(&i)));
-                if self.is_open(Menu::Mine) { self.redraw_sheet(); }
+                if self.is_drawing(Menu::Mine) { self.redraw_menus(); }
             }
             Event::Copied => self.copied(desk),
             Event::Timer(REFRESH) => self.refresh(desk),
@@ -188,6 +188,7 @@ impl Core {
         if theme != self.theme { self.theme = theme; }
         self.look_caps();
         self.find_open();
+        self.redraw_torn_menus();
     }
     /// Which chats are at their max. Told to the app's side, which stops them.
     fn look_caps(&mut self) {
@@ -200,8 +201,9 @@ impl Core {
         desk.set_taken(Taken { spans: look.taken.iter().map(|s| platform::Span::new(s.l, s.r)).collect(), wide: look.wide, middle: None });
         self.recent.take(look, time::now() as u64);
         self.find_open();
+        self.redraw_torn_menus();
     }
-    /// Which chat is on screen. The other menus stay as they are: a list would jump back up, a text lose its cursor.
+    /// Which chat is on screen. The other menus stay as they are. Those that were torn off follow the chat, but only once it is known which one it is: see `redraw_torn_menus`.
     fn find_open(&mut self) {
         // While the app is hidden, the chat stays the one that was open last.
         if let Some(w) = self.window { self.names = self.recent.names(TargetApp::of(self.app), &(self.title)(w), time::now() as u64).map(<[String]>::to_vec); }
@@ -251,7 +253,7 @@ impl Core {
         }
     }
     /// Files and network cards are only looked at for the menu that shows them.
-    fn is_drawing(&self, menu: Menu) -> bool { self.is_open(menu) }
+    fn is_drawing(&self, menu: Menu) -> bool { self.is_open(menu) || self.is_torn(menu) }
 
     fn rescale(&mut self, desk: &mut dyn Desk) {
         self.scale = desk.scale() as f32;
@@ -261,6 +263,7 @@ impl Core {
         if let Some(id) = self.sheet_id() { desk.close_menu(id); }
         for i in 0..self.torn.len() {
             let Some(menu) = self.torn[i].menu else { continue };
+            if let Body::Menu(d) = &mut self.torn[i].body { d.view.set_scale(&self.text, self.scale); continue; } // What is typed in it stays.
             let (mut d, tree) = (Drawn::new(self.scale), self.list_tree(menu));
             d.view.open(&self.text, tree, time::now(), false);
             self.torn[i].body = Body::List(d);
@@ -305,6 +308,7 @@ impl Core {
         for sheet in &mut self.torn {
             let Some(menu) = sheet.menu else { continue };
             if let Some(p) = sheet.draw(&self.text, now) { desk.show_menu(id_of(menu) + TORN, p); }
+            if let Some(c) = sheet.caret() { desk.set_caret(id_of(menu) + TORN, platform::Rect::new(c.l, c.t, c.r, c.b)); }
         }
         let (tip, cursor) = match self.hover {
             Some(Place::Menu(m)) if m >= TORN => self.torn.iter().find(|s| s.menu.map(id_of) == Some(m - TORN)).map_or((None, ui::Cursor::Arrow), |s| (s.tip(now), s.cursor())),
@@ -352,18 +356,29 @@ impl Core {
 
     fn list_tree(&self, menu: Menu) -> ui::El<ListAction> { let c = Clock::system(); if menu == Menu::Usage { ui::usage(&self.shot, &self.lists, &self.theme, &c) } else { ui::logistics(&self.shot, &self.lists, &self.theme, &c) } }
 
-    // ---- Lists that were dragged off their buttons ----
+    // ---- Menus that were dragged off their buttons ----
 
-    fn set_torn(&mut self, menu: Menu, is: bool) { if menu == Menu::Usage { self.lists.is_usage_torn = is; } else { self.lists.is_logistics_torn = is; } }
+    fn is_torn(&self, menu: Menu) -> bool { self.torn.iter().any(|s| s.menu == Some(menu)) }
+    fn set_torn(&mut self, menu: Menu, is: bool) {
+        match menu { Menu::Usage => self.lists.is_usage_torn = is, Menu::Logistics => self.lists.is_logistics_torn = is, _ => { self.state.torn.retain(|m| *m != menu); if is { self.state.torn.push(menu); } } }
+    }
     /// Closes the one of this menu. False when there is none.
     fn close_torn(&mut self, menu: Menu, desk: &mut dyn Desk) -> bool {
         let Some(at) = self.torn.iter().position(|s| s.menu == Some(menu)) else { return false };
-        self.torn.remove(at);
+        let sheet = self.torn.remove(at);
         self.set_torn(menu, false);
         if self.hover == Some(Place::Menu(id_of(menu) + TORN)) { self.hover = None; }
         self.grab = None;
         desk.close_menu(id_of(menu) + TORN);
+        let effects = self.finish(sheet);
+        self.carry_out(effects, desk);
         true
+    }
+    /// Keeps what is being typed in them, without closing them.
+    fn leave_torn(&mut self, desk: &mut dyn Desk) {
+        let mut effects = vec![];
+        for sheet in &mut self.torn { if let Body::Menu(d) = &mut sheet.body { for a in d.view.leave_field(&self.text) { effects.extend(self.state.act(a, &sheet.facts)); } } }
+        self.carry_out(effects, desk);
     }
     fn redraw_torn(&mut self) {
         let now = time::now();
@@ -373,6 +388,22 @@ impl Core {
             if let Body::List(d) = &mut self.torn[i].body { d.view.set(&self.text, tree, now); }
         }
     }
+    fn collect_ideas(&self) { if let Some(folder) = self.folder() { let _ = gallery::collect(&folder); } }
+    /// The other menus are about the open chat, so they go along with it.
+    fn redraw_torn_menus(&mut self) {
+        if !self.torn.iter().any(|s| matches!(s.body, Body::Menu(_))) { return; }
+        if self.is_torn(Menu::Walk) { self.collect_ideas(); }
+        let (now, facts) = (time::now(), self.facts());
+        // "Sure?" was asked about the chat before.
+        if self.torn.iter().any(|s| matches!(s.body, Body::Menu(_)) && s.facts.folder() != facts.folder()) { self.state.asked = None; }
+        for sheet in &mut self.torn {
+            let (Some(menu), Body::Menu(d)) = (sheet.menu, &mut sheet.body) else { continue };
+            d.view.set(&self.text, menus::draw(menu, &self.state, &facts, &self.theme), now);
+            sheet.facts = facts.clone();
+        }
+    }
+    /// Those that show something else than chats, wherever they are.
+    fn redraw_menus(&mut self) { self.redraw_sheet(); self.redraw_torn_menus(); }
     /// The pointer moved while it holds a menu. True when the menu came along.
     fn pull(&mut self, x: i32, y: i32, desk: &mut dyn Desk) -> bool {
         let Some((id, from_x, from_y)) = self.grab else { return false };
@@ -384,6 +415,7 @@ impl Core {
             self.torn.push(sheet);
             (self.grab, self.hover, self.is_bar_old) = (Some((id + TORN, from_x, from_y)), Some(Place::Menu(id + TORN)), true);
             self.redraw_torn();
+            self.redraw_torn_menus();
         }
         desk.move_torn(id | TORN, dx, dy);
         true
@@ -407,7 +439,7 @@ impl Core {
             Some(menu) => {
                 self.state.opened(menu);
                 // Ideas that Claude wrote since are added to the list.
-                if menu == Menu::Walk { if let Some(folder) = self.here().and_then(|c| c.folder.clone()) { let _ = gallery::collect(&folder); } }
+                if menu == Menu::Walk { self.collect_ideas(); }
                 if std::mem::take(&mut self.wants_pcs) && menu == Menu::Sync { self.state.is_on_pcs = true; self.state.pc_words.clear(); }
                 let facts = self.facts();
                 let mut d = Drawn::new(scale);
@@ -427,7 +459,12 @@ impl Core {
     fn closed(&mut self, desk: &mut dyn Desk) {
         let Some(sheet) = self.sheet.take() else { return };
         self.is_bar_old = true;
-        if matches!(self.hover, Some(Place::Menu(_))) { self.hover = None; }
+        if matches!(self.hover, Some(Place::Menu(m)) if m < TORN) { self.hover = None; }
+        let effects = self.finish(sheet);
+        self.carry_out(effects, desk);
+    }
+    /// What is still to be done for a menu that is gone.
+    fn finish(&mut self, sheet: Sheet) -> Vec<Effect> {
         let mut effects = vec![];
         match sheet.body {
             Body::Menu(mut d) => {
@@ -437,7 +474,7 @@ impl Core {
             Body::List(mut d) => { d.view.close(); if sheet.menu == Some(Menu::Usage) && d.view.scale() == self.scale { self.usage_view = Some(d); } }
             Body::Bar(_) => {}
         }
-        self.carry_out(effects, desk);
+        effects
     }
 
     fn redraw_sheet(&mut self) {
@@ -481,7 +518,7 @@ impl Core {
                     self.context = Some(at_pointer);
                     desk.toggle_menu(CONTEXT, at_pointer, By::Click { at });
                 }
-                // Cut, Copy and Paste in a text box. In a list that was torn off, the box needs the keyboard first.
+                // Cut, Copy and Paste in a text box. In a menu that was torn off, the box needs the keyboard first.
                 if let Place::Menu(id) = on {
                     self.type_in(id, Input::Menu { x, y }, desk);
                     if id >= TORN && sheet_of(&mut self.sheet, &mut self.torn, id).is_some_and(|s| s.has_popup()) { desk.type_torn(id); }
@@ -496,7 +533,7 @@ impl Core {
                 self.type_in(id, input.clone(), desk);
                 if id >= TORN {
                     // It takes the keyboard only for as long as something is typed in it.
-                    let types = sheet_of(&mut self.sheet, &mut self.torn, id).is_some_and(|s| s.caret().is_some());
+                    let types = sheet_of(&mut self.sheet, &mut self.torn, id).is_some_and(|s| s.has_focus());
                     match input { Input::Down { .. } if types => desk.type_torn(id), Input::Up { .. } if !types => desk.drop_torn(id), _ => {} }
                 }
                 self.grab = taken.filter(|_| sheet_of(&mut self.sheet, &mut self.torn, id).is_some_and(|s| s.is_free())).or(self.grab);
@@ -512,25 +549,33 @@ impl Core {
 
     fn type_in(&mut self, id: MenuId, input: Input, desk: &mut dyn Desk) {
         let Some(sheet) = sheet_of(&mut self.sheet, &mut self.torn, id) else { return };
-        let is_done = id >= TORN && matches!(input, Input::Key(ui::Key::Enter | ui::Key::Esc, _)) && sheet.caret().is_some() && !sheet.has_popup();
+        let (is_key, had) = (matches!(input, Input::Key(..)), sheet.has_focus());
+        let ends = match input { Input::Key(ui::Key::Esc, _) => true, Input::Key(ui::Key::Enter, _) => !sheet.has_lines(), _ => false };
+        let is_done = id >= TORN && ends && sheet.caret().is_some() && !sheet.has_popup();
         let (did, close) = sheet.input(&self.text, &mut DeskHost(desk), input, time::now());
         for action in did {
             match action {
                 Did::Bar(a) => { desk.close_menu(CONTEXT); self.bar_action(a, desk); }
                 Did::List(ListAction::PutAway) => if let Some(menu) = MENUS.get((id % TORN) as usize) { self.close_torn(*menu, desk); },
                 Did::List(a) => if let Some(a) = self.lists.act(a, &self.shot) { self.list_action(a, desk); } else { self.redraw_sheet(); self.redraw_torn(); },
+                Did::Menu(menus::MenuAction::PutAway) => if let Some(menu) = MENUS.get((id % TORN) as usize) { self.close_torn(*menu, desk); },
                 Did::Menu(a) => {
-                    let Some(facts) = self.sheet.as_ref().map(|s| s.facts.clone()) else { return };
+                    let Some(facts) = sheet_of(&mut self.sheet, &mut self.torn, id).map(|s| s.facts.clone()) else { return };
+                    let is_typed = matches!(a, menus::MenuAction::Typed(..));
                     let effects = self.state.act(a, &facts);
                     self.carry_out(effects, desk);
+                    // It stays open after its work is begun, so it shows what is new.
+                    if id >= TORN && !is_typed { self.redraw_torn_menus(); }
                 }
             }
         }
         if close && id < TORN { desk.close_menu(id); }
         if is_done {
             if let Some(Sheet { body: Body::List(d), .. }) = sheet_of(&mut self.sheet, &mut self.torn, id) { d.view.leave_field(&self.text); }
-            desk.drop_torn(id);
+            self.leave_torn(desk);
         }
+        // Also when a box for keys has got its keys.
+        if id >= TORN && is_key && had && sheet_of(&mut self.sheet, &mut self.torn, id).is_some_and(|s| !s.has_focus()) { desk.drop_torn(id); }
     }
 
     fn bar_action(&mut self, action: BarAction, desk: &mut dyn Desk) {
@@ -543,7 +588,7 @@ impl Core {
             BarAction::StartSync => self.start_sync(false, false, desk),
             BarAction::PressOwn(n) => self.press_own(n, desk),
             BarAction::ShowPcs => {
-                if self.is_open(Menu::Sync) { self.state.is_on_pcs = true; self.redraw_sheet(); return; }
+                if self.is_drawing(Menu::Sync) { self.state.is_on_pcs = true; self.redraw_menus(); return; }
                 self.wants_pcs = self.anchor(Menu::Sync, desk).is_some();
                 self.toggle(Menu::Sync, By::Click { at: self.clicked_at }, desk);
             }
@@ -588,7 +633,7 @@ impl Core {
         for effect in effects {
             match effect {
                 Effect::Save => { from_menus(&self.state.choices, &mut self.choices); self.choices.save(); self.is_bar_old = true; }
-                Effect::Redraw | Effect::PartsChanged => { self.is_bar_old = true; self.redraw_sheet(); }
+                Effect::Redraw | Effect::PartsChanged => { self.is_bar_old = true; self.redraw_menus(); }
                 Effect::MarkIdea { number, name, mark, folder } => { let _ = gallery::mark(&folder, &[(number as i32, name, mark)]); }
                 Effect::SendPicks => { self.close(Menu::Walk, desk); self.send_picks(0, desk); }
                 Effect::Walk => { self.close(Menu::Walk, desk); self.start_walk(desk); }
@@ -603,20 +648,21 @@ impl Core {
                     self.is_bar_old = true;
                     // The open menu compares the next words with the link as it is now.
                     let link = self.sync.url_for(&folder);
-                    if let Some(s) = &mut self.sheet { if s.facts.folder() == Some(&folder) { s.facts.link = link; } }
+                    for s in self.sheet.iter_mut().chain(&mut self.torn) { if s.facts.folder() == Some(&folder) { s.facts.link = link.clone(); } }
                 }
-                Effect::RunSync { folder, takes_all } => if folder == self.folder() { self.start_sync(takes_all, false, desk); } else { self.close(Menu::Sync, desk); },
-                Effect::PickParts(folder) => if Some(folder) == self.folder() { self.start_sync(false, true, desk); } else { self.close(Menu::Sync, desk); },
+                // Another chat may be open by now than the one in the menu.
+                Effect::RunSync { folder, takes_all } => if { self.check_open(); folder == self.folder() } { self.start_sync(takes_all, false, desk); } else { self.close(Menu::Sync, desk); },
+                Effect::PickParts(folder) => if { self.check_open(); Some(folder) == self.folder() } { self.start_sync(false, true, desk); } else { self.close(Menu::Sync, desk); },
                 Effect::Chosen(choice) => self.chosen(choice, desk),
                 Effect::OpenPage { page, folder } => if let Some(page) = actions::menu::page(&page, &folder) { (self.open)(&page); },
                 Effect::OpenIssues => { (self.open)(&Page::Web(overlay_model::ISSUES.into())); }
                 Effect::SetTailscale(is_on) => if let Some((_, link)) = &self.pcs { let _ = link.set_on(is_on); }, // It stays as it was then, and the switch shows that.
                 Effect::SetCode(code) => if let Some((pcs, _)) = &self.pcs { pcs.set_code(&code); },
                 Effect::NewCode => if let Some((pcs, _)) = &self.pcs { pcs.set_code(&net::Pcs::new_code()); },
-                Effect::CopyCode => { let code = self.pcs.as_ref().map_or(String::new(), |p| p.0.code()); self.state.copied(desk.copy(&code).is_ok()); self.redraw_sheet(); }
+                Effect::CopyCode => { let code = self.pcs.as_ref().map_or(String::new(), |p| p.0.code()); self.state.copied(desk.copy(&code).is_ok()); self.redraw_menus(); }
                 Effect::AddPc(address) => if let Some((pcs, _)) = &self.pcs {
                     let pcs = pcs.clone();
-                    self.work(move || pcs.add(&address), |c, _, done| { c.state.pc_words = done.unwrap_or_else(|t| t.0); if c.is_open(Menu::Sync) && c.state.is_on_pcs { c.redraw_sheet(); } });
+                    self.work(move || pcs.add(&address), |c, _, done| { c.state.pc_words = done.unwrap_or_else(|t| t.0); if c.is_drawing(Menu::Sync) && c.state.is_on_pcs { c.redraw_menus(); } });
                 },
                 Effect::RemovePc(id) => if let Some((pcs, _)) = &self.pcs { pcs.remove(id); },
                 Effect::KeysChanged => self.set_shortcuts(desk),
@@ -648,8 +694,10 @@ impl Core {
     /// A project's files are being saved or changed.
     fn is_busy(&self) -> bool { matches!(self.says.save.as_str(), "Saving..." | "Putting back...") || self.says.sync == "Syncing..." }
     /// A menu is open, or an overlay button is half made. The Sync menu itself does not count while it only tells how the update goes.
+    /// One that was torn off can stay open for days, so it only counts while something is typed in it.
     fn is_in_hand(&self, with_sync: bool) -> bool {
-        self.state.has_draft() || match self.sheet.as_ref().and_then(|s| s.menu) { None => false, Some(Menu::Sync) => with_sync || self.state.is_on_pcs || self.state.choice.is_some(), Some(_) => true }
+        if self.says.project == "Making it..." { return true; }
+        self.state.has_draft() || self.torn.iter().any(Sheet::has_focus) || match self.sheet.as_ref().and_then(|s| s.menu) { None => false, Some(Menu::Sync) => with_sync || self.state.is_on_pcs || self.state.choice.is_some(), Some(_) => true }
     }
     fn is_front(&self) -> bool { (self.is_in_front)(self.window) }
 
@@ -762,19 +810,40 @@ impl Core {
         self.check_open();
         self.close(Menu::Project, desk);
         from_menus(&self.state.choices, &mut self.choices); // Also what is still being typed.
-        let text = ask::project(&self.choices);
+        let text = ask::project_start(&self.choices);
         let mut copy = |c: &mut Core, words: &str| { let is_fine = desk.copy(&text).is_ok(); c.say(Says::Project, if is_fine { words } else { DIDNT_WORK }, true, desk); is_fine };
         let is_begun = match self.choices.start.as_str() {
             "Copy" => copy(self, "Copied, paste it in"),
             "Open chat" => { let is_here = self.here().is_some(); self.send_own(text, Says::Project, desk); is_here }
-            _ => match ask::project_chat(&self.choices) {
-                Some(link) => { let is_open = (self.open)(&Page::Web(link)); self.say(Says::Project, if is_open { "Press Enter there" } else { DIDNT_WORK }, true, desk); is_open }
-                // Too long for a link: a new chat opens empty.
-                None => copy(self, "Copied, paste it there") && (self.open)(&Page::Web(ask::new_chat("", ""))),
-            },
+            _ => {
+                let Some(window) = self.window else { let words = self.no_chat(); self.say(Says::Project, words, true, desk); return };
+                if !(self.open)(&Page::Web(PROJECTS_PAGE.into())) { copy(self, "Copied, paste it in"); return; }
+                let (make, new) = (self.make_project.clone(), NewProject { name: ask::project_name(&self.choices), goal: self.choices.idea.trim().into(), prompt: text });
+                self.say(Says::Project, "Making it...", false, desk);
+                self.work(move || Ok((make(window, &new), new)), |c, d, done| {
+                    let Ok((made, new)) = done else { c.say(Says::Project, DIDNT_WORK, true, d); return };
+                    if made == Made::Started { c.say(Says::Project, "Project started", true, d); } else {
+                        // The words are ready to paste, and what was filled in stays in the menu until a project is there.
+                        let is_copied = d.copy(&new.prompt).is_ok();
+                        c.say(Says::Project, match made { _ if !is_copied => DIDNT_WORK, Made::NoPrompt => "Copied, paste it there", _ => "Copied, make it there" }, true, d);
+                    }
+                    if matches!(made, Made::Started | Made::NoPrompt) { c.forget_project(&new.goal); }
+                });
+                return;
+            }
         };
         // The next project is another one.
-        if is_begun { self.state.choices.idea.clear(); from_menus(&self.state.choices, &mut self.choices); self.choices.save(); }
+        if is_begun { self.forget_project(&self.choices.idea.trim().to_string()); }
+    }
+    /// What was filled in for a project that is there now. Words typed since then are for the next one, and stay.
+    fn forget_project(&mut self, goal: &str) {
+        let c = &mut self.state.choices;
+        if c.idea.trim() != goal { return; }
+        c.idea.clear();
+        c.project_name.clear();
+        from_menus(&self.state.choices, &mut self.choices);
+        self.choices.save();
+        if self.is_drawing(Menu::Project) { self.redraw_menus(); }
     }
 
     // ---- Save points ----
@@ -787,7 +856,7 @@ impl Core {
         let paths = self.paths.clone();
         self.work(move || SavePoint::save(&paths, &folder, "", None).map(|p| p.left.len()), |c, d, done| {
             c.say(Says::Save, &done.map_or_else(|t| t.0, actions::menu::saved), true, d);
-            if c.is_open(Menu::Saves) { c.redraw_sheet(); }
+            if c.is_drawing(Menu::Saves) { c.redraw_menus(); }
         });
     }
     fn put_back(&mut self, file: String, desk: &mut dyn Desk) {
@@ -806,10 +875,11 @@ impl Core {
 
     fn tell_sync(&mut self, folder: Option<String>, words: String) { self.state.synced = menus::Synced { folder, words, ..Default::default() }; }
     /// What went wrong, or was left alone, is told in the menu.
-    fn show_sync(&mut self, opens: bool, desk: &mut dyn Desk) { if self.is_open(Menu::Sync) { self.redraw_sheet(); } else if opens && self.is_front() { self.toggle(Menu::Sync, By::Itself, desk); } }
+    fn show_sync(&mut self, opens: bool, desk: &mut dyn Desk) { if self.is_drawing(Menu::Sync) { self.redraw_menus(); } else if opens && self.is_front() { self.toggle(Menu::Sync, By::Itself, desk); } }
 
     fn chosen(&mut self, choice: menus::Choice, desk: &mut dyn Desk) {
         if !self.says.sync.is_empty() || self.is_busy() { return; }
+        self.check_open();
         if self.folder().as_ref() != Some(&choice.folder) || !self.state.has_choice(Some(&choice.folder), &self.sync.url_for(&choice.folder)) { self.close(Menu::Sync, desk); return; }
         let parts: Vec<sync::Part> = choice.parts.into_iter().map(|p| sync::Part { key: p.key, files: p.files, is_taken: p.is_taken, is_new: p.is_new, names: p.names }).collect();
         self.sync.choose(&choice.folder, &parts);
@@ -828,6 +898,8 @@ impl Core {
         let folder = self.folder();
         let is_here = folder.as_ref().is_some_and(|f| self.state.has_choice(Some(f), &self.sync.url_for(f)));
         if is_here && self.is_open(Menu::Sync) && !self.state.is_on_pcs { self.redraw_sheet(); return; }
+        // One that was torn off shows it where it is, once nothing is typed in it.
+        if is_here && self.is_torn(Menu::Sync) && !self.torn.iter().any(|s| s.menu == Some(Menu::Sync) && s.has_focus()) { self.state.is_on_pcs = false; self.redraw_torn_menus(); return; }
         // Not has_draft alone: any open menu is waited for, but the choice itself does not count.
         if !is_here || !self.is_front() || self.sheet.is_some() || self.state.has_draft() { self.after(1000, desk, move |c, d| c.show_parts(turn + 1, d)); return; }
         self.toggle(Menu::Sync, By::Itself, desk);
@@ -938,7 +1010,7 @@ impl Core {
         }
     }
     /// Closes the open menu, which keeps what was typed in it.
-    fn put_away(&mut self, desk: &mut dyn Desk) { if let Some(id) = self.sheet_id() { self.closed(desk); desk.close_menu(id); } }
+    fn put_away(&mut self, desk: &mut dyn Desk) { self.leave_torn(desk); if let Some(id) = self.sheet_id() { self.closed(desk); desk.close_menu(id); } }
     fn end(&mut self, desk: &mut dyn Desk) { self.put_away(desk); desk.quit(); }
     /// After a mistake halfway: the rest of what other threads sent still has to be done, and a menu that was only half made goes.
     pub fn recover(&mut self) {
@@ -960,7 +1032,7 @@ impl Core {
     }
 }
 
-/// The open menu, or a list that was torn off, by the number its window has.
+/// The open menu, or one that was torn off, by the number its window has.
 fn sheet_of<'a>(sheet: &'a mut Option<Sheet>, torn: &'a mut [Sheet], id: MenuId) -> Option<&'a mut Sheet> {
     if id >= TORN { torn.iter_mut().find(|s| s.menu.map(id_of) == Some(id - TORN)) } else { sheet.as_mut().filter(|s| s.menu.map_or(CONTEXT, id_of) == id) }
 }

@@ -297,7 +297,7 @@ pub fn go_on(title: &str, is_setup: bool, c: &Choices) -> String {
     format!("Continue from my earlier chat \"{}\". First read {HANDOFF}{}{act}", clip(title, 80).replace('"', "'"), if is_setup { " and set up AGENTS.md and CLAUDE.md as it says. " } else { ". " })
 }
 
-/// What starts a new project: the person's own prompt or the usual one, and always what they picked in the menu, whatever the prompt says.
+/// The rules of a new project: the person's own prompt or the usual one, and always what they picked in the menu, whatever the prompt says.
 pub fn project(c: &Choices) -> String {
     let own = c.project_prompt.trim();
     let mut s = if own.is_empty() { overlay_model::PROJECT_PROMPT } else { own }.to_string();
@@ -309,6 +309,11 @@ pub fn project(c: &Choices) -> String {
     if !github.is_empty() { s += "\n- "; s += github; }
     if matches!(c.github.as_str(), "Yes" | "Ask me") { s += "make a repository, private unless I say otherwise. Each feature gets its own branch from main, with tests. When all tests pass, merge it into main yourself. Ask me before each release."; }
     s
+}
+
+/// The same as a first message: it has the rules saved for every later chat, and begins.
+pub fn project_start(c: &Choices) -> String {
+    project(c) + "\n\nFirst save all of the above as this project's instructions, so each new thread follows it. If you can't change those, write it in AGENTS.md, with the line `@AGENTS.md` in CLAUDE.md. Then show me the tasks and begin with the first."
 }
 
 /// What the project is called: the name that was typed, else the first words of what it is.
@@ -453,7 +458,9 @@ mod tests {
         }
         (c.project_prompt, c.idea, c.github) = ("p".repeat(1500), "i".repeat(1500), "Ask me".into());
         assert!(project(&c).encode_utf16().count() < crate::courier::MOST_PROMPT);
-        for words in ["its own thread", "TASKS.md", "`@AGENTS.md`", "Test each new feature"] { assert!(overlay_model::PROJECT_PROMPT.contains(words)); }
+        let start = project_start(&c);
+        assert!(start.starts_with(&project(&c)) && start.contains("as this project's instructions") && start.contains("`@AGENTS.md`") && start.encode_utf16().count() < crate::courier::MOST_PROMPT);
+        for words in ["its own thread", "TASKS.md", "Test each new feature"] { assert!(overlay_model::PROJECT_PROMPT.contains(words)); }
         assert!(overlay_model::PROJECT_PROMPT.encode_utf16().count() < 1500, "it fits in the box");
     }
 

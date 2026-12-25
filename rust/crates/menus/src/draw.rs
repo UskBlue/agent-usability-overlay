@@ -1,13 +1,13 @@
 //! The menus themselves. Words and sizes are those of the C# version.
 use crate::{act::MenuAction as A, act::*, state::*};
 use overlay_model::time;
-use overlay_ui::{boxed, check, chip, clickable, column, ends, field, go, icon, key_box, line, line_box, menu, number_chip, pick, ring, room, row, scroll, sign, small, strong, switch, tab, text, text_box, wrap, wrapped, Align, Color, El, Icon, Id, Keyed, KeyTold, Skin, Theme, Told, BLUE, GREEN, PICKED, RED};
+use overlay_ui::{boxed, check, chip, clickable, column, ends, field, go, icon, key_box, line, line_box, menu, number_chip, pick, ring, room, row, scroll, sign, small, strong, switch, tab, text, text_box, topped, wrap, wrapped, Align, Color, El, Icon, Id, Keyed, KeyTold, Skin, Theme, Told, BLUE, GREEN, PICKED, RED};
 
 type E = El<MenuAction>;
 
 /// The tree of a menu, for how things are now. Usage and Logistics are drawn by `overlay_ui::usage` and `logistics`: here they are empty.
 pub fn draw(which: Menu, state: &MenuState, facts: &Facts, theme: &Theme) -> E {
-    match which {
+    let all = match which {
         Menu::Walk => walk(state, facts, theme),
         Menu::New => new(state, facts, theme),
         Menu::Project => project(state, facts, theme),
@@ -16,7 +16,9 @@ pub fn draw(which: Menu, state: &MenuState, facts: &Facts, theme: &Theme) -> E {
         Menu::Settings => settings(state, facts, theme),
         Menu::Usage | Menu::Logistics => column(vec![]),
         Menu::Sync => if state.is_on_pcs && facts.caps.pcs { my_pcs(state, facts, theme) } else { sync(state, facts, theme) },
-    }
+    };
+    let name = match which { Menu::Walk => "GalleryWalk", Menu::New => "Continue with New", Menu::Project => "New project", Menu::Saves => "Save points", Menu::Mine => "My overlay buttons", Menu::Sync => "Sync", Menu::Settings => "Settings", Menu::Usage | Menu::Logistics => return all };
+    topped(all, name, state.torn.contains(&which).then_some(A::PutAway), theme)
 }
 
 fn told() -> Told<A> { Told::new(|id, words| A::Typed(Slot::of(id), words)).left(|id| A::Left(Slot::of(id))) }
@@ -174,7 +176,7 @@ fn project(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
             ("Copy", _) => "Copies the prompt, to paste it yourself.".into(),
             ("Open chat", Some(h)) => format!("Sends to: {}", h.title),
             ("Open chat", None) => format!("Open {} first", facts.a_chat()),
-            _ => format!("Makes a new project in {app} and sends the prompt there."),
+            _ => format!("Makes a new project in {app} and starts its first chat with the prompt."),
         }, theme.dim).gap(4.0),
         go("Start new project", A::StartProject),
     ];
@@ -333,7 +335,9 @@ fn my_pcs(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
 
 fn settings(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     let c = &state.choices;
-    let mut all = vec![strong("Settings", theme.text, 12.0), dim("Show in the title bar", theme).gap(3.0)];
+    // Dragged off its button, it has its name at the top already.
+    let mut all = if state.torn.contains(&Menu::Settings) { vec![] } else { vec![strong("Settings", theme.text, 12.0)] };
+    all.push(dim("Show in the title bar", theme).gap(3.0));
     for (i, part) in PARTS.iter().filter(|p| facts.caps.has(p)).enumerate() {
         let is_shown = c.shows(part);
         let color = if is_shown { theme.text } else { theme.dim };

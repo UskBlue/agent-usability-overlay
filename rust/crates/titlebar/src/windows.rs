@@ -1,7 +1,7 @@
 //! Windows' own way to read a screen, UI Automation. Everything it gives is let go of when dropped.
-use crate::{Ask, Fail, Kid, Kind, Place, Screen, WindowId};
+use crate::{project::{Hands, Part}, Ask, Fail, Kid, Kind, Place, Screen, WindowId};
 use std::{cell::Cell, ffi::c_void, sync::OnceLock, time::Instant};
-use windows::{core::{Error, BSTR, HRESULT}, Win32::{Foundation::{HWND, RECT}, Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS},
+use windows::{core::{Error, BSTR, HRESULT, VARIANT}, Win32::{Foundation::{HWND, RECT}, Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS},
     System::{Com::{CoCreateInstance, CoIncrementMTAUsage, CLSCTX_INPROC_SERVER}, SystemInformation::GetTickCount},
     UI::{Accessibility::*, HiDpi::{GetDpiForWindow, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE},
         Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO}, WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW}}}};
@@ -110,4 +110,66 @@ impl Screen for Uia {
         let value = unsafe { of.of.GetCurrentPropertyValue(UIA_ValueValuePropertyId) }.map_err(fail)?;
         Ok(BSTR::try_from(&value).map_or(String::new(), |b| b.to_string()))
     }
+}
+
+/// The app's window, for `project::make`. To be made by the thread that uses it.
+pub struct Buttons { reader: IUIAutomation, window: IUIAutomationElement, app: &'static crate::TargetApp }
+impl Buttons {
+    pub fn new(window: WindowId, app: &'static crate::TargetApp) -> windows::core::Result<Buttons> {
+        let reader = Uia::new()?.reader;
+        Ok(Buttons { window: unsafe { reader.ElementFromHandle(hwnd(window)) }?, reader, app })
+    }
+    fn all(&self, kind: UIA_CONTROLTYPE_ID) -> windows::core::Result<Vec<IUIAutomationElement>> {
+        unsafe {
+            let ask = self.reader.CreateCacheRequest()?;
+            ask.AddProperty(UIA_NamePropertyId)?;
+            let found = self.window.FindAllBuildCache(TreeScope_Descendants, &self.reader.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(kind.0))?, &ask)?;
+            (0..found.Length()?).map(|i| found.GetElement(i)).collect()
+        }
+    }
+    /// Whether it is on the app's own page. One of an artifact that shows beside it can have any name.
+    fn is_own(&self, e: &IUIAutomationElement) -> bool {
+        let up = || unsafe {
+            let (walker, mut at) = (self.reader.ControlViewWalker()?, e.clone());
+            for _ in 0..200 {
+                at = walker.GetParentElement(&at)?;
+                if at.CurrentControlType()? == UIA_DocumentControlTypeId { return Ok(value(&at).and_then(|v| v.CurrentValue().ok()).is_some_and(|a| self.is_app(&a.to_string()))); }
+            }
+            Ok::<bool, Error>(false)
+        };
+        up().unwrap_or(false)
+    }
+    fn is_app(&self, address: &str) -> bool { address.starts_with("https://") && self.app.is_own(address) }
+    /// The first one that can be used now. Another thing with the same name, such as a button that opens a list, cannot be pressed.
+    fn find(&self, part: Part) -> Option<IUIAutomationElement> {
+        let is_right = |e: &IUIAutomationElement| unsafe {
+            e.CurrentIsEnabled().is_ok_and(|b| b.as_bool()) && if part.is_box() { value(e).is_some() } else { invoke(e).is_some() } && self.is_own(e)
+        };
+        // Boxes are few, and some have more words behind their name. Of buttons there can be hundreds, so the app looks for the name itself.
+        if part.is_box() { return self.all(UIA_EditControlTypeId).ok()?.into_iter().find(|e| unsafe { e.CachedName() }.is_ok_and(|n| part.is_called(&n.to_string())) && is_right(e)); }
+        part.names().iter().find_map(|name| unsafe {
+            let r = &self.reader;
+            let kind = r.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0)).ok()?;
+            let found = self.window.FindAll(TreeScope_Descendants, &r.CreateAndCondition(&kind, &r.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from(*name))).ok()?).ok()?).ok()?;
+            (0..found.Length().ok()?).filter_map(|i| found.GetElement(i).ok()).find(is_right)
+        })
+    }
+}
+fn value(e: &IUIAutomationElement) -> Option<IUIAutomationValuePattern> { unsafe { e.GetCurrentPatternAs(UIA_ValuePatternId) }.ok() }
+fn invoke(e: &IUIAutomationElement) -> Option<IUIAutomationInvokePattern> { unsafe { e.GetCurrentPatternAs(UIA_InvokePatternId) }.ok() }
+
+impl Hands for Buttons {
+    fn path(&self) -> Option<String> {
+        self.all(UIA_DocumentControlTypeId).ok()?.iter().find_map(|d| {
+            let address = unsafe { value(d)?.CurrentValue() }.ok()?.to_string();
+            if !self.is_app(&address) { return None; }
+            let path = &address[address[8..].find('/')? + 8..];
+            Some(path[..path.find(['?', '#']).unwrap_or(path.len())].to_string())
+        })
+    }
+    fn has(&self, part: Part) -> bool { self.find(part).is_some() }
+    fn press(&self, part: Part) -> bool { self.find(part).and_then(|e| invoke(&e)).is_some_and(|p| unsafe { p.Invoke() }.is_ok()) }
+    fn write(&self, part: Part, words: &str) -> bool { self.find(part).and_then(|e| value(&e)).is_some_and(|p| unsafe { p.SetValue(&BSTR::from(words)) }.is_ok()) }
+    fn words(&self, part: Part) -> Option<String> { self.find(part).and_then(|e| value(&e)).and_then(|p| unsafe { p.CurrentValue() }.ok()).map(|b| b.to_string()) }
+    fn pause(&self, ms: u64) { std::thread::sleep(std::time::Duration::from_millis(ms)); }
 }

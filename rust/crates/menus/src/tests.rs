@@ -204,12 +204,24 @@ fn continue_with_new() {
 #[test]
 fn new_project() {
     let (mut s, mut f) = (MenuState::default(), facts());
-    assert!(has(Menu::Project, &s, &f, "Claude asks you before it makes anything there.") && has(Menu::Project, &s, &f, "Opens a new chat. Choose a folder and press Enter there."));
-    for (chip, note) in [("Yes", "Private at first. Each feature gets its own branch and goes into main when its tests pass."), ("No", "Stays on your PC."), ("Copy", "Copies the words. Paste them in a Claude project, where each task can have a thread."), ("Open chat", "Sends to: Holiday plan")] {
+    assert!(has(Menu::Project, &s, &f, "Claude asks you before it makes anything there.") && has(Menu::Project, &s, &f, "Makes a new project in Claude and starts its first chat with the prompt."));
+    for (chip, note) in [("Yes", "Private at first. Each feature gets its own branch and goes into main when its tests pass."), ("No", "Stays on your PC."), ("No", "Nothing picked, so the prompt says nothing about it."), ("Copy", "Copies the prompt, to paste it yourself."), ("Open chat", "Sends to: Holiday plan")] {
         assert_eq!(press(Menu::Project, &mut s, &f, chip), [E::Save, E::Redraw]);
         assert!(has(Menu::Project, &s, &f, note), "{note}");
     }
-    assert_eq!((s.choices.github.as_str(), s.choices.start.as_str()), ("No", "Open chat"));
+    assert_eq!((s.choices.github.as_str(), s.choices.start.as_str()), ("", "Open chat"));
+    // The default prompt can be read there, changed, and brought back. The choices are not in it.
+    let usual = overlay_model::PROJECT_PROMPT;
+    assert!(has(Menu::Project, &s, &f, usual) && has(Menu::Project, &s, &f, "Prompt, click in it to change it"));
+    s.act(A::Typed(Slot::ProjectPrompt, "Mine".into()), &f);
+    assert_eq!(s.act(A::Left(Slot::ProjectPrompt), &f), [E::Save]);
+    assert!(has(Menu::Project, &s, &f, "Mine") && has(Menu::Project, &s, &f, "Prompt, your own version") && !has(Menu::Project, &s, &f, usual));
+    s.act(A::Typed(Slot::ProjectName, "Shop".into()), &f);
+    assert_eq!(press(Menu::Project, &mut s, &f, "Reset"), [E::Save, E::Redraw]);
+    assert!(has(Menu::Project, &s, &f, usual) && s.choices.project_prompt.is_empty() && s.choices.project_name == "Shop", "only the prompt goes back");
+    s.act(A::Typed(Slot::ProjectPrompt, format!("{usual} ")), &f);
+    assert!(s.choices.project_prompt.is_empty(), "the default typed again is the default");
+    assert_eq!((A::ResetPrompt.menu(), Slot::of(overlay_ui::Id("project-prompt", 0))), (Some(Menu::Project), Slot::ProjectPrompt));
     s.act(A::Typed(Slot::Idea, "a shop".into()), &f);
     assert_eq!(s.closed(Menu::Project, &f), [E::Save], "kept when the menu closes");
     assert!(has(Menu::Project, &s, &f, "a shop"));
@@ -463,4 +475,37 @@ fn an_address_typed_for_real() {
     assert_eq!(h.s.act(a, &h.f), [E::AddPc("MY-PC".into()), E::Redraw]);
     h.redraw();
     assert!(!h.shown().contains(&"MY-PC".to_string()), "emptied, as in the C# version");
+}
+
+/// Several menus can be open at once, once they are dragged off their buttons.
+#[test]
+fn one_menu_leaves_the_boxes_of_another_alone() {
+    let (mut s, f) = (MenuState::default(), facts());
+    s.act(A::Typed(Slot::Link, "github.com/me".into()), &f);
+    s.act(A::Typed(Slot::Address, "MY-PC".into()), &f);
+    s.act(A::Typed(Slot::Count, "7".into()), &f);
+    let turn = s.turn;
+    press(Menu::New, &mut s, &f, "Long");
+    press(Menu::Settings, &mut s, &f, "Usage");
+    s.opened(Menu::Saves);
+    s.closed(Menu::Project, &f);
+    assert_eq!((s.link(&f), s.address_box.as_str(), s.count_box.as_deref(), s.typing, s.turn), ("github.com/me", "MY-PC", Some("7"), Some(Slot::Count), turn));
+    s.act(A::KeyTurned(1, true), &f);
+    s.closed(Menu::New, &f);
+    assert_eq!(s.picking, Some(1), "the box for keys still waits");
+    press(Menu::Walk, &mut s, &f, "Deep");
+    assert_eq!((s.count_box.as_deref(), s.link(&f)), (None, "github.com/me"));
+    press(Menu::Sync, &mut s, &f, "My PCs");
+    assert!(s.link_box.is_none() && s.address_box.is_empty());
+}
+
+#[test]
+fn every_menu_has_a_handle_or_a_cross() {
+    let all = [Menu::Walk, Menu::New, Menu::Project, Menu::Saves, Menu::Mine, Menu::Settings, Menu::Sync];
+    let (mut s, f) = (MenuState::default(), facts());
+    let crosses = |m, s: &MenuState| kinds(|e| e.on == Some(A::PutAway), &tree(m, s, &f));
+    for m in all { assert_eq!(crosses(m, &s), 0, "{m:?}"); }
+    s.torn = all.to_vec();
+    for m in all { assert_eq!(crosses(m, &s), 1, "{m:?}"); assert_eq!(tree(m, &s, &f).all().into_iter().filter_map(|e| e.on.as_ref()).filter_map(A::menu).find(|x| *x != m), None, "{m:?}: all it does is its own"); }
+    assert_eq!(words(Menu::Settings, &s, &f).iter().filter(|w| *w == "Settings").count(), 1);
 }

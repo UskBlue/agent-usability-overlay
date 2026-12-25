@@ -41,7 +41,7 @@ impl Desk for Pretend {
 struct Told(Arc<Mutex<Snapshot>>);
 impl Provider for Told { fn app(&self) -> App { App::Claude } fn read(&mut self, _: &[serde_json::Value]) -> Snapshot { self.0.lock().unwrap().clone() } }
 
-struct Rig { core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>> }
+struct Rig { core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>>, /** How the next new project ends, and those that were asked for. */ made: Arc<Mutex<(overlay_titlebar::project::Made, Vec<(u64, overlay_titlebar::project::NewProject)>)>> }
 impl Drop for Rig { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.dir); } }
 
 static N: AtomicU32 = AtomicU32::new(0);
@@ -63,7 +63,10 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
     let (zip, update) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(Ok(false))));
     let title = Rc::new(RefCell::new("Holiday plan - Claude".to_string()));
     let (o, b, z, u) = (opened.clone(), begun.clone(), zip.clone(), update.clone());
+    let made = Arc::new(Mutex::new((overlay_titlebar::project::Made::Started, vec![])));
+    let m = made.clone();
     let outside = Outside {
+        make_project: Arc::new(move |w, new| { let mut m = m.lock().unwrap(); m.1.push((w, new.clone())); m.0 }),
         app, paths: actions::Paths::below(&dir), reader: Box::new(Told(shot.clone())),
         open: Box::new(move |p| { o.borrow_mut().push(match p { Page::Web(l) => l.clone(), Page::Reveal(p) => format!("reveal {}", p.display()) }); true }),
         title: { let t = title.clone(); Box::new(move |_| t.borrow().clone()) }, is_in_front: Box::new(|_| true), is_shift: Box::new(|| false), watch: Box::new(|_| Box::new(|_| ())),
@@ -71,7 +74,7 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
         published: Arc::new(|| Ok("1".into())), update: Arc::new(move || u.lock().unwrap().clone()), can_update: true, bad_version: 0,
         hand_over: Box::new(move || { *b.borrow_mut() += 1; None }), stands: Box::new(|| ()), pcs: None, is_updated: false, tries: false,
     };
-    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update };
+    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update, made };
     r.tell(Event::Start);
     r.tell(Event::Window(Some(7)));
     r.look("Holiday plan");
@@ -291,38 +294,48 @@ fn marks_on_old_ideas() {
 
 #[test]
 fn a_new_project() {
+    use overlay_titlebar::project::{Made, PROJECTS_PAGE};
     let mut r = rig();
     let idea = |r: &Rig| (r.core.state.choices.idea.clone(), actions::Choices::new(&r.core.paths.choices()).idea);
-    // One click opens a new chat with the words in it, and nothing is written in the open chat's folder.
+    let end = |r: &mut Rig| { r.until("the project", |r| r.core.says.project != "Making it..."); let says = r.core.says.project.clone(); r.tick(4000); assert_eq!(r.core.says.project, ""); says };
+    // One click makes one in the app's own window, and writes nothing in the open chat's folder.
     r.click(Part::Middle, "bar project", Button::Left);
-    assert_eq!(r.core.says.project, "Press Enter there");
-    assert!(r.opened.borrow()[0].starts_with("claude://code/new?q=Start%20a%20new%20project") && !r.opened.borrow()[0].contains("&folder="));
-    assert_eq!(fs::read_dir(&r.folder).unwrap().count(), 1);
+    assert_eq!((r.core.says.project.as_str(), r.opened.borrow().as_slice()), ("Making it...", &[PROJECTS_PAGE.to_string()][..]));
+    assert!(crate::outside::may_open(PROJECTS_PAGE));
     r.tell(Event::Shortcut(9));
-    assert_eq!(r.opened.borrow().len(), 1, "not a second time while it still says something");
-    r.tick(4000);
-    assert_eq!(r.core.says.project, "");
-    // With an idea, from the menu; the next project starts without it.
+    assert_eq!(r.opened.borrow().len(), 1, "not a second one while it is being made");
+    assert_eq!(end(&mut r), "Project started");
+    {
+        let made = r.made.lock().unwrap();
+        assert!(made.1.len() == 1 && made.1[0].0 == 7 && made.1[0].1.name == "New project" && made.1[0].1.goal.is_empty() && made.1[0].1.prompt.starts_with(overlay_model::PROJECT_PROMPT));
+    }
+    assert_eq!((fs::read_dir(&r.folder).unwrap().count(), r.desk.copied.as_str()), (1, ""));
+    // Filled in under the arrow, with a prompt of the person's own. The next project starts without the name and what it is, but with that prompt.
     r.press(Menu::Project);
-    r.act(menus::MenuAction::Typed(menus::Slot::Idea, "a candle shop".into()));
+    r.act(menus::MenuAction::Typed(menus::Slot::Idea, "a candle shop ".into()));
+    r.act(menus::MenuAction::Typed(menus::Slot::ProjectName, "Candles".into()));
+    r.act(menus::MenuAction::Typed(menus::Slot::ProjectPrompt, "My way.".into()));
     r.choose("Yes");
     r.choose("Start new project");
-    assert_eq!((r.menu(), idea(&r)), (None, Default::default()));
-    assert!(r.opened.borrow()[1].contains("a%20candle%20shop") && r.opened.borrow()[1].contains("It%20goes%20on%20GitHub"));
-    r.tick(4000);
-    // Too long for a link.
-    r.press(Menu::Project);
-    r.act(menus::MenuAction::Typed(menus::Slot::Idea, "long ".repeat(200)));
-    r.tell(Event::Shortcut(9));
-    assert_eq!((r.core.says.project.as_str(), r.opened.borrow()[2].as_str(), idea(&r)), ("Copied, paste it there", "claude://code/new?q=", Default::default()));
-    assert!(r.desk.copied.contains("long long"));
-    r.tick(4000);
-    // Copied, for a project of Claude's own.
+    assert_eq!((r.menu(), end(&mut r)), (None, "Project started".into()));
+    { let made = &r.made.lock().unwrap().1[1].1; assert!(made.name == "Candles" && made.goal == "a candle shop" && made.prompt.starts_with("My way.\n") && made.prompt.contains("a candle shop") && made.prompt.contains("Put it on GitHub") && made.prompt.contains("project's instructions")); }
+    assert_eq!((idea(&r), r.core.state.choices.project_name.as_str(), r.core.state.choices.project_prompt.as_str()), (Default::default(), "", "My way."));
+    // When the app does not go along, the prompt is ready to paste, and what was filled in stays until there is a project.
+    for (made, says, left) in [(Made::No, "Copied, make it there", "a boat"), (Made::Unsure, "Copied, make it there", "a boat"), (Made::NoPrompt, "Copied, paste it there", "")] {
+        r.made.lock().unwrap().0 = made;
+        r.press(Menu::Project);
+        r.act(menus::MenuAction::Typed(menus::Slot::Idea, "a boat".into()));
+        r.choose("Start new project");
+        assert_eq!((end(&mut r).as_str(), idea(&r).0.as_str()), (says, left));
+        assert!(r.desk.copied.contains("a boat"));
+    }
+    // Copied, to paste it anywhere.
+    let before = r.opened.borrow().len();
     r.press(Menu::Project);
     r.choose("Copy");
     r.desk.copied.clear();
     r.choose("Start new project");
-    assert!(r.core.says.project == "Copied, paste it in" && r.desk.copied.starts_with("Start a new project") && r.opened.borrow().len() == 3);
+    assert!(r.core.says.project == "Copied, paste it in" && r.desk.copied.starts_with("My way.") && r.opened.borrow().len() == before);
     r.tick(4000);
     // To the open chat, and never to another one.
     r.chats(|c| c.can_take_own = true);
@@ -639,6 +652,170 @@ fn a_list_is_dragged_off_and_stays() {
         r.core.close_torn(Menu::Logistics, &mut r.desk);
         assert!(!r.desk.torn.iter().any(|t| t.0 == away));
     }
+}
+
+/// Drags the open menu off its button by its handle, and lets it go.
+fn drag_off(r: &mut Rig) -> Place {
+    let menu = r.menu().unwrap();
+    let (id, x) = (id_of(menu), r.desk.picture.w / 2);
+    let go = |r: &mut Rig, on, what| r.tell(Event::Mouse { on, what });
+    go(r, Place::Menu(id), Mouse::Move { x, y: 6 });
+    go(r, Place::Menu(id), Mouse::Down { x, y: 6, button: Button::Left, at: 1 });
+    go(r, Place::Menu(id), Mouse::Move { x: x + 40, y: 30 });
+    go(r, Place::Menu(id + TORN), Mouse::Up { x, y: 6, button: Button::Left, at: 2 });
+    assert!(r.menu().is_none() && r.core.is_torn(menu), "{menu:?} comes off");
+    Place::Menu(id + TORN)
+}
+fn torn(r: &Rig, menu: Menu) -> &Drawn<menus::MenuAction> { let Body::Menu(d) = &r.core.torn.iter().find(|s| s.menu == Some(menu)).unwrap().body else { panic!() }; d }
+fn says(r: &Rig, menu: Menu, w: &str) -> bool { words(torn(r, menu).view.tree()).contains(w) }
+/// A real click in the middle of something.
+fn hit(r: &mut Rig, on: Place, p: ui::Px) {
+    let (x, y, at) = ((p.l + p.r) / 2, (p.t + p.b) / 2, 1_000_000 * N.fetch_add(1, SeqCst));
+    for what in [Mouse::Move { x, y }, Mouse::Down { x, y, button: Button::Left, at }, Mouse::Up { x, y, button: Button::Left, at }] { r.tell(Event::Mouse { on, what }); }
+}
+/// Where what does this is, in a menu that was torn off.
+fn spot(r: &Rig, menu: Menu, action: &menus::MenuAction) -> ui::Px { torn(r, menu).view.rect_doing(action).unwrap_or_else(|| panic!("no {action:?}")) }
+fn field(r: &Rig, menu: Menu, name: &str) -> ui::Px { let v = &torn(r, menu).view; let id = v.tree().unwrap().all().iter().find_map(|e| match &e.kind { ui::Kind::Field(f) if f.id.0 == name => Some(f.id), _ => None }).unwrap(); v.rect_of(id).unwrap() }
+
+#[test]
+fn every_menu_is_dragged_off_and_stays() {
+    let mut r = rig();
+    for menu in MENUS { r.press(menu); drag_off(&mut r); }
+    assert_eq!((r.core.torn.len(), r.desk.torn.len()), (MENUS.len(), MENUS.len()), "all of them at once");
+    r.tell(Event::Shown(false));
+    r.tell(Event::Shown(true));
+    r.read();
+    assert_eq!(r.desk.torn.len(), MENUS.len(), "they stay without the app");
+    for menu in MENUS {
+        if matches!(menu, Menu::Usage | Menu::Logistics) { continue; }
+        // The cross, and then again with the button.
+        let p = spot(&r, menu, &menus::MenuAction::PutAway);
+        hit(&mut r, Place::Menu(id_of(menu) + TORN), p);
+        assert!(!r.core.is_torn(menu) && !r.core.state.torn.contains(&menu) && !r.desk.torn.iter().any(|t| t.0 == id_of(menu) + TORN), "{menu:?}: its cross puts it away");
+        r.press(menu);
+        assert_eq!(r.menu(), Some(menu));
+        drag_off(&mut r);
+        r.press(menu);
+        assert!(r.menu().is_none() && !r.core.is_torn(menu), "{menu:?}: its button puts it away");
+    }
+    r.click(Part::Right, ui::row_of(Menu::Usage, r.core.shown()).1, Button::Right);
+    let (id, y) = (CONTEXT, r.desk.picture.h - 3);
+    for what in [Mouse::Move { x: 9, y }, Mouse::Down { x: 9, y, button: Button::Left, at: 5 }, Mouse::Move { x: 90, y: 90 }] { r.tell(Event::Mouse { on: Place::Menu(id), what }); }
+    assert_eq!(r.desk.torn.len(), 2, "the menu of the right mouse button is no button's");
+}
+
+#[test]
+fn a_menu_that_was_dragged_off_works() {
+    let mut r = rig();
+    r.press(Menu::New);
+    let new = drag_off(&mut r);
+    r.press(Menu::Sync);
+    let sync = drag_off(&mut r);
+    // What is typed in one stays while another is used.
+    let p = field(&r, Menu::Sync, "link");
+    hit(&mut r, sync, p);
+    assert!(r.desk.is_typed, "it takes the keyboard");
+    r.tell(Event::Key { menu: id_of(Menu::Sync) + TORN, key: Key::Letter('A'), held: Held { ctrl: true, ..Default::default() } });
+    r.tell(Event::Text { menu: id_of(Menu::Sync) + TORN, text: "github.com/some".into() });
+    let p = spot(&r, Menu::New, &menus::MenuAction::Pick(menus::Pick::Detail, "Long".into()));
+    hit(&mut r, new, p);
+    assert_eq!(r.core.state.choices.detail, "Long");
+    assert!(says(&r, Menu::New, "Your last 60 requests"), "it shows what was picked");
+    r.press(Menu::Walk);
+    r.choose("Deep");
+    assert_eq!(r.core.state.link_box.as_ref().map(|l| l.1.as_str()), Some("github.com/some"), "half a link is still there");
+    // Enter in a box of many lines makes a line; Esc gives the keyboard back, and keeps the words.
+    let id = id_of(Menu::New) + TORN;
+    let p = field(&r, Menu::New, "new-extra");
+    hit(&mut r, new, p);
+    r.tell(Event::Text { menu: id, text: "in".into() });
+    r.tell(Event::Key { menu: id, key: Key::Enter, held: Held::default() });
+    assert!(r.desk.is_typed);
+    r.tell(Event::Text { menu: id, text: "Dutch".into() });
+    r.tell(Event::Key { menu: id, key: Key::Escape, held: Held::default() });
+    assert!(!r.desk.is_typed && r.core.is_torn(Menu::New));
+    let kept = actions::Choices::new(&r.core.paths.choices()).new_extra;
+    assert_eq!(kept.split_whitespace().collect::<Vec<_>>(), ["in", "Dutch"]);
+    // Its work starts, and it stays.
+    let p = spot(&r, Menu::New, &menus::MenuAction::StartNew);
+    hit(&mut r, new, p);
+    r.until("the note", |r| r.core.says.new == "Press Enter there");
+    assert!(r.core.is_torn(Menu::New));
+}
+
+#[test]
+fn a_menu_that_was_dragged_off_follows_the_chat() {
+    let mut r = rig();
+    let other = r.dir.join("projects").join("Garden");
+    fs::create_dir_all(&other).unwrap();
+    { let mut s = r.shot.lock().unwrap(); let mut c = s.chats[0].clone(); (c.id, c.title, c.folder) = ("def".into(), "Tulips".into(), Some(other.to_string_lossy().into_owned())); s.known.push(c.clone()); s.chats.push(c); }
+    r.read();
+    r.press(Menu::Saves);
+    let saves = drag_off(&mut r);
+    assert!(says(&r, Menu::Saves, "Save points: Shop"));
+    let p = spot(&r, Menu::Saves, &menus::MenuAction::MakeSave);
+    hit(&mut r, saves, p);
+    r.until("the save point", |r| r.core.says.save.starts_with("Saved"));
+    assert!(says(&r, Menu::Saves, "Put back"), "the new one shows by itself");
+    let file = SavePoint::list(&r.core.paths, &r.folder.to_string_lossy())[0].file.to_string_lossy().into_owned();
+    let back = menus::MenuAction::PutBack(file);
+    let p = spot(&r, Menu::Saves, &back);
+    hit(&mut r, saves, p);
+    assert!(says(&r, Menu::Saves, "Sure? Click again"));
+    r.look("Tulips");
+    assert!(says(&r, Menu::Saves, "Save points: Garden") && !says(&r, Menu::Saves, "Put back"), "{}", words(torn(&r, Menu::Saves).view.tree()));
+    r.look("Holiday plan");
+    assert!(says(&r, Menu::Saves, "Put back") && !says(&r, Menu::Saves, "Sure?"), "it asks again");
+}
+
+#[test]
+fn new_ideas_show_in_the_gallery_walk_that_was_dragged_off() {
+    let mut r = rig();
+    r.press(Menu::Walk);
+    drag_off(&mut r);
+    r.click(Part::Middle, "bar walk", Button::Left);
+    assert!(!says(&r, Menu::Walk, "Past ideas ("));
+    fs::write(r.walk().join("ideas.json"), r#"{"title":"T","ideas":[["One"],["Two"]]}"#).unwrap();
+    r.read();
+    assert!(says(&r, Menu::Walk, "Past ideas (2)"));
+}
+
+#[test]
+fn a_menu_that_was_dragged_off_never_holds_up_an_update() {
+    let mut r = rig();
+    r.press(Menu::Mine);
+    let mine = drag_off(&mut r);
+    assert!(!r.core.is_in_hand(true));
+    let p = spot(&r, Menu::Mine, &menus::MenuAction::OwnTab { is_keys: true });
+    hit(&mut r, mine, p);
+    let p = field(&r, Menu::Mine, "key");
+    hit(&mut r, mine, p);
+    assert!(r.desk.is_typed && r.desk.is_paused && r.core.is_in_hand(true), "but while something is typed in it, it does");
+    r.tell(Event::Key { menu: id_of(Menu::Mine) + TORN, key: Key::Letter('K'), held: Held { ctrl: true, alt: true, ..Default::default() } });
+    assert!(!r.desk.is_typed && !r.desk.is_paused && !r.core.is_in_hand(true));
+    assert_eq!(r.core.state.choices.keys.chosen[0], "Ctrl+Alt+K");
+    // At the end the words that are still being typed are kept.
+    r.press(Menu::Walk);
+    let walk = drag_off(&mut r);
+    let p = field(&r, Menu::Walk, "walk-extra");
+    hit(&mut r, walk, p);
+    r.tell(Event::Text { menu: id_of(Menu::Walk) + TORN, text: "only birds".into() });
+    r.tell(Event::Scale(1.5));
+    assert!(says(&r, Menu::Walk, "GalleryWalk") && r.core.is_in_hand(true), "another scaling changes nothing");
+    r.tell(Event::AppEnded);
+    assert!(r.desk.is_over);
+    assert_eq!(actions::Choices::new(&r.core.paths.choices()).walk_extra, "only birds");
+}
+
+#[test]
+fn what_went_wrong_shows_in_the_menu_that_was_dragged_off() {
+    let mut r = rig();
+    *r.update.lock().unwrap() = Err(Trouble::new("There is a newer version"));
+    r.press(Menu::Sync);
+    drag_off(&mut r);
+    r.click(Part::Left, "bar sync", Button::Left);
+    r.until("the answer", |r| r.core.says.sync == "Didn't work");
+    assert!(r.menu().is_none() && r.core.is_torn(Menu::Sync) && says(&r, Menu::Sync, "There is a newer version"));
 }
 
 #[test]

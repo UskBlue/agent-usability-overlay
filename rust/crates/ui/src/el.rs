@@ -228,6 +228,20 @@ pub fn ring<A>(percent: f32, color: Color, size: f32) -> El<A> { shape(Shape::Ri
 pub fn menu<A>(child: El<A>, width: f32, theme: &Theme) -> El<A> {
     boxed(child, Skin { back: theme.back, line: theme.line, edge: Edges::all(1.0), round: [10.0; 4], pad: Edges::new(14.0, 12.0, 14.0, 13.0), ..Skin::default() }).wide(width)
 }
+/// Puts the top on a `menu`. While it hangs under its button, a small handle: dragged by that, or by any place that does nothing, it stays open where it
+/// is let go. Then it has its name and a cross, which gives `away`.
+pub fn topped<A>(mut menu: El<A>, name: &str, away: Option<A>, theme: &Theme) -> El<A> {
+    let top = match away {
+        Some(away) => {
+            let cross = shape(Shape::Path { data: "M0,0 L8,8 M8,0 L0,8".into(), color: theme.dim, thick: 1.4, is_round: false }, 8.0, 8.0);
+            let cross = boxed(cross, Skin { over: Some(theme.raised), down: Some(theme.line), round: [6.0; 4], pad: Edges::all(6.0), ..Skin::default() }).margin(0.0, -4.0, -5.0, -2.0).tip("Close").on(away);
+            ends(strong(name, theme.dim, 11.0), cross).margin(0.0, 0.0, 0.0, 7.0)
+        }
+        None => boxed(room(0.0), Skin { back: theme.line, round: [1.5; 4], ..Skin::default() }).wide(34.0).high(3.0).across(Align::Middle).margin(0.0, -7.0, 0.0, 4.0),
+    };
+    if let Kind::Box(_, inside) = &mut menu.kind { let all = std::iter::once(top).chain(std::mem::take(inside)).collect(); inside.push(column(all)); }
+    menu
+}
 /// A row that lights up under the pointer. It reaches 7 past both sides, so the words in it stay in line with the others.
 pub fn clickable<A>(child: El<A>, theme: &Theme, tip: &str, action: A) -> El<A> {
     boxed(child, Skin { over: Some(theme.raised), down: Some(theme.line), round: [6.0; 4], pad: Edges::new(7.0, 3.0, 7.0, 3.0), ..Skin::default() }).margin(-7.0, 0.0, -7.0, 0.0).tip(tip).on(action)

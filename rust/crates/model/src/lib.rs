@@ -33,16 +33,14 @@ pub fn tokens(n: i64) -> String {
     if n < 1000 { n.to_string() } else if n < 999_500 { format!("{}k", (n as f64 / 1000.0).round_ties_even()) } else { format!("{:.1}M", (n as f64 / 100_000.0).round() / 10.0) }
 }
 
-/// What a new project is told, until the person writes their own. The choices of the menu are never in it: they are added when it is sent.
-pub const PROJECT_PROMPT: &str = "Start this project with me, and keep the work sorted from day one.
+/// The rules of a new project, until the person writes their own. Its first chat is asked to save them in the project's instructions, so they say
+/// how to work, not to begin. The choices of the menu are never in it: they are added when it is sent.
+pub const PROJECT_PROMPT: &str = "Keep the work in this project sorted from day one.
 
-- If I don't say below what I want to make, ask me that first.
+- If I haven't said what I want to make, ask me that first.
 - Each task gets its own thread, named after the task in a few words, so I can see what is being worked on. If you can't start threads, tell me when to open a new chat and what to name it, and list the tasks in TASKS.md: to do, doing, done.
 - Test each new feature before you call it done.
-- If the folder you work in holds something else already, ask me where this project goes.
-- Keep these rules in the project's instructions. If you can't change those, write them in AGENTS.md, with the line `@AGENTS.md` in CLAUDE.md, so new chats follow them too.
-
-Set this up, show me the tasks, then start on the first.";
+- If the folder you work in holds something else already, ask me where this project goes.";
 
 /// Words on one line: line ends and runs of spaces become one space.
 pub fn one_line(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ") }

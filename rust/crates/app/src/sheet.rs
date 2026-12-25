@@ -52,8 +52,11 @@ impl Sheet {
     pub fn draw(&mut self, text: &Text, now: Ms) -> Option<Pixels> { each!(&mut self.body, d => d.draw(text, now)) }
     pub fn next(&self, now: Ms) -> Option<Ms> { each!(&self.body, d => d.view.next(now)) }
     pub fn tip(&self, now: Ms) -> Option<ShownTip> { each!(&self.body, d => d.view.tip(now)) }
-    /// Whether it can be taken there, to drag it off its button. Only lists: the other menus belong to the chat that is open.
-    pub fn is_free(&self) -> bool { matches!(&self.body, Body::List(d) if d.view.is_free()) }
+    /// Whether it can be taken there, to drag it off its button.
+    pub fn is_free(&self) -> bool { self.menu.is_some() && each!(&self.body, d => d.view.is_free()) }
+    /// Whether something in it has the keyboard: a text field, or a box for keys.
+    pub fn has_focus(&self) -> bool { each!(&self.body, d => d.view.focused().is_some()) }
+    pub fn has_lines(&self) -> bool { each!(&self.body, d => d.view.has_lines()) }
     pub fn cursor(&self) -> Cursor { each!(&self.body, d => d.view.cursor()) }
     pub fn caret(&self) -> Option<Px> { each!(&self.body, d => d.view.caret()) }
     /// Cut, Copy and Paste are open in it.
