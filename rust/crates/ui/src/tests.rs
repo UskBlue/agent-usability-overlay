@@ -167,19 +167,25 @@ fn show_more() {
 fn bar_rows() {
     let mut b = Bar { ideas: "50".into(), own: vec![("Explain".into(), "\u{E82F}".into())], ..Default::default() };
     let tips = |b: &Bar, r: Row| b.row(r, false, &T).all().iter().filter_map(|e| e.tip.as_ref().map(|t| t.text.clone())).collect::<Vec<_>>();
-    assert_eq!(tips(&b, Row::Middle), ["GalleryWalk: 50 ideas. Opens a new chat", "Open a Code chat first", "Start a new project, with its work sorted from day one", "Open a Code chat first", "Explain", "My overlay buttons and keys"]);
+    assert_eq!(tips(&b, Row::Middle), ["GalleryWalk: 50 ideas. Opens a new chat", "Open a Code chat first", "Start a new project, with its work sorted from day one", "Open a Code chat first", "Open a Code chat first", "Explain", "My overlay buttons and keys"]);
     b.here = Some(Chat { can_take_prompts: true, ..chat("h", "Holiday plan") });
-    assert_eq!(tips(&b, Row::Middle)[..5], ["GalleryWalk: 50 ideas. Sends to: Holiday plan", "Continue \"Holiday plan\" in a new chat", "Start a new project, with its work sorted from day one", "Save a copy of this project", "Explain. Sends to: Holiday plan"]);
+    assert_eq!(tips(&b, Row::Middle)[..6], ["GalleryWalk: 50 ideas. Sends to: Holiday plan", "Continue \"Holiday plan\" in a new chat", "Start a new project, with its work sorted from day one", "Ask for a progress report. Sends to: Holiday plan", "Save a copy of this project", "Explain. Sends to: Holiday plan"]);
     assert_eq!(tips(&b, Row::Left), ["Get the latest version of the overlay", "Overlay settings"]);
     assert_eq!(b.row(Row::Middle, false, &T).click("Continue with New"), Some(BarAction::StartNew));
     assert_eq!(b.row(Row::Middle, false, &T).click("New project"), Some(BarAction::StartProject));
+    assert_eq!(b.row(Row::Middle, false, &T).click("Progress"), Some(BarAction::StartReport));
+    b.asks = "every 2 hours".into();
+    assert_eq!(tips(&b, Row::Middle)[3], "Ask for a progress report. Sends to: Holiday plan. Also asks by itself, every 2 hours");
+    assert_eq!(b.row(Row::Middle, false, &T).click("Progress"), Some(BarAction::StartReport));
+    b.asks = "every 2 hours".into();
+    assert_eq!(tips(&b, Row::Middle)[3], "Ask for a progress report. Sends to: Holiday plan. Also asks by itself, every 2 hours");
     assert!(words(&b.row(Row::Middle, true, &T)).iter().all(|w| !w.contains("Gallery")), "without words where there is no room");
     b.says.save = "Saving...".into();
     assert!(has(&words(&b.row(Row::Middle, false, &T)), "Saving...") && !has(&words(&b.row(Row::Left, false, &T)), "Saving..."));
     b.shown.save = false;
     assert!(has(&words(&b.row(Row::Left, false, &T)), "Saving..."), "a hidden button's words show at the dots");
     assert_eq!((row_of(Menu::Saves, b.shown), row_of(Menu::Walk, b.shown).0), ((Row::Left, anchor(Menu::Settings)), Row::Middle));
-    b.shown = Shown { sync: false, walk: false, new: false, project: false, save: false, own: false, logistics: false, usage: false };
+    b.shown = Shown { sync: false, walk: false, new: false, project: false, report: false, save: false, own: false, logistics: false, usage: false };
     assert!(b.row(Row::Right, false, &T).all().len() == 1 && b.row(Row::Middle, false, &T).all().len() == 1 && b.row(Row::Left, false, &T).click("nothing").is_none());
     b.open = Some(Menu::Settings);
     assert!(tips(&b, Row::Left).is_empty(), "no tip over an open menu");
