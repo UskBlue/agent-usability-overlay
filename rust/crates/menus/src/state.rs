@@ -25,9 +25,9 @@ pub const MODELS: [&str; 3] = ["Same", "Sonnet", "Haiku"];
 pub struct Help { pub count: String, pub model: String }
 pub const SIZES: [&str; 3] = ["Short", "Medium", "Long"];
 pub const ACTIONS: [&str; 3] = ["Just catch up", "Next step", "Keep going"];
-/// Whether a new project goes on GitHub, and where its first words go.
+/// Whether a new project goes on GitHub ("" when nothing is said about it), and where its prompt goes: a project of its own, made in the app.
 pub const GITHUBS: [&str; 3] = ["Ask me", "Yes", "No"];
-pub const STARTS: [&str; 3] = ["New chat", "Open chat", "Copy"];
+pub const STARTS: [&str; 3] = ["New project", "Open chat", "Copy"];
 /// What can be left out of the title bar, in the order it has there. The three dots always show, or nothing could be brought back.
 pub const PARTS: [&str; 8] = ["Sync", "GalleryWalk", "Continue with New", "New project", "Save point", "My overlay buttons", "Logistics", "Usage"];
 pub const KEY_ACTIONS: [&str; 10] = ["GalleryWalk", "Continue with New", "Save point", "Sync", "Logistics", "Usage", "My overlay button 1", "My overlay button 2", "My overlay button 3", "New project"];
@@ -129,8 +129,10 @@ pub struct Choices {
     pub agents: String,
     pub action: String,
     pub new_extra: String,
-    /// The new project: what it is, whether it goes on GitHub, and where its first words go.
+    /// The new project: what it is and is called, the person's own prompt (empty for the usual one), whether it goes on GitHub, and where the prompt goes.
     pub idea: String,
+    pub project_name: String,
+    pub project_prompt: String,
     pub github: String,
     pub start: String,
     pub own: Vec<OwnButton>,
@@ -145,7 +147,7 @@ impl Default for Choices {
         Choices {
             count: "50".into(), level: "Normal".into(), picked: vec!["Visual".into(), "Function".into()], walk_extra: String::new(), is_remembering: true,
             look: "Wall".into(), is_short: false, is_plain: false, has_colors: false, help: ["0", "0", "4"].map(|n| Help { count: n.into(), model: "Same".into() }),
-            detail: "Medium".into(), agents: "Short".into(), action: "Next step".into(), new_extra: String::new(), idea: String::new(), github: "Ask me".into(), start: "New chat".into(), own: vec![], keys: Keys::default(), hidden: vec![],
+            detail: "Medium".into(), agents: "Short".into(), action: "Next step".into(), new_extra: String::new(), idea: String::new(), project_name: String::new(), project_prompt: String::new(), github: "Ask me".into(), start: "New project".into(), own: vec![], keys: Keys::default(), hidden: vec![],
             is_auto_sync: true, touched_auto_sync: false,
         }
     }

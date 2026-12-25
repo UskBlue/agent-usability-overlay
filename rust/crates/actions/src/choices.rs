@@ -28,9 +28,9 @@ pub const MODELS: [&str; 3] = ["Same", "Sonnet", "Haiku"];
 pub struct Help { pub count: String, pub model: String }
 pub const SIZES: [&str; 3] = ["Short", "Medium", "Long"];
 pub const ACTIONS: [&str; 3] = ["Just catch up", "Next step", "Keep going"];
-/// Whether a new project goes on GitHub, and where its first words go.
+/// Whether a new project goes on GitHub ("" when nothing is said about it), and where its prompt goes: a project of its own, made in the app.
 pub const GITHUBS: [&str; 3] = ["Ask me", "Yes", "No"];
-pub const STARTS: [&str; 3] = ["New chat", "Open chat", "Copy"];
+pub const STARTS: [&str; 3] = ["New project", "Open chat", "Copy"];
 /// What can be left out of the title bar, in the order it has there. The three dots always show, or nothing could be brought back.
 pub const PARTS: [&str; 8] = ["Sync", "GalleryWalk", "Continue with New", "New project", "Save point", "My overlay buttons", "Logistics", "Usage"];
 pub const MOST_IDEAS: u32 = 200;
@@ -54,8 +54,11 @@ pub struct Choices {
     pub agents: String,
     pub action: String,
     pub new_extra: String,
-    /// What the new project is. Emptied once it was handed over.
+    /// What the new project is and is called. Emptied once it was handed over.
     pub idea: String,
+    pub project_name: String,
+    /// The person's own prompt for new projects; empty for the usual one.
+    pub project_prompt: String,
     pub github: String,
     pub start: String,
     pub own: Vec<OwnButton>,
@@ -85,7 +88,8 @@ impl Choices {
         let mut c = Choices {
             count: "50".into(), level: one_of(&map, "level", &LEVELS, "Normal"), walk_extra: str(&map, "walkExtra").into(), detail: one_of(&map, "detail", &SIZES, "Medium"),
             agents: one_of(&map, "agents", &SIZES, "Short"), action: one_of(&map, "action", &ACTIONS, "Next step"), new_extra: str(&map, "newExtra").into(),
-            idea: str(&map, "projectIdea").into(), github: one_of(&map, "projectGitHub", &GITHUBS, "Ask me"), start: one_of(&map, "projectStart", &STARTS, "New chat"),
+            idea: str(&map, "projectIdea").into(), project_name: str(&map, "projectName").into(), project_prompt: str(&map, "projectPrompt").into(),
+            github: if map.get("projectGitHub").and_then(Value::as_str) == Some("") { String::new() } else { one_of(&map, "projectGitHub", &GITHUBS, "Ask me") }, start: one_of(&map, "projectStart", &STARTS, "New project"),
             own: items(&map, "own").iter().take(OwnButton::MOST).filter(|r| !str(r, "name").is_empty() && !str(r, "text").is_empty())
                 .map(|r| OwnButton { name: str(r, "name").into(), icon: str(r, "icon").into(), text: str(r, "text").into() }).collect(),
             keys: Keys::of(&map), picked: STYLES.iter().filter(|s| picks("styles", s.0)).map(|s| s.0.into()).collect(),
@@ -105,7 +109,7 @@ impl Choices {
         let mut map = json!({
             "count": self.count, "level": self.level, "styles": self.picked, "walkExtra": self.walk_extra, "remember": self.is_remembering, "hidden": self.hidden,
             "detail": self.detail, "agents": self.agents, "action": self.action, "newExtra": self.new_extra,
-            "projectIdea": self.idea, "projectGitHub": self.github, "projectStart": self.start,
+            "projectIdea": self.idea, "projectName": self.project_name, "projectPrompt": self.project_prompt, "projectGitHub": self.github, "projectStart": self.start,
             "galleryLook": self.look, "galleryShort": self.is_short, "galleryPlain": self.is_plain, "galleryColors": self.has_colors,
             "helpers": LEVELS.iter().zip(&self.help).map(|(l, h)| (l.to_string(), json!({ "count": h.count, "model": h.model }))).collect::<serde_json::Map<_, _>>(),
             "own": self.own.iter().map(|o| json!({ "name": o.name, "icon": o.icon, "text": o.text })).collect::<Vec<_>>(), "keys": self.keys.json() });
@@ -162,10 +166,16 @@ mod tests {
         assert!(Choices::new(&p).count == "33" && ask::walk(&Choices::new(&p)).contains("at least 33 unique"));
         let mut kept = Choices::new(&p); kept.agents = "Long".into(); kept.detail = "Short".into(); kept.save();
         assert!(Choices::new(&p).agents == "Long" && Choices::new(&p).detail == "Short");
-        assert_eq!((kept.idea.as_str(), kept.github.as_str(), kept.start.as_str()), ("", "Ask me", "New chat"));
+        assert_eq!((kept.idea.as_str(), kept.github.as_str(), kept.start.as_str()), ("", "Ask me", "New project"));
         (kept.idea, kept.github, kept.start) = ("a \"shop\"".into(), "Yes".into(), "Copy".into()); kept.save();
         let kept = Choices::new(&p);
         assert_eq!((kept.idea.as_str(), kept.github.as_str(), kept.start.as_str()), ("a \"shop\"", "Yes", "Copy"));
+        let mut kept = kept; (kept.github, kept.project_prompt, kept.project_name) = (String::new(), "Mine\n\"too\"".into(), "Shop".into()); kept.save();
+        let kept = Choices::new(&p);
+        assert_eq!((kept.github.as_str(), kept.project_prompt.as_str(), kept.project_name.as_str()), ("", "Mine\n\"too\"", "Shop"), "nothing picked stays nothing");
+        fs::write(&p, r#"{"projectStart":"New chat","projectGitHub":7}"#).unwrap();
+        assert_eq!((Choices::new(&p).start.as_str(), Choices::new(&p).github.as_str()), ("New project", "Ask me"), "of version 27");
+        kept.save();
         let mut g = Choices::new(&p);
         assert_eq!((g.look.as_str(), g.is_short || g.is_plain || g.has_colors, g.help[2].count.as_str()), ("Wall", false, "4"), "new choices begin as it was");
         (g.look, g.is_plain, g.level) = ("Minimal".into(), true, "Deep".into()); g.help_mut().model = "Haiku".into(); g.save();

@@ -980,7 +980,7 @@ fn to_menus(c: &actions::Choices) -> menus::Choices {
     menus::Choices {
         count: c.count.clone(), level: c.level.clone(), picked: c.picked.clone(), walk_extra: c.walk_extra.clone(), is_remembering: c.is_remembering,
         look: c.look.clone(), is_short: c.is_short, is_plain: c.is_plain, has_colors: c.has_colors, help: c.help.clone().map(|h| menus::Help { count: h.count, model: h.model }), detail: c.detail.clone(), agents: c.agents.clone(), action: c.action.clone(), new_extra: c.new_extra.clone(),
-        idea: c.idea.clone(), github: c.github.clone(), start: c.start.clone(),
+        idea: c.idea.clone(), project_name: c.project_name.clone(), project_prompt: c.project_prompt.clone(), github: c.github.clone(), start: c.start.clone(),
         own: c.own.iter().map(|o| menus::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect(), keys: menus::Keys { chosen: std::array::from_fn(|i| c.keys.chosen(i).into()), ..Default::default() },
         hidden: c.hidden.clone(), is_auto_sync: c.is_auto_sync(), touched_auto_sync: false,
     }
@@ -990,7 +990,7 @@ fn from_menus(m: &menus::Choices, c: &mut actions::Choices) {
     (c.look, c.is_short, c.is_plain, c.has_colors) = (m.look.clone(), m.is_short, m.is_plain, m.has_colors);
     c.help = m.help.clone().map(|h| actions::choices::Help { count: h.count, model: h.model });
     (c.detail, c.agents, c.action, c.new_extra, c.hidden) = (m.detail.clone(), m.agents.clone(), m.action.clone(), m.new_extra.clone(), m.hidden.clone());
-    (c.idea, c.github, c.start) = (m.idea.clone(), m.github.clone(), m.start.clone());
+    (c.idea, c.project_name, c.project_prompt, c.github, c.start) = (m.idea.clone(), m.project_name.clone(), m.project_prompt.clone(), m.github.clone(), m.start.clone());
     c.own = m.own.iter().map(|o| actions::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect();
     for (i, k) in m.keys.chosen.iter().enumerate() { c.keys.set(i, k); }
     if m.touched_auto_sync { c.set_auto_sync(m.is_auto_sync); }

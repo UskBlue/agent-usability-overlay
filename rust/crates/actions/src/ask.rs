@@ -297,22 +297,35 @@ pub fn go_on(title: &str, is_setup: bool, c: &Choices) -> String {
     format!("Continue from my earlier chat \"{}\". First read {HANDOFF}{}{act}", clip(title, 80).replace('"', "'"), if is_setup { " and set up AGENTS.md and CLAUDE.md as it says. " } else { ". " })
 }
 
-/// What starts a new project: how the work is kept apart and in order. Short, as it has to fit in a link.
+/// What starts a new project: the person's own prompt or the usual one, and always what they picked in the menu, whatever the prompt says.
 pub fn project(c: &Choices) -> String {
+    let own = c.project_prompt.trim();
+    let mut s = if own.is_empty() { overlay_model::PROJECT_PROMPT } else { own }.to_string();
     let idea = c.idea.trim();
-    let mut s = "Start a new project with me, and keep the work sorted from day one.\n\n".to_string();
-    s += &if idea.is_empty() { "First ask me what I want to make.\n".to_string() } else { format!("What I want to make: {idea}\n") };
-    s += "\n- If this folder holds something else already, ask me where the project goes.\n";
-    s += match c.github.as_str() { "No" => "- No GitHub: it stays on this PC. Test each new feature before you call it done.\n", "Yes" => "- It goes on GitHub: ", _ => "- Ask me if it goes on GitHub. If so: " };
-    if c.github != "No" { s += "make a repository, private unless I say otherwise. Each feature gets its own branch from main, with tests. When all tests pass, merge it into main yourself. Ask me before each release.\n"; }
-    s += "- Each task gets its own thread, named after the task in a few words, so I can see what is being worked on. If you can't start threads here, tell me when to open a new chat and what to name it, and list the tasks in TASKS.md: to do, doing, done.\n";
-    s + "- Write these rules in AGENTS.md, with the line `@AGENTS.md` in CLAUDE.md, so new chats follow them too.\n\nSet this up, show me the tasks, then start on the first."
+    let github = match c.github.as_str() { "Yes" => "Put it on GitHub: ", "No" => "No GitHub: it stays on this PC.", "Ask me" => "Ask me if it goes on GitHub. If so: ", _ => "" };
+    if idea.is_empty() && github.is_empty() { return s; }
+    s += "\n\nWhat I picked for this project:";
+    if !idea.is_empty() { s += &format!("\n- What I want to make: {idea}"); }
+    if !github.is_empty() { s += "\n- "; s += github; }
+    if matches!(c.github.as_str(), "Yes" | "Ask me") { s += "make a repository, private unless I say otherwise. Each feature gets its own branch from main, with tests. When all tests pass, merge it into main yourself. Ask me before each release."; }
+    s
 }
 
-/// Windows takes no longer link.
-const LONGEST_LINK: usize = 2000;
-/// The link that starts a project in a new chat; None when the words are too long for one.
-pub fn project_chat(c: &Choices) -> Option<String> { Some(new_chat("", &project(c))).filter(|l| l.len() <= LONGEST_LINK) }
+/// What the project is called: the name that was typed, else the first words of what it is.
+pub fn project_name(c: &Choices) -> String {
+    let typed = overlay_model::one_line(&c.project_name);
+    if !typed.is_empty() { return cut(&typed, 100).trim_end().into(); }
+    let mut name = String::new();
+    for word in c.idea.split_whitespace() {
+        if name.chars().count() + word.chars().count() > 40 { break; }
+        if !name.is_empty() { name.push(' '); }
+        name += word;
+        if word.ends_with(['.', ',', ';', ':', '!', '?']) { break; }
+    }
+    let name = name.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+    let mut letters = name.chars();
+    match letters.next() { Some(first) => first.to_uppercase().chain(letters).collect(), None => "New project".into() }
+}
 
 /// The link that opens a new Code chat with these words ready to send. Windows takes only short links, so the words must be few.
 pub fn new_chat(folder: &str, words: &str) -> String {
@@ -424,20 +437,36 @@ mod tests {
     #[test]
     fn project_words() {
         let mut c = c();
-        for github in GITHUBS {
-            c.github = github.into(); c.idea = " \n".into();
-            let w = project(&c);
-            assert!(w.contains("First ask me what I want to make.") && w.contains("its own thread") && w.contains("TASKS.md") && w.contains("`@AGENTS.md`"), "{w}");
-            assert_eq!((w.contains("its own branch from main, with tests"), w.contains("merge it into main yourself"), w.contains("make a repository")), (github != "No", github != "No", github != "No"));
-            assert_eq!((w.contains("Ask me if it goes on GitHub"), w.contains("No GitHub")), (github == "Ask me", github == "No"));
-            c.idea = "a small web shop for my \"candles\", with a page for each one".into();
-            assert!(project(&c).contains("What I want to make: a small web shop") && !project(&c).contains("First ask me"));
-            let link = project_chat(&c).unwrap();
-            println!("{github}: {} letters in the link", link.len());
-            assert!(link.starts_with("claude://code/new?q=Start%20a%20new%20project") && !link.contains("&folder="), "the person picks the folder");
-            c.idea = "x".repeat(1500);
-            assert!(project_chat(&c).is_none() && project(&c).encode_utf16().count() < crate::courier::MOST_PROMPT);
+        for own in ["", "Do it my way."] {
+            c.project_prompt = own.into();
+            let start = if own.is_empty() { overlay_model::PROJECT_PROMPT } else { own };
+            for github in GITHUBS.iter().chain(&[""]) {
+                (c.github, c.idea) = (github.to_string(), " \n".into());
+                let w = project(&c);
+                assert!(w.starts_with(start) && !w.contains("What I want to make"), "{w}");
+                assert_eq!(w == start, github.is_empty(), "nothing picked adds nothing");
+                assert_eq!(w.contains("its own branch from main, with tests") && w.contains("make a repository"), ["Yes", "Ask me"].contains(github));
+                assert_eq!((w.contains("Ask me if it goes on GitHub"), w.contains("No GitHub")), (*github == "Ask me", *github == "No"));
+                c.idea = "a small web shop".into();
+                assert!(project(&c).starts_with(start) && project(&c).contains("\n- What I want to make: a small web shop"), "added whatever the prompt says");
+            }
         }
+        (c.project_prompt, c.idea, c.github) = ("p".repeat(1500), "i".repeat(1500), "Ask me".into());
+        assert!(project(&c).encode_utf16().count() < crate::courier::MOST_PROMPT);
+        for words in ["its own thread", "TASKS.md", "`@AGENTS.md`", "Test each new feature"] { assert!(overlay_model::PROJECT_PROMPT.contains(words)); }
+        assert!(overlay_model::PROJECT_PROMPT.encode_utf16().count() < 1500, "it fits in the box");
+    }
+
+    #[test]
+    fn project_names() {
+        let mut c = c();
+        for (idea, name) in [("", "New project"), (" \n", "New project"), ("a candle shop, with a page for each one", "A candle shop"), ("a page that shows me every plant I have and when to water it", "A page that shows me every plant I have"), ("...", "New project"), ("\u{e9}cole", "\u{c9}cole")] { c.idea = idea.into(); assert_eq!(project_name(&c), name); }
+        c.idea = "x".repeat(300);
+        assert_eq!(project_name(&c), "New project");
+        c.project_name = " My \n shop ".into();
+        assert_eq!(project_name(&c), "My shop");
+        c.project_name = "y".repeat(300);
+        assert_eq!(project_name(&c).len(), 100);
     }
 
     #[test]
