@@ -4,7 +4,7 @@ Words, sizes and order are taken from `Buttons.cs`, `Extras.cs` and `Pcs.cs`. "E
 
 | Menu | What | Done |
 |---|---|---|
-| GalleryWalk | Tabs New walk / Past ideas (n); 10 to 100 or a number of your own up to 200; level and its note; styles with tips, none means a surprise; words to add; Remember; Start; where it goes | yes |
+| GalleryWalk | Tabs New walk / Past ideas (n); 10 to 100 or a number of your own up to 200; level and its note; styles with tips, none means a surprise; words to add; Remember; Start; where it goes | yes. New here: gallery look, extras, and advanced settings with the helpers of each level |
 | Past ideas | Last walk first, count, numbers, "open gallery" or "show file" (effect), tip with the idea, scrolls at 330 | yes |
 | Continue with New | HANDOFF.md, AGENTS.md (or that it is there, with "Adds CLAUDE.md"), how much to do, their notes, focus, button, hint | yes |
 | New project | New, not in the C# version: what to make, GitHub, where it starts, their notes, button | yes |

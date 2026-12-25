@@ -61,7 +61,7 @@ fn walk(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     all.push(pick("Extras", extras.iter().map(|(name, is_on, tip)| chip(name, *is_on, theme, A::Pick(Pick::Extra, (*name).into())).quick_tip(*tip)).collect(), theme));
     all.push(text_box(Slot::WalkExtra.name(), "Add to the prompt", &c.walk_extra, 58.0, theme, told()));
     all.push(check("remember", c.is_remembering, "Remember ideas, so they don't come back", theme, A::Remember).high(15.0).gap(11.0));
-    all.push(clickable(text(if state.is_on_advanced { "Hide advanced settings" } else { "Advanced settings" }, BLUE, 11.0), theme, "", A::Advanced).gap(6.0));
+    all.push(clickable(text(if state.is_on_advanced { "Hide advanced settings" } else { "Advanced settings" }, BLUE, 11.0), theme, "", A::Advanced).margin(-7.0, 6.0, -7.0, 0.0));
     if state.is_on_advanced {
         let counts = HELPERS.iter().map(|n| chip(if *n == "0" { "None" } else { n }, help.count == *n, theme, A::Pick(Pick::Helpers, (*n).into()))).collect();
         all.push(pick(&format!("Helpers on {}", c.level), counts, theme));
