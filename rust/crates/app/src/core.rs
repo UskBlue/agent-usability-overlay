@@ -8,7 +8,7 @@ use overlay_net as net;
 use overlay_platform::{self as platform, Anchor, By, Desk, Edge, Event, MenuId, Mouse, Part, Pixels, Place, Shape, Size, Taken, TimerId, Waker};
 use overlay_setup::life::{Doing, Restart};
 use overlay_sync::{self as sync, GitSync};
-use overlay_titlebar::{Look, Recent, TargetApp};
+use overlay_titlebar::{project::{Made, NewProject, PROJECTS_PAGE}, Look, Recent, TargetApp};
 use overlay_ui::{self as ui, BarAction, Clock, Input, ListAction, Lists, Menu, Row, Shown, Text, Theme};
 use std::{collections::HashMap, panic::{catch_unwind, AssertUnwindSafe}, path::{Path, PathBuf}, sync::{mpsc, Arc}, thread, time::Duration};
 
@@ -51,7 +51,7 @@ pub struct Core {
     choices: actions::Choices, state: MenuState, lists: Lists, sync: Arc<GitSync>, courier: Courier,
     /** What earlier walks took, and for which chat and when that was read. */ walked: Found, walked_for: (Option<PathBuf>, Ms), read_walked: Arc<dyn Fn(Option<PathBuf>) -> Found + Send + Sync>,
     walks: Walks, /** Picks that no chat took yet: the walk they are from, and the words. */ waiting: Option<(picks::Walk, String)>, schedules: Schedules,
-    says: ui::Says, turns: [u32; 7], is_sending: bool, is_quitting: bool, is_alone: bool, is_replaced: bool, has_new: bool, wants_pcs: bool,
+    says: ui::Says, turns: [u32; 7], is_sending: bool, is_quitting: bool, is_alone: bool, make_project: MakeProject, is_replaced: bool, has_new: bool, wants_pcs: bool,
 
     text: Text, theme: Theme, scale: f32, strips: [Strip; 3], is_bar_old: bool,
     caps: actions::Caps, torn: Vec<Sheet>, /** Where a menu is held to drag it. */ grab: Option<(MenuId, i32, i32)>,
@@ -99,7 +99,7 @@ impl Core {
             can_update: o.can_update, bad_version: o.bad_version, hand_over: o.hand_over, stands: o.stands, pcs: o.pcs, is_updated: o.is_updated, tries: o.tries,
             ask_reader, is_reading: false, read_at: 0, shot: { let mut s = Snapshot::default(); (s.app, s.is_reading) = (o.app, true); s }, recent: Recent::default(), last_open: String::new(), names: None, window: None,
             state: MenuState { choices: to_menus(&choices), ..Default::default() }, choices, lists: Lists::default(), sync, paths,
-            says: ui::Says::default(), turns: [0; 7], is_sending: false, is_quitting: false, is_alone: false, is_replaced: false, has_new: false, wants_pcs: false,
+            says: ui::Says::default(), turns: [0; 7], is_sending: false, is_quitting: false, is_alone: false, make_project: o.make_project, is_replaced: false, has_new: false, wants_pcs: false,
             text: Text::new(), theme: Theme::DARK, scale: 1.0, strips: std::array::from_fn(|_| Strip::new(1.0)), is_bar_old: true,
             sheet: None, context: None, usage_view: None, hover: None, tip: None, cursor: ui::Cursor::Arrow, clicked_at: 0, last_down: None, later: HashMap::new(), next_later: FIRST_LATER,
         }
@@ -711,6 +711,7 @@ impl Core {
     /// A menu is open, or an overlay button is half made. The Sync menu itself does not count while it only tells how the update goes.
     /// One that was torn off can stay open for days, so it only counts while something is typed in it.
     fn is_in_hand(&self, with_sync: bool) -> bool {
+        if self.says.project == "Making it..." { return true; }
         self.state.has_draft() || self.torn.iter().any(Sheet::has_focus) || match self.sheet.as_ref().and_then(|s| s.menu) { None => false, Some(Menu::Sync) => with_sync || self.state.is_on_pcs || self.state.choice.is_some(), Some(_) => true }
     }
     fn is_front(&self) -> bool { (self.is_in_front)(self.window) }
@@ -848,19 +849,40 @@ impl Core {
         self.check_open();
         self.close(Menu::Project, desk);
         from_menus(&self.state.choices, &mut self.choices); // Also what is still being typed.
-        let text = ask::project(&self.choices);
+        let text = ask::project_start(&self.choices);
         let mut copy = |c: &mut Core, words: &str| { let is_fine = desk.copy(&text).is_ok(); c.say(Says::Project, if is_fine { words } else { DIDNT_WORK }, true, desk); is_fine };
         let is_begun = match self.choices.start.as_str() {
             "Copy" => copy(self, "Copied, paste it in"),
             "Open chat" => { let is_here = self.here().is_some(); self.send_own(text, Says::Project, desk); is_here }
-            _ => match ask::project_chat(&self.choices) {
-                Some(link) => { let is_open = (self.open)(&Page::Web(link)); self.say(Says::Project, if is_open { "Press Enter there" } else { DIDNT_WORK }, true, desk); is_open }
-                // Too long for a link: a new chat opens empty.
-                None => copy(self, "Copied, paste it there") && (self.open)(&Page::Web(ask::new_chat("", ""))),
-            },
+            _ => {
+                let Some(window) = self.window else { let words = self.no_chat(); self.say(Says::Project, words, true, desk); return };
+                if !(self.open)(&Page::Web(PROJECTS_PAGE.into())) { copy(self, "Copied, paste it in"); return; }
+                let (make, new) = (self.make_project.clone(), NewProject { name: ask::project_name(&self.choices), goal: self.choices.idea.trim().into(), rules: ask::project(&self.choices), line: ask::project_line(&self.choices), prompt: text });
+                self.say(Says::Project, "Making it...", false, desk);
+                self.work(move || Ok((make(window, &new), new)), |c, d, done| {
+                    let Ok((made, new)) = done else { c.say(Says::Project, DIDNT_WORK, true, d); return };
+                    if made == Made::Started { c.say(Says::Project, "Project started", true, d); } else {
+                        // The words are ready to paste, and what was filled in stays in the menu until a project is there.
+                        let is_copied = d.copy(&new.prompt).is_ok();
+                        c.say(Says::Project, match made { _ if !is_copied => DIDNT_WORK, Made::NoPrompt => "Copied, paste it there", _ => "Copied, make it there" }, true, d);
+                    }
+                    if matches!(made, Made::Started | Made::NoPrompt) { c.forget_project(&new.goal); }
+                });
+                return;
+            }
         };
         // The next project is another one.
-        if is_begun { self.state.choices.idea.clear(); from_menus(&self.state.choices, &mut self.choices); self.choices.save(); }
+        if is_begun { self.forget_project(&self.choices.idea.trim().to_string()); }
+    }
+    /// What was filled in for a project that is there now. Words typed since then are for the next one, and stay.
+    fn forget_project(&mut self, goal: &str) {
+        let c = &mut self.state.choices;
+        if c.idea.trim() != goal { return; }
+        c.idea.clear();
+        c.project_name.clear();
+        from_menus(&self.state.choices, &mut self.choices);
+        self.choices.save();
+        if self.is_drawing(Menu::Project) { self.redraw_menus(); }
     }
 
     // ---- Progress reports ----
@@ -1114,7 +1136,7 @@ fn to_menus(c: &actions::Choices) -> menus::Choices {
     menus::Choices {
         count: c.count.clone(), level: c.level.clone(), picked: c.picked.clone(), walk_extra: c.walk_extra.clone(), is_remembering: c.is_remembering,
         look: c.look.clone(), is_short: c.is_short, is_plain: c.is_plain, has_colors: c.has_colors, help: c.help.clone().map(|h| menus::Help { count: h.count, model: h.model }), detail: c.detail.clone(), agents: c.agents.clone(), action: c.action.clone(), new_extra: c.new_extra.clone(),
-        idea: c.idea.clone(), github: c.github.clone(), start: c.start.clone(),
+        idea: c.idea.clone(), project_name: c.project_name.clone(), project_prompt: c.project_prompt.clone(), github: c.github.clone(), start: c.start.clone(),
         own: c.own.iter().map(|o| menus::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect(), keys: menus::Keys { chosen: std::array::from_fn(|i| c.keys.chosen(i).into()), ..Default::default() },
         report: c.report.clone(), report_extra: c.report_extra.clone(), often: c.often.clone(), unit: c.unit.clone(), hidden: c.hidden.clone(), is_auto_sync: c.is_auto_sync(), touched_auto_sync: false,
     }
@@ -1124,7 +1146,7 @@ fn from_menus(m: &menus::Choices, c: &mut actions::Choices) {
     (c.look, c.is_short, c.is_plain, c.has_colors) = (m.look.clone(), m.is_short, m.is_plain, m.has_colors);
     c.help = m.help.clone().map(|h| actions::choices::Help { count: h.count, model: h.model });
     (c.detail, c.agents, c.action, c.new_extra, c.hidden) = (m.detail.clone(), m.agents.clone(), m.action.clone(), m.new_extra.clone(), m.hidden.clone());
-    (c.idea, c.github, c.start) = (m.idea.clone(), m.github.clone(), m.start.clone());
+    (c.idea, c.project_name, c.project_prompt, c.github, c.start) = (m.idea.clone(), m.project_name.clone(), m.project_prompt.clone(), m.github.clone(), m.start.clone());
     (c.report, c.report_extra, c.often, c.unit) = (m.report.clone(), m.report_extra.clone(), m.often.clone(), m.unit.clone());
     c.own = m.own.iter().map(|o| actions::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect();
     for (i, k) in m.keys.chosen.iter().enumerate() { c.keys.set(i, k); }

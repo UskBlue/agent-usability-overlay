@@ -2,8 +2,8 @@
 use overlay_actions::{menu::Page, Paths};
 use overlay_model::{App, Provider, Trouble};
 use overlay_net::{Link, Pcs};
-use overlay_titlebar::Look;
 use overlay_claude::walks::{Found, Walks};
+use overlay_titlebar::{project::{Made, NewProject}, Look};
 use std::{path::{Path, PathBuf}, sync::{Arc, Mutex}};
 
 pub type Read<T> = Arc<dyn Fn() -> Result<T, Trouble> + Send + Sync>;
@@ -11,6 +11,8 @@ pub type Download = Arc<dyn Fn(&overlay_sync::Repo) -> Result<Vec<u8>, Trouble> 
 /// What the title bar's reader is told: which window, or that something may have changed.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Watching { At(Option<u64>), Soon }
+/// Fills in the app's own form for a new project, in this window. Takes a while.
+pub type MakeProject = Arc<dyn Fn(u64, &NewProject) -> Made + Send + Sync>;
 pub type StartWatch = Box<dyn FnOnce(Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)>>;
 
 pub struct Outside {
@@ -25,6 +27,7 @@ pub struct Outside {
     /// Whether Shift is held down, for marking text with a click.
     pub is_shift: Box<dyn Fn() -> bool>,
     pub watch: StartWatch,
+    pub make_project: MakeProject,
     pub download: Download,
     /// The text on GitHub that tells the newest version.
     pub published: Read<String>,
@@ -65,13 +68,18 @@ pub fn real(app: App, paths: Paths) -> Outside {
     let bad_version = std::fs::read_to_string(folder.join(BAD)).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
     let to = folder.clone();
     Outside {
-        app, paths, reader, open: Box::new(open), title: Box::new(title), is_in_front: Box::new(is_in_front), is_shift: Box::new(is_shift), watch: Box::new(move |on_look| watch(app, on_look)),
+        app, paths, reader, open: Box::new(open), title: Box::new(title), is_in_front: Box::new(is_in_front), is_shift: Box::new(is_shift), watch: Box::new(move |on_look| watch(app, on_look)), make_project: Arc::new(make_project),
         download: Arc::new(|r| Repo { owner: r.owner.clone(), name: r.name.clone(), branch: r.branch.clone() }.download(&system())),
         published: Arc::new(|| update::read_published(&system())),
         update: Arc::new(move || update::run_if_newer(&to, &system())),
         can_update: !update::KEYS.is_empty(), bad_version, hand_over: Box::new(|| Some("Didn't work")), stands: Box::new(|| ()), walked: Arc::new(move |open| walks.lock().map(|mut w| w.find(&home, open.as_deref(), overlay_model::time::now())).unwrap_or_default()), pcs, is_updated: false, tries: false,
     }
 }
+
+#[cfg(windows)]
+fn make_project(window: u64, new: &NewProject) -> Made { overlay_titlebar::Buttons::new(window as isize, &overlay_titlebar::CLAUDE).map_or(Made::No, |b| overlay_titlebar::project::make(&b, new)) }
+#[cfg(not(windows))]
+fn make_project(_: u64, _: &NewProject) -> Made { Made::No }
 
 #[cfg(windows)]
 fn watch(app: App, on_look: Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)> {

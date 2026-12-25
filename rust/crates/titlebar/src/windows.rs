@@ -1,7 +1,7 @@
 //! Windows' own way to read a screen, UI Automation. Everything it gives is let go of when dropped.
-use crate::{Ask, Fail, Kid, Kind, Place, Screen, WindowId};
-use std::{cell::Cell, ffi::c_void, sync::OnceLock, time::Instant};
-use windows::{core::{Error, BSTR, HRESULT}, Win32::{Foundation::{HWND, RECT}, Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS},
+use crate::{project::{Hands, Part}, Ask, Fail, Kid, Kind, Place, Screen, WindowId};
+use std::{cell::{Cell, RefCell}, ffi::c_void, sync::OnceLock, time::Instant};
+use windows::{core::{Error, BSTR, HRESULT, VARIANT}, Win32::{Foundation::{HWND, RECT}, Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS},
     System::{Com::{CoCreateInstance, CoIncrementMTAUsage, CLSCTX_INPROC_SERVER}, SystemInformation::GetTickCount},
     UI::{Accessibility::*, HiDpi::{GetDpiForWindow, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE},
         Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO}, WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW}}}};
@@ -110,4 +110,111 @@ impl Screen for Uia {
         let value = unsafe { of.of.GetCurrentPropertyValue(UIA_ValueValuePropertyId) }.map_err(fail)?;
         Ok(BSTR::try_from(&value).map_or(String::new(), |b| b.to_string()))
     }
+}
+
+/// The folder of a file that was given to the app. It goes again some time later, as the app reads the file only once it needs it.
+/// It is always the same folder: should that fail, the next file takes the place of this one, so they never pile up.
+struct Lent(std::path::PathBuf);
+impl Drop for Lent {
+    fn drop(&mut self) {
+        let folder = std::mem::take(&mut self.0);
+        std::thread::spawn(move || for _ in 0..10 { std::thread::sleep(std::time::Duration::from_secs(15)); if std::fs::remove_dir_all(&folder).is_ok() || !folder.exists() { break; } });
+    }
+}
+
+/// The app's window, for `project::make`. To be made by the thread that uses it.
+pub struct Buttons { reader: IUIAutomation, id: WindowId, lent: RefCell<Option<Lent>>, /** What was found last, as looking through the whole window takes some 30 ms. */ known: RefCell<Vec<(Part, IUIAutomationElement)>>, page: RefCell<Option<IUIAutomationElement>>, window: IUIAutomationElement, app: &'static crate::TargetApp }
+impl Buttons {
+    pub fn new(window: WindowId, app: &'static crate::TargetApp) -> windows::core::Result<Buttons> {
+        let reader = Uia::new()?.reader;
+        Ok(Buttons { id: window, lent: RefCell::default(), known: RefCell::default(), page: RefCell::default(), window: unsafe { reader.ElementFromHandle(hwnd(window)) }?, reader, app })
+    }
+    fn all(&self, kind: UIA_CONTROLTYPE_ID) -> windows::core::Result<Vec<IUIAutomationElement>> {
+        unsafe {
+            let ask = self.reader.CreateCacheRequest()?;
+            ask.AddProperty(UIA_NamePropertyId)?;
+            let found = self.window.FindAllBuildCache(TreeScope_Descendants, &self.reader.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(kind.0))?, &ask)?;
+            (0..found.Length()?).map(|i| found.GetElement(i)).collect()
+        }
+    }
+    /// Whether it is on the app's own page. One of an artifact that shows beside it can have any name.
+    fn is_own(&self, e: &IUIAutomationElement) -> bool {
+        let up = || unsafe {
+            let (walker, mut at) = (self.reader.ControlViewWalker()?, e.clone());
+            for _ in 0..200 {
+                at = walker.GetParentElement(&at)?;
+                if at.CurrentControlType()? == UIA_DocumentControlTypeId { return Ok(value(&at).and_then(|v| v.CurrentValue().ok()).is_some_and(|a| self.is_app(&a.to_string()))); }
+            }
+            Ok::<bool, Error>(false)
+        };
+        up().unwrap_or(false)
+    }
+    fn is_app(&self, address: &str) -> bool { address.starts_with("https://") && self.app.is_own(address) }
+    /// The first one that can be used now. Another thing with the same name, such as a button that opens a list, cannot be pressed.
+    fn find(&self, part: Part) -> Option<IUIAutomationElement> {
+        // One that is gone from the page gives an error, or another name.
+        let known = self.known.borrow().iter().find(|k| k.0 == part).map(|k| k.1.clone());
+        if let Some(e) = known.filter(|e| unsafe { e.CurrentName().is_ok_and(|n| part.is_called(&n.to_string())) && e.CurrentIsEnabled().is_ok_and(|b| b.as_bool()) && e.CurrentBoundingRectangle().is_ok_and(|r| r.right > r.left) }) { return Some(e); }
+        let e = self.search(part);
+        let mut known = self.known.borrow_mut();
+        known.retain(|k| k.0 != part);
+        known.extend(e.clone().map(|e| (part, e)));
+        e
+    }
+    fn search(&self, part: Part) -> Option<IUIAutomationElement> {
+        let is_right = |e: &IUIAutomationElement| unsafe {
+            e.CurrentIsEnabled().is_ok_and(|b| b.as_bool()) && if part.is_box() { value(e).is_some() } else { invoke(e).is_some() } && self.is_own(e)
+        };
+        // Boxes are few, and some have more words behind their name. Of buttons there can be hundreds, so the app looks for the name itself.
+        if part.is_box() { return self.all(UIA_EditControlTypeId).ok()?.into_iter().find(|e| unsafe { e.CachedName() }.is_ok_and(|n| part.is_called(&n.to_string())) && is_right(e)); }
+        part.names().iter().find_map(|name| unsafe {
+            let r = &self.reader;
+            let kind = r.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0)).ok()?;
+            let found = self.window.FindAll(TreeScope_Descendants, &r.CreateAndCondition(&kind, &r.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from(*name))).ok()?).ok()?).ok()?;
+            (0..found.Length().ok()?).filter_map(|i| found.GetElement(i).ok()).find(is_right)
+        })
+    }
+}
+fn value(e: &IUIAutomationElement) -> Option<IUIAutomationValuePattern> { unsafe { e.GetCurrentPatternAs(UIA_ValuePatternId) }.ok() }
+fn invoke(e: &IUIAutomationElement) -> Option<IUIAutomationInvokePattern> { unsafe { e.GetCurrentPatternAs(UIA_InvokePatternId) }.ok() }
+
+impl Hands for Buttons {
+    fn path(&self) -> Option<String> {
+        let read = |d: &IUIAutomationElement| {
+            let address = unsafe { value(d)?.CurrentValue() }.ok()?.to_string();
+            if !self.is_app(&address) { return None; }
+            let path = &address[address[8..].find('/')? + 8..];
+            Some(path[..path.find(['?', '#']).unwrap_or(path.len())].to_string())
+        };
+        if let Some(path) = self.page.borrow().as_ref().and_then(read) { return Some(path); }
+        let (page, path) = self.all(UIA_DocumentControlTypeId).ok()?.into_iter().find_map(|d| read(&d).map(|p| (d, p)))?;
+        self.page.replace(Some(page));
+        Some(path)
+    }
+    fn is_titled(&self, name: &str) -> bool {
+        unsafe { self.reader.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from(format!("{name}, rename project")))).and_then(|c| self.window.FindFirst(TreeScope_Descendants, &c)) }.is_ok_and(|e| self.is_own(&e))
+    }
+    fn has(&self, part: Part) -> bool { self.find(part).is_some() }
+    fn press(&self, part: Part) -> bool { self.find(part).and_then(|e| invoke(&e)).is_some_and(|p| unsafe { p.Invoke() }.is_ok()) }
+    fn write(&self, part: Part, words: &str) -> bool { self.find(part).and_then(|e| value(&e)).is_some_and(|p| unsafe { p.SetValue(&BSTR::from(words)) }.is_ok()) }
+    fn words(&self, part: Part) -> Option<String> { self.find(part).and_then(|e| value(&e)).and_then(|p| unsafe { p.CurrentValue() }.ok()).map(|b| b.to_string()) }
+    fn attach(&self, name: &str, words: &str) -> bool {
+        let folder = Lent(std::env::temp_dir().join("overlay-new-project"));
+        let file = folder.0.join(name);
+        if std::fs::create_dir_all(&folder.0).and_then(|_| std::fs::write(&file, words)).is_err() { return false; }
+        self.lent.replace(Some(folder));
+        let place = || unsafe {
+            let named = self.reader.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from("Add context")))?;
+            let on = self.window.FindFirst(TreeScope_Descendants, &named).or_else(|e| self.find(Part::Name).ok_or(e))?;
+            let r = on.CurrentBoundingRectangle()?;
+            Ok::<_, Error>(((r.left + r.right) / 2, (r.top + r.bottom) / 2))
+        };
+        let shows = || unsafe {
+            let ask = self.reader.CreatePropertyConditionEx(UIA_NamePropertyId, &VARIANT::from(BSTR::from(name)), PropertyConditionFlags(PropertyConditionFlags_IgnoreCase.0 | PropertyConditionFlags_MatchSubstring.0))?;
+            self.window.FindFirst(TreeScope_Descendants, &ask)
+        };
+        let Ok(at) = place() else { return false };
+        crate::drag::file(&file, self.id, at) && (0..100).any(|_| shows().is_ok() || { self.pause(20); false })
+    }
+    fn pause(&self, ms: u64) { std::thread::sleep(std::time::Duration::from_millis(ms)); }
 }

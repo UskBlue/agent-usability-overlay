@@ -5,17 +5,17 @@ pub use overlay_ui::Menu;
 
 /// The boxes to type in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Slot { Count, WalkExtra, NewExtra, OwnName, OwnText, Link, Code, Address, Idea, PastFind, ReportExtra, Often }
+pub enum Slot { Count, WalkExtra, NewExtra, OwnName, OwnText, Link, Code, Address, Idea, ProjectName, ProjectPrompt, PastFind, ReportExtra, Often }
 
 impl Slot {
-    const ALL: [Slot; 12] = [Slot::Count, Slot::WalkExtra, Slot::NewExtra, Slot::OwnName, Slot::OwnText, Slot::Link, Slot::Code, Slot::Address, Slot::Idea, Slot::PastFind, Slot::ReportExtra, Slot::Often];
-    pub(crate) fn name(self) -> &'static str { ["count", "walk-extra", "new-extra", "own-name", "own-text", "link", "code", "address", "idea", "past-find", "report-extra", "often"][self as usize] }
+    const ALL: [Slot; 14] = [Slot::Count, Slot::WalkExtra, Slot::NewExtra, Slot::OwnName, Slot::OwnText, Slot::Link, Slot::Code, Slot::Address, Slot::Idea, Slot::ProjectName, Slot::ProjectPrompt, Slot::PastFind, Slot::ReportExtra, Slot::Often];
+    pub(crate) fn name(self) -> &'static str { ["count", "walk-extra", "new-extra", "own-name", "own-text", "link", "code", "address", "idea", "project-name", "project-prompt", "past-find", "report-extra", "often"][self as usize] }
     pub(crate) fn of(id: Id) -> Slot { Slot::ALL.into_iter().find(|s| s.name() == id.0).unwrap_or(Slot::Address) }
     pub fn menu(self) -> Menu {
         match self {
             Slot::Count | Slot::WalkExtra | Slot::PastFind => Menu::Walk,
             Slot::NewExtra => Menu::New,
-            Slot::Idea => Menu::Project,
+            Slot::Idea | Slot::ProjectName | Slot::ProjectPrompt => Menu::Project,
             Slot::ReportExtra | Slot::Often => Menu::Report,
             Slot::OwnName | Slot::OwnText => Menu::Mine,
             Slot::Link | Slot::Code | Slot::Address => Menu::Sync,
@@ -47,6 +47,8 @@ pub enum MenuAction {
     OpenPage { page: String, folder: String },
     StartNew,
     StartProject,
+    /// The usual prompt for new projects again.
+    ResetPrompt,
     AskReport,
     /// Asks the open chat again and again, as often as was picked.
     StartAsking,
@@ -96,7 +98,7 @@ impl MenuAction {
         Some(match self {
             A::Typed(slot, _) | A::Left(slot) => slot.menu(),
             A::Pick(Pick::Detail | Pick::Agents | Pick::Action, _) | A::StartNew => Menu::New,
-            A::Pick(Pick::GitHub | Pick::Start, _) | A::StartProject => Menu::Project,
+            A::Pick(Pick::GitHub | Pick::Start, _) | A::StartProject | A::ResetPrompt => Menu::Project,
             A::Pick(Pick::Report | Pick::Unit, _) | A::AskReport | A::StartAsking | A::StopAsking(_) => Menu::Report,
             A::PutBack(_) | A::MakeSave => Menu::Saves,
             A::SyncTab { .. } | A::OpenIssues | A::Update | A::AutoSync | A::ChooseParts(_) | A::TakeAll(_) | A::SyncNow(_) | A::TurnPart(_) | A::TakeParts { .. } | A::CancelParts
@@ -308,6 +310,8 @@ impl MenuState {
                 Slot::PastFind => { self.past_find = text; out.push(E::Redraw); }
                 Slot::NewExtra => c.new_extra = text,
                 Slot::Idea => c.idea = text,
+                Slot::ProjectName => c.project_name = text,
+                Slot::ProjectPrompt => c.project_prompt = if text.trim() == overlay_model::PROJECT_PROMPT { String::new() } else { text },
                 Slot::ReportExtra => c.report_extra = text,
                 Slot::Often => { self.often_box = Some(if text.is_empty() || c.set_often(&text) { text } else { String::new() }); out.push(E::Redraw); }
                 Slot::OwnName => if let Some(e) = &mut self.editing { e.draft.name = text },
@@ -319,7 +323,7 @@ impl MenuState {
             A::Left(field) => match field {
                 Slot::Count => { self.count_box = None; out.extend([E::Save, E::Redraw]); }
                 Slot::Often => { self.often_box = None; out.extend([E::Save, E::Redraw]); }
-                Slot::WalkExtra | Slot::NewExtra | Slot::Idea | Slot::ReportExtra => out.push(E::Save),
+                Slot::WalkExtra | Slot::NewExtra | Slot::Idea | Slot::ProjectName | Slot::ProjectPrompt | Slot::ReportExtra => out.push(E::Save),
                 Slot::Link => self.keep_link(facts, &mut out),
                 Slot::Code => self.keep_code(&mut out),
                 _ => {}
@@ -340,7 +344,7 @@ impl MenuState {
                     Pick::Detail => c.detail = v,
                     Pick::Agents => c.agents = v,
                     Pick::Action => c.action = v,
-                    Pick::GitHub => c.github = v,
+                    Pick::GitHub => c.github = if c.github == v { String::new() } else { v }, // A second click takes it away.
                     Pick::Start => c.start = v,
                     Pick::Report => c.report = v,
                     Pick::Unit => c.unit = v,
@@ -353,6 +357,7 @@ impl MenuState {
             A::SendPicks => out.push(E::SendPicks),
             A::StartNew => out.extend([E::Save, E::New]),
             A::StartProject => out.extend([E::Save, E::Project]),
+            A::ResetPrompt => { c.project_prompt.clear(); self.done(&mut out); }
             A::AskReport => out.extend([E::Save, E::Report]),
             A::StartAsking => { let every = c.every(); out.extend([E::Save, E::StartAsking(every)]); self.redraw(&mut out); }
             A::StopAsking(chat) => { out.push(E::StopAsking(chat)); self.redraw(&mut out); }

@@ -311,7 +311,7 @@ pub fn key_box<A>(id: impl Into<Id>, shown: &str, theme: &Theme, keyed: Keyed<A>
     e.cursor = Cursor::Hand;
     e
 }
-impl<A> El<A> { fn lines(mut self, most: usize) -> Self { if let Kind::Field(f) = &mut self.kind { f.has_lines = true; f.most = most; } self } }
+impl<A> El<A> { pub fn lines(mut self, most: usize) -> Self { if let Kind::Field(f) = &mut self.kind { f.has_lines = true; f.most = most; } self } }
 
 /// The part of a two-part button that acts at once. Leave the words empty where there is no room.
 pub fn main_part<A>(icon: El<A>, words: &str, theme: &Theme) -> El<A> {

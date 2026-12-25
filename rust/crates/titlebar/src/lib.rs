@@ -1,7 +1,10 @@
 //! Looks at the top strip of the app's window through the system's accessibility feature, the one screen readers use: where the app's own
 //! icons are, and which chat is on screen. It reads the names of panes and the places of icons there, not the messages, and keeps nothing.
 //! See TITLEBAR.md.
+#[cfg(windows)]
+mod drag;
 mod look;
+pub mod project;
 mod recent;
 mod screen;
 mod span;
@@ -17,4 +20,4 @@ pub use span::Span;
 pub use target::{NameFrom, Target, TargetApp, ANTIGRAVITY, CLAUDE};
 pub use watch::{most, pause, Next, Rounds, Watch};
 #[cfg(windows)]
-pub use crate::windows::{Element, Uia};
+pub use crate::windows::{Buttons, Element, Uia};
