@@ -170,7 +170,7 @@ fn project(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
             _ => "Nothing picked, so the prompt says nothing about it.".into(),
         }, theme.dim).gap(4.0),
         ends(dim(if c.project_prompt.is_empty() { "Prompt, click in it to change it" } else { "Prompt, your own version" }, theme).down(Align::Middle), small("Reset", BLUE, A::ResetPrompt).tip("Brings the default prompt back")).gap(9.0),
-        field(Slot::ProjectPrompt.name(), prompt, theme, told()).lines(1500).high(150.0).margin(0.0, 3.0, 0.0, 0.0),
+        field(Slot::ProjectPrompt.name(), prompt, theme, told()).lines(1500).high(194.0).margin(0.0, 3.0, 0.0, 0.0),
         wrapped("What you fill in and pick above is always added to it.", theme.dim).gap(4.0),
         chips("Where it goes", &STARTS, &c.start, theme, Pick::Start),
         wrapped(match (c.start.as_str(), &facts.here) {
