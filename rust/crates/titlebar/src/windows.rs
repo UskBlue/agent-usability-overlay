@@ -191,6 +191,9 @@ impl Hands for Buttons {
         self.page.replace(Some(page));
         Some(path)
     }
+    fn is_titled(&self, name: &str) -> bool {
+        unsafe { self.reader.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from(format!("{name}, rename project")))).and_then(|c| self.window.FindFirst(TreeScope_Descendants, &c)) }.is_ok_and(|e| self.is_own(&e))
+    }
     fn has(&self, part: Part) -> bool { self.find(part).is_some() }
     fn press(&self, part: Part) -> bool { self.find(part).and_then(|e| invoke(&e)).is_some_and(|p| unsafe { p.Invoke() }.is_ok()) }
     fn write(&self, part: Part, words: &str) -> bool { self.find(part).and_then(|e| value(&e)).is_some_and(|p| unsafe { p.SetValue(&BSTR::from(words)) }.is_ok()) }

@@ -43,6 +43,8 @@ impl Part {
 pub trait Hands {
     /// The path of the page that shows, such as "/epitaxy/project/x".
     fn path(&self) -> Option<String>;
+    /// Whether the page of a project with this name shows.
+    fn is_titled(&self, name: &str) -> bool;
     fn has(&self, part: Part) -> bool;
     fn press(&self, part: Part) -> bool;
     fn write(&self, part: Part, words: &str) -> bool;
@@ -80,7 +82,7 @@ pub fn make(h: &dyn Hands, new: &NewProject) -> Made {
     if !h.words(Part::Name).is_some_and(|w| same(&w, &new.name)) || !is_there() { return Made::No; }
     if !wait(h, 8000, || h.press(Part::Create)) { return Made::No; }
     if !wait(h, 60_000, || h.path().is_some_and(|p| is_project(&p)) && !h.has(Part::Name)) { return Made::Unsure; }
-    begin(h, if has_rules { &new.line } else { &new.prompt })
+    begin(h, &new.name, if has_rules { &new.line } else { &new.prompt })
 }
 
 /// While the app still makes the project, its address has another id. When the ids of the app begin with something else one day, it counts after this many looks at the same one.
@@ -88,14 +90,15 @@ const REAL: &str = "/project/chan_";
 const STILL: u32 = 200;
 
 /// The first message, on the page of a project that was just made.
-fn begin(h: &dyn Hands, words: &str) -> Made {
+fn begin(h: &dyn Hands, name: &str, words: &str) -> Made {
     // The address can change once more while the app opens it.
     let mut last = None;
     let mut still = 0;
     if !wait(h, 15_000, || { let p = h.path().filter(|p| is_project(p)); still = if p.is_some() && p == last { still + 1 } else { 0 }; last = p; (still >= STILL || last.as_ref().is_some_and(|p| p.contains(REAL))) && h.has(Part::Prompt) }) { return Made::NoPrompt; }
     let home = last;
     // Should the person go elsewhere meanwhile, nothing is typed there.
-    let is_home = || h.path() == home;
+    // The address can still get another end, so the name on the page counts as well.
+    let is_home = || h.path().is_some_and(|p| Some(&p) == home.as_ref() || is_project(&p) && h.is_titled(name));
     if h.words(Part::Prompt).is_some_and(|w| w.trim().len() > 60) { return Made::NoPrompt; }
     if !fill(h, Part::Prompt, words) || !is_home() { return Made::NoPrompt; }
     if !wait(h, 5000, || is_home() && h.press(Part::Send)) { return Made::NoPrompt; }
@@ -121,6 +124,7 @@ mod tests {
     }
     impl Hands for App {
         fn path(&self) -> Option<String> { (self.breaks != "page").then(|| self.path.borrow().clone()) }
+        fn is_titled(&self, name: &str) -> bool { name == "Shop" && self.path.borrow().starts_with("/epitaxy/project/chan_abc") }
         fn has(&self, p: Part) -> bool {
             self.time.get() > self.slow * STEP && match p {
                 Part::NewButton => self.breaks != "button", Part::Name => self.form.get() && self.breaks != "form", Part::Goal => self.form.get() && self.breaks != "goal",
@@ -141,6 +145,7 @@ mod tests {
             if !self.has(p) || self.breaks == "writing" { return false; }
             // The box of a chat gives its lines back in another way.
             *self.cell(p).borrow_mut() = if p == Part::Prompt { words.replace("\n\n", "\n") } else { words.into() };
+            if self.breaks == "end" && p == Part::Prompt { *self.path.borrow_mut() = "/epitaxy/project/chan_abc/more".into(); }
             if self.breaks == "leaves" && p == Part::Prompt { *self.path.borrow_mut() = "/epitaxy/project/other".into(); }
             true
         }
@@ -156,7 +161,7 @@ mod tests {
 
     #[test]
     fn a_project_is_made_and_told() {
-        for breaks in ["", "goal", "address", "id", "file"] {
+        for breaks in ["", "goal", "address", "id", "end", "file"] {
             let app = App::at(breaks);
             assert_eq!((make(&app, &new()), app.made.get(), app.sent.take()), (Made::Started, 1, if breaks == "file" { vec!["the prompt\n- two".to_string()] } else { vec!["Project rules.md: the rules".into(), "begin".into()] }), "{breaks}");
             assert_eq!((app.name.take(), app.goal.take()), ("Shop".into(), if breaks == "goal" { "" } else { "a shop" }.into()));

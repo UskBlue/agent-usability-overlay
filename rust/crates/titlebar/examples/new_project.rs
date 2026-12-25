@@ -11,6 +11,7 @@ fn main() {
     impl Told { fn tell(&self, s: String) { if *self.2.borrow() != s { println!("{:6} ms  {s}", self.1.elapsed().as_millis()); *self.2.borrow_mut() = s; } } }
     impl Hands for Told {
         fn path(&self) -> Option<String> { let p = self.0.path(); self.tell(format!("path of {:?} letters, {:?}", p.as_ref().map(|p| p.len()), p.as_ref().and_then(|p| p.split("/project/").next()))); p }
+        fn is_titled(&self, n: &str) -> bool { let b = self.0.is_titled(n); self.tell(format!("titled {b}")); b }
         fn has(&self, p: Part) -> bool { let b = self.0.has(p); self.tell(format!("has {p:?} {b}")); b }
         fn press(&self, p: Part) -> bool { let b = self.0.press(p); self.tell(format!("press {p:?} {b}")); b }
         fn write(&self, p: Part, w: &str) -> bool { let b = self.0.write(p, w); self.tell(format!("write {p:?} {b}")); b }
