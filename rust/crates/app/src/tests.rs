@@ -5,7 +5,7 @@ use overlay_platform::{Button, Combo, Cursor, Face, Held, Key, Rect};
 use std::{cell::RefCell, collections::VecDeque, fs, io::Write, rc::Rc, sync::{atomic::{AtomicU32, Ordering::SeqCst}, Mutex}, time::Instant};
 
 #[derive(Default)]
-struct Pretend { faces: [Face; 3], out: VecDeque<Event>, open: Option<MenuId>, torn: Vec<(MenuId, i32, i32)>, is_typed: bool, picture: Size, timers: HashMap<TimerId, u64>, copied: String, /** What another program copied. */ pasteboard: Option<String>, combos: Vec<Option<Combo>>, is_paused: bool, is_over: bool, is_held: bool, tip: bool, is_tight: bool, is_hidden: bool }
+struct Pretend { faces: [Face; 3], out: VecDeque<Event>, open: Option<MenuId>, torn: Vec<(MenuId, i32, i32)>, is_typed: bool, picture: Size, timers: HashMap<TimerId, u64>, copied: String, /** What another program copied. */ pasteboard: Option<String>, combos: Vec<Option<Combo>>, is_paused: bool, is_over: bool, is_held: bool, tip: bool, is_tight: bool, is_hidden: bool, is_watching: bool }
 impl Desk for Pretend {
     fn scale(&self) -> f64 { 1.0 }
     fn is_shown(&self) -> bool { !self.is_hidden }
@@ -31,6 +31,8 @@ impl Desk for Pretend {
     fn hold_log_off(&mut self, h: bool) { self.is_held = h; }
     fn copy(&mut self, t: &str) -> Result<(), Trouble> { self.copied = t.into(); Ok(()) }
     fn paste(&mut self) -> Option<String> { self.pasteboard.clone() }
+    fn watch_copies(&mut self, is_on: bool) { self.is_watching = is_on; }
+    fn peek(&mut self, start: &str, most: usize) -> Option<String> { self.pasteboard.clone().filter(|t| t.starts_with(start) && t.len() <= most) }
     fn is_dark(&self) -> bool { true }
     fn can_move(&self) -> bool { false }
     fn quit(&mut self) { self.is_over = true; }
@@ -188,6 +190,103 @@ fn walk_and_new_chat() {
     assert!(opened.len() == 2 && opened.iter().all(|l| l.starts_with("claude://code/new?q=")), "{opened:?}");
     r.click(Part::Middle, "bar walk", Button::Left);
     assert_eq!(r.opened.borrow().len(), 2, "not a second time while it still says something");
+}
+
+/// The settings that the page of the only walk got.
+fn page_settings(r: &Rig) -> serde_json::Value { let page = fs::read_to_string(r.walk().join("index.html")).unwrap(); serde_json::from_str(page.split("id=\"settings\">").nth(1).unwrap().split("</script>").next().unwrap()).unwrap() }
+fn picked(r: &mut Rig, code: &str, id: &str) { r.desk.pasteboard = Some(format!("GalleryWalk picks {code}\n{{\"id\":\"{id}\",\"title\":\"T\",\"build\":[{{\"n\":1,\"name\":\"One\",\"go\":1}}]}}")); r.tell(Event::Copied); }
+/// Answers like the mod does, or lets the wait run out.
+fn mod_answers(r: &mut Rig, takes: bool) {
+    let request: serde_json::Value = serde_json::from_str(&fs::read_to_string(r.dir.join("home/.claude/usage-button/request.json")).unwrap()).unwrap();
+    let store = r.dir.join("home/.claude/plugins/store");
+    fs::create_dir_all(&store).unwrap();
+    if takes { fs::write(store.join("usage-button-feed_x.json"), format!("{{\"taken\":\"{}\"}}", request["number"].as_str().unwrap())).unwrap(); }
+    for _ in 0..14 { if r.core.is_sending { r.tick(1000); } }
+    assert!(!r.core.is_sending);
+}
+
+#[test]
+fn picks_go_to_the_chat_of_the_walk() {
+    let mut r = rig();
+    assert!(!r.desk.is_watching, "nothing to look for yet");
+    r.chats(|c| c.can_take_prompts = true);
+    r.read();
+    r.look("Holiday plan");
+    r.click(Part::Middle, "bar walk", Button::Left);
+    assert!(!r.desk.is_watching, "the walk has not begun");
+    mod_answers(&mut r, true);
+    assert_eq!((r.core.says.walk.as_str(), r.desk.is_watching), ("Sent to Claude", true));
+    let set = page_settings(&r);
+    let code = set["code"].as_str().unwrap().to_string();
+    assert_eq!(code.len(), 20);
+    assert!(!fs::read_to_string(r.dir.join("home/.claude/usage-button/request.json")).unwrap_or_default().contains(&code));
+    r.tick(4000);
+
+    r.desk.copied.clear();
+    r.desk.pasteboard = Some("my password".into());
+    r.tell(Event::Copied);
+    picked(&mut r, "ABCDEFGHJKMNPQRSTUVW", "abcdefgh1");
+    assert!(r.core.says.walk.is_empty() && r.desk.copied.is_empty() && !r.core.is_sending, "not from a walk");
+
+    // Another chat is on screen by then.
+    r.look("Something else");
+    picked(&mut r, &code, "abcdefgh1");
+    assert_eq!(r.core.says.walk, "Sending picks...");
+    let request = fs::read_to_string(r.dir.join("home/.claude/usage-button/request.json")).unwrap();
+    assert!(request.contains("\"chat\":\"abc\"") && request.contains("GalleryWalk: my picks") && !request.contains(&code), "{request}");
+    assert!(r.desk.copied.starts_with("GalleryWalk: my picks") && !r.desk.copied.contains(&code));
+    mod_answers(&mut r, true);
+    assert_eq!(r.core.says.walk, "Picks sent");
+    assert!(r.core.waiting.is_none());
+    picked(&mut r, &code, "abcdefgh1");
+    assert_eq!(r.core.says.walk, "Picks came already");
+
+    // The chat doesn't answer: they wait in the menu.
+    picked(&mut r, &code, "abcdefgh2");
+    mod_answers(&mut r, false);
+    assert_eq!(r.core.says.walk, "Paste your picks");
+    r.press(Menu::Walk);
+    r.choose("Send my picks");
+    assert_eq!((r.menu(), r.core.says.walk.as_str()), (None, "Sending picks..."));
+    mod_answers(&mut r, true);
+    r.press(Menu::Walk);
+    assert!(!r.all().contains("Send my picks"));
+}
+
+#[test]
+fn picks_of_a_walk_in_a_new_chat() {
+    let mut r = rig();
+    r.click(Part::Middle, "bar walk", Button::Left);
+    assert!(r.desk.is_watching && r.core.says.walk == "Press Enter there");
+    let set = page_settings(&r);
+    let (code, id) = (set["code"].as_str().unwrap().to_string(), set["walk"].as_str().unwrap().to_string());
+    picked(&mut r, &code, "abcdefgh1");
+    assert_eq!(r.core.says.walk, "Paste your picks", "no such chat yet");
+    assert!(r.desk.copied.starts_with("GalleryWalk: my picks") && r.walk().join("picks.md").is_file());
+    let talk = r.dir.join("new.jsonl");
+    fs::write(&talk, format!("{{\"type\":\"user\",\"message\":\"Do the GalleryWalk described in gallery-walk/{id}/walk.md\"}}\n")).unwrap();
+    { let mut s = r.shot.lock().unwrap(); let new = Chat { id: "new".into(), title: "Walk".into(), saved_at: Some(talk), can_take_prompts: true, ..s.chats[0].clone() }; s.chats.push(new); }
+    r.read();
+    r.press(Menu::Walk);
+    r.choose("Send my picks");
+    assert!(fs::read_to_string(r.dir.join("home/.claude/usage-button/request.json")).unwrap().contains("\"chat\":\"new\""));
+    mod_answers(&mut r, true);
+    assert_eq!(r.core.says.walk, "Picks sent");
+}
+
+#[test]
+fn marks_on_old_ideas() {
+    let mut r = rig();
+    fs::create_dir(r.folder.join("gallery-walk")).unwrap();
+    fs::write(r.folder.join("gallery-walk/ideas.jsonl"), "{\"walk\":\"Monday\",\"n\":3,\"name\":\"Bells\",\"what\":\"They ring\"}\n").unwrap();
+    r.press(Menu::Walk);
+    r.choose("Past ideas (1)");
+    r.choose("3  Bells");
+    assert!(r.all().contains("They ring"));
+    r.act(menus::MenuAction::MarkIdea { number: 3, name: "Bells".into(), mark: "no" });
+    assert!(r.all().contains("not for me") && fs::read_to_string(r.folder.join("gallery-walk/marks.json")).unwrap().contains("\"no\""));
+    r.act(menus::MenuAction::MarkIdea { number: 3, name: "Bells".into(), mark: "" });
+    assert!(!r.all().contains("not for me"));
 }
 
 #[test]

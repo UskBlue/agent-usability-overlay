@@ -5,15 +5,15 @@ pub use overlay_ui::Menu;
 
 /// The boxes to type in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Slot { Count, WalkExtra, NewExtra, OwnName, OwnText, Link, Code, Address, Idea }
+pub enum Slot { Count, WalkExtra, NewExtra, OwnName, OwnText, Link, Code, Address, Idea, PastFind }
 
 impl Slot {
-    const ALL: [Slot; 9] = [Slot::Count, Slot::WalkExtra, Slot::NewExtra, Slot::OwnName, Slot::OwnText, Slot::Link, Slot::Code, Slot::Address, Slot::Idea];
-    pub(crate) fn name(self) -> &'static str { ["count", "walk-extra", "new-extra", "own-name", "own-text", "link", "code", "address", "idea"][self as usize] }
+    const ALL: [Slot; 10] = [Slot::Count, Slot::WalkExtra, Slot::NewExtra, Slot::OwnName, Slot::OwnText, Slot::Link, Slot::Code, Slot::Address, Slot::Idea, Slot::PastFind];
+    pub(crate) fn name(self) -> &'static str { ["count", "walk-extra", "new-extra", "own-name", "own-text", "link", "code", "address", "idea", "past-find"][self as usize] }
     pub(crate) fn of(id: Id) -> Slot { Slot::ALL.into_iter().find(|s| s.name() == id.0).unwrap_or(Slot::Address) }
     pub fn menu(self) -> Menu {
         match self {
-            Slot::Count | Slot::WalkExtra => Menu::Walk,
+            Slot::Count | Slot::WalkExtra | Slot::PastFind => Menu::Walk,
             Slot::NewExtra => Menu::New,
             Slot::Idea => Menu::Project,
             Slot::OwnName | Slot::OwnText => Menu::Mine,
@@ -23,7 +23,7 @@ impl Slot {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pick { Level, Style, Look, Extra, Helpers, Model, Detail, Agents, Action, GitHub, Start }
+pub enum Pick { Level, Style, Past, Look, Extra, Helpers, Model, Detail, Agents, Action, GitHub, Start }
 
 /// What an element of a menu says when it is used. Folders are those the menu was drawn for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,12 +32,17 @@ pub enum MenuAction {
     /// The box lost the keyboard.
     Left(Slot),
     WalkTab { is_past: bool },
+    /// Opens an old idea in the list, or folds it.
+    OpenIdea { number: i64, name: String },
+    /// What the person thinks of it: the second word of one of MARKS, or "".
+    MarkIdea { number: i64, name: String, mark: &'static str },
     /// Opens or folds the advanced settings of GalleryWalk.
     Advanced,
     Count(String),
     Pick(Pick, String),
     Remember,
     StartWalk,
+    SendPicks,
     OpenPage { page: String, folder: String },
     StartNew,
     StartProject,
@@ -106,8 +111,12 @@ pub enum Effect {
     Redraw,
     /// Other buttons show in the title bar: measure and place it anew, then draw the settings again.
     PartsChanged,
+    /// Keep what the person thinks of an old idea of the open chat's folder, then draw the menu again.
+    MarkIdea { number: i64, name: String, mark: &'static str, folder: String },
     /// Close the menu and send the walk.
     Walk,
+    /// Close the menu and send the picks that are waiting.
+    SendPicks,
     /// Close the menu and continue in a new chat.
     New,
     /// Close the menu and start a new project.
@@ -165,6 +174,10 @@ pub struct MenuState {
     pub turning: Option<Menu>,
     pub is_on_past: bool,
     pub is_on_advanced: bool,
+    /// In the list of old ideas: what is looked for, the first word of the MARKS it shows ("" for all), and the one that is open.
+    pub past_find: String,
+    pub past_show: String,
+    pub open_idea: Option<(i64, String)>,
     pub is_on_keys: bool,
     pub is_on_pcs: bool,
     pub editing: Option<Editing>,
@@ -214,6 +227,8 @@ impl MenuState {
     pub fn opened(&mut self, menu: Menu) {
         self.turning = Some(menu);
         self.forget_boxes();
+        self.past_find.clear();
+        self.open_idea = None;
         match menu {
             Menu::Saves => self.asked = None,
             Menu::Sync => { self.asked = None; self.is_on_pcs = false; }
@@ -277,6 +292,7 @@ impl MenuState {
                     out.push(E::Redraw);
                 }
                 Slot::WalkExtra => c.walk_extra = text,
+                Slot::PastFind => { self.past_find = text; out.push(E::Redraw); }
                 Slot::NewExtra => c.new_extra = text,
                 Slot::Idea => c.idea = text,
                 Slot::OwnName => if let Some(e) = &mut self.editing { e.draft.name = text },
@@ -293,11 +309,14 @@ impl MenuState {
                 _ => {}
             },
             A::WalkTab { is_past } => { self.is_on_past = is_past; self.redraw(&mut out); }
+            A::OpenIdea { number, name } => { let it = Some((number, name)); self.open_idea = if self.open_idea == it { None } else { it }; self.redraw(&mut out); }
+            A::MarkIdea { number, name, mark } => if let Some(folder) = facts.folder() { out.push(E::MarkIdea { number, name, mark, folder: folder.into() }); self.redraw(&mut out); },
             A::Advanced => { self.is_on_advanced = !self.is_on_advanced; self.redraw(&mut out); }
             A::Count(v) => { c.count = v; self.done(&mut out); }
             A::Pick(what, v) => {
                 match what {
                     Pick::Level => c.level = v,
+                    Pick::Past => { self.past_show = if v == "All" { String::new() } else { v }; self.redraw(&mut out); return out; }
                     Pick::Look => c.look = v,
                     Pick::Extra => { let on = match v.as_str() { SHORT_FIRST => &mut c.is_short, PLAIN => &mut c.is_plain, _ => &mut c.has_colors }; *on = !*on; }
                     Pick::Helpers => c.help_mut().count = v,
@@ -313,6 +332,7 @@ impl MenuState {
             }
             A::Remember => { c.is_remembering = !c.is_remembering; self.done(&mut out); }
             A::StartWalk => out.extend([E::Save, E::Walk]),
+            A::SendPicks => out.push(E::SendPicks),
             A::StartNew => out.extend([E::Save, E::New]),
             A::StartProject => out.extend([E::Save, E::Project]),
             A::OpenPage { page, folder } => out.push(E::OpenPage { page, folder }),

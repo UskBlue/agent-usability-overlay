@@ -53,6 +53,11 @@ From a `Look` of that crate: `spans` are its `taken` and its `line`, `wide` is i
 
 Until the first `set_taken` the parts are placed as if nothing were in the way, between the target's own limits.
 
+## The clipboard
+
+`desk.copy` and `desk.paste` are for what the person does in a menu. `desk.watch_copies(true)` tells `Event::Copied` when any program copied something; keep it off
+while there is nothing to wait for. Then `desk.peek(start, most)` reads only a text that begins with those letters, and none that was marked as not for others.
+
 ## Menus
 
 `toggle_menu(id, anchor, by)` opens or closes. To open, `Event::MenuOpening` asks for the picture: answer with `show_menu` before you return. `most` is the largest size there is room for; the ui scrolls a longer menu itself, with `Mouse::Wheel`.

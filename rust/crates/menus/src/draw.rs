@@ -1,7 +1,7 @@
 //! The menus themselves. Words and sizes are those of the C# version.
 use crate::{act::MenuAction as A, act::*, state::*};
 use overlay_model::time;
-use overlay_ui::{boxed, check, chip, clickable, column, ends, go, icon, key_box, line, line_box, menu, number_chip, pick, ring, room, row, scroll, sign, small, strong, switch, tab, text, text_box, topped, wrap, wrapped, Align, Color, El, Icon, Id, Keyed, KeyTold, Skin, Theme, Told, BLUE, PICKED, RED};
+use overlay_ui::{boxed, check, chip, clickable, column, ends, go, icon, key_box, line, line_box, menu, number_chip, pick, ring, room, row, scroll, sign, small, strong, switch, tab, text, text_box, topped, wrap, wrapped, Align, Color, El, Icon, Id, Keyed, KeyTold, Skin, Theme, Told, BLUE, GREEN, PICKED, RED};
 
 type E = El<MenuAction>;
 
@@ -35,8 +35,12 @@ fn walk(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     let c = &state.choices;
     let past = if facts.past.is_empty() { "Past ideas".to_string() } else { format!("Past ideas ({})", facts.past.len()) };
     let mut all = vec![row(vec![tab("New walk", !state.is_on_past, theme, A::WalkTab { is_past: false }), tab(&past, state.is_on_past, theme, A::WalkTab { is_past: true })])];
+    if facts.has_picks {
+        all.push(wrapped("Your picks are not in the chat yet. Try again, or paste them there.", theme.dim).gap(9.0));
+        all.push(go("Send my picks", A::SendPicks));
+    }
     if state.is_on_past {
-        all.push(past_list(facts, theme));
+        all.push(past_list(state, facts, theme));
         return menu(column(all), 360.0, theme);
     }
     // The usual numbers, and a box for any other.
@@ -79,13 +83,19 @@ fn walk(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
 }
 
 /// The ideas of earlier walks, the last walk first.
-fn past_list(facts: &Facts, theme: &Theme) -> E {
+fn past_list(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     if facts.past.is_empty() { return dim("Ideas show here after a walk with \"Remember\" ticked", theme).gap(11.0); }
+    let find = state.past_find.trim().to_lowercase();
+    let only = MARKS.iter().find(|m| m.0 == state.past_show).map(|m| m.1);
     let mut walks: Vec<(&str, Vec<&Idea>)> = vec![];
     for idea in &facts.past {
+        // By any of its words, its walk's, or its number.
+        let is_found = find.is_empty() || idea.number.to_string() == find || [&idea.name, &idea.what, &idea.walk].iter().any(|w| w.to_lowercase().contains(&find));
+        if !is_found || only.is_some_and(|m| m != idea.mark) { continue; }
         match walks.iter_mut().find(|w| w.0 == idea.walk) { Some(w) => w.1.push(idea), None => walks.push((&idea.walk, vec![idea])) }
     }
     let mut list = vec![];
+    if walks.is_empty() { list.push(dim("Nothing found", theme)); }
     for (name, ideas) in walks.iter().rev() {
         let page = &ideas[0].page;
         let head = strong(format!("{name} ({})", ideas.len()), theme.text, 12.0);
@@ -95,11 +105,27 @@ fn past_list(facts: &Facts, theme: &Theme) -> E {
         });
         for idea in ideas {
             let words = if idea.number > 0 { format!("{}  {}", idea.number, idea.name) } else { idea.name.clone() };
-            list.push(text(words, theme.dim, 12.0).tip(idea.what.clone()).tip_width(300.0).margin(0.0, 1.0, 0.0, 2.0));
+            let is_open = state.open_idea.as_ref().is_some_and(|(n, name)| *n == idea.number && *name == idea.name);
+            let line = text(words, if is_open { theme.text } else { theme.dim }, 12.0);
+            let mark = MARKS.iter().find(|m| m.1 == idea.mark);
+            let line = match mark { Some((_, m)) => ends(line, text(match *m { "no" => "not for me", m => m }, match *m { "built" => GREEN, "no" => theme.dim, _ => BLUE }, 11.0)), None => line };
+            let row = clickable(line, theme, "", A::OpenIdea { number: idea.number, name: idea.name.clone() }).pad(7.0, 1.0, 7.0, 2.0);
+            list.push(if is_open { row } else { row.tip(idea.what.clone()).tip_width(300.0) });
+            if is_open {
+                if !idea.what.is_empty() { list.push(wrapped(&idea.what, theme.text)); }
+                // A second click takes it away again.
+                let marks = MARKS.iter().map(|(name, m)| chip(name, idea.mark == *m, theme, A::MarkIdea { number: idea.number, name: idea.name.clone(), mark: if idea.mark == *m { "" } else { m } })).collect();
+                list.push(wrap(marks).margin(0.0, 5.0, 0.0, 0.0));
+            }
         }
         list.push(room(9.0));
     }
-    column(vec![scroll("past", column(list), 330.0)]).gap(9.0)
+    let shows = ["All"].into_iter().chain(MARKS.iter().map(|m| m.0)).map(|name| chip(name, if state.past_show.is_empty() { name == "All" } else { name == state.past_show }, theme, A::Pick(Pick::Past, name.into()))).collect();
+    column(vec![
+        line_box(Slot::PastFind.name(), "Search", &state.past_find, 60, theme, told()),
+        wrap(shows).margin(0.0, 9.0, 0.0, 0.0),
+        scroll("past", column(list), 330.0).gap(4.0),
+    ])
 }
 
 // ---- Continue with New ----

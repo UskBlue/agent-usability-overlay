@@ -133,6 +133,8 @@ pub enum Event {
     TornLeft { menu: MenuId },
     /// One of the shortcuts given with `Desk::set_shortcuts`, by its place in the list.
     Shortcut(usize),
+    /// Something was copied, by any program. Only while `Desk::watch_copies` is on. What it is, is not told.
+    Copied,
     /// Which of the shortcuts can't be used, by place: another program has it, or it types a letter on this keyboard.
     ShortcutsRefused { taken: Vec<usize>, typing: Vec<usize> },
     Timer(TimerId),
@@ -184,6 +186,11 @@ pub trait Desk {
     fn hold_log_off(&mut self, is_held: bool);
     fn copy(&mut self, text: &str) -> Result<(), Trouble>;
     fn paste(&mut self) -> Option<String>;
+    /// Whether to tell of `Event::Copied`. Off at first.
+    fn watch_copies(&mut self, is_on: bool);
+    /// The text on the clipboard, but only if it begins with `start` and has no more than `most` letters. Of any other, no more than those first
+    /// letters is looked at. None too for what its program marked as not for others, as password managers do.
+    fn peek(&mut self, start: &str, most: usize) -> Option<String>;
     /// Whether the person's apps are dark, and whether things may move.
     fn is_dark(&self) -> bool;
     fn can_move(&self) -> bool;

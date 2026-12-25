@@ -118,6 +118,9 @@ fn walk_in(dir: &Path) -> Option<(String, Vec<Row>, bool)> {
     Some((if title.is_empty() { "GalleryWalk".into() } else { title }, rows(&ideas, first), settings.get("keep").and_then(Value::as_bool).unwrap_or(true)))
 }
 
+/// The names of a walk's ideas, by number; empty while they can't be read.
+pub fn names(folder: &str, id: &str) -> HashMap<i32, String> { folder_of(folder, id).and_then(|d| walk_in(&d)).map_or(HashMap::new(), |w| w.1.into_iter().map(|r| (r.number, r.name)).collect()) }
+
 /// Adds the ideas of new walks to ideas.jsonl, the full list. Lines are only ever added to it. Gives how many.
 pub fn collect(folder: &str) -> io::Result<usize> {
     let dir = dir_of(folder);

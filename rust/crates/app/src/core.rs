@@ -1,6 +1,6 @@
 //! What the overlay does. Everything here runs on one thread; slow work goes to others, which send back what to do next.
 use crate::{outside::*, sheet::*};
-use overlay_actions::{self as actions, ask, courier::{Kind, Wait}, gallery, keys::Action, menu::Page, Courier, SavePoint, DIDNT_WORK};
+use overlay_actions::{self as actions, ask, courier::{Kind, Wait}, gallery, keys::Action, menu::Page, picks::{self, Got, Walks}, Courier, SavePoint, DIDNT_WORK};
 use overlay_menus::{self as menus, Effect, Facts, MenuState};
 use overlay_model::{time::{self, Ms}, App, Chat, Snapshot, Trouble};
 use overlay_net as net;
@@ -48,6 +48,7 @@ pub struct Core {
     ask_reader: mpsc::Sender<()>, is_reading: bool, read_at: Ms,
     shot: Snapshot, recent: Recent, last_open: String, names: Option<Vec<String>>, window: Option<u64>,
     choices: actions::Choices, state: MenuState, lists: Lists, sync: Arc<GitSync>, courier: Courier,
+    walks: Walks, /** Picks that no chat took yet: the walk they are from, and the words. */ waiting: Option<(picks::Walk, String)>,
     says: ui::Says, turns: [u32; 6], is_sending: bool, is_quitting: bool, is_alone: bool, is_replaced: bool, has_new: bool, wants_pcs: bool,
 
     text: Text, theme: Theme, scale: f32, strips: [Strip; 3], is_bar_old: bool,
@@ -92,7 +93,7 @@ impl Core {
         let sync = Arc::new(GitSync::new(paths.sync(), sync::Places { big, saves: paths.saves.clone() }));
         let caps = actions::Caps::new(&paths, o.app);
         Core {
-            caps, torn: vec![], grab: None, app: o.app, courier: Courier::new(&paths), post, inbox, open: o.open, title: o.title, is_in_front: o.is_in_front, is_shift: o.is_shift, watch, download: o.download, published: o.published, update: o.update,
+            caps, torn: vec![], grab: None, app: o.app, courier: Courier::new(&paths), walks: Walks::new(&paths.walks()), waiting: None, post, inbox, open: o.open, title: o.title, is_in_front: o.is_in_front, is_shift: o.is_shift, watch, download: o.download, published: o.published, update: o.update,
             can_update: o.can_update, bad_version: o.bad_version, hand_over: o.hand_over, stands: o.stands, pcs: o.pcs, is_updated: o.is_updated, tries: o.tries,
             ask_reader, is_reading: false, read_at: 0, shot: { let mut s = Snapshot::default(); (s.app, s.is_reading) = (o.app, true); s }, recent: Recent::default(), last_open: String::new(), names: None, window: None,
             state: MenuState { choices: to_menus(&choices), ..Default::default() }, choices, lists: Lists::default(), sync, paths,
@@ -125,6 +126,7 @@ impl Core {
                 (keys.taken, keys.typing) = (std::array::from_fn(|i| taken.contains(&i)), std::array::from_fn(|i| typing.contains(&i)));
                 if self.is_drawing(Menu::Mine) { self.redraw_menus(); }
             }
+            Event::Copied => self.copied(desk),
             Event::Timer(REFRESH) => self.refresh(desk),
             Event::Timer(DRAW) => {}
             Event::Timer(id) => if let Some(act) = self.later.remove(&id) { act(self, desk); },
@@ -141,13 +143,14 @@ impl Core {
         self.set_shortcuts(desk);
         if let Some((pcs, link)) = &self.pcs { link.start(); pcs.start(); }
         if self.is_updated { self.say(Says::Sync, "Updated", true, desk); }
+        self.watch_picks(desk);
         self.refresh(desk);
         self.after(8_000, desk, |c, d| c.look_for_new(true, 0, d));
         self.after(20_000, desk, |c, _| (c.stands)());
         self.each_hour(desk);
         if self.tries { self.after(3_000, desk, |c, d| c.try_menu(0, d)); }
     }
-    fn each_hour(&mut self, desk: &mut dyn Desk) { self.after(3_600_000, desk, |c, d| { c.look_for_new(false, 0, d); c.each_hour(d); }); }
+    fn each_hour(&mut self, desk: &mut dyn Desk) { self.after(3_600_000, desk, |c, d| { c.watch_picks(d); c.look_for_new(false, 0, d); c.each_hour(d); }); }
 
     fn after(&mut self, ms: u64, desk: &mut dyn Desk, act: impl FnOnce(&mut Core, &mut dyn Desk) + 'static) {
         let id = self.next_later;
@@ -235,8 +238,9 @@ impl Core {
         let is_near = |at: Ms| time::now() - at < 2 * time::MINUTE;
         Facts {
             app: self.app, caps: self.caps(), has_new: self.has_new, version: net::update::VERSION, local_now: actions::local::Local::now().0,
+            has_picks: self.waiting.is_some(),
             here: self.here().map(|c| menus::Here { title: c.title.clone(), can_take_prompts: c.can_take_prompts, has_agents: !folder.is_empty() && ask::has(&folder, "AGENTS.md"), has_claude: !folder.is_empty() && (ask::has(&folder, "CLAUDE.md") || ask::has(&folder, ".claude/CLAUDE.md")), folder: folder.clone() }),
-            past: if folder.is_empty() || !self.is_drawing(Menu::Walk) { vec![] } else { ask::past(&folder).into_iter().map(|i| menus::Idea { walk: i.walk, name: i.name, what: i.what, page: i.page, number: i.number.into() }).collect() },
+            past: if folder.is_empty() || !self.is_drawing(Menu::Walk) { vec![] } else { ask::past(&folder).into_iter().map(|i| menus::Idea { walk: i.walk, name: i.name, what: i.what, page: i.page, number: i.number.into(), mark: i.mark }).collect() },
             saves: if folder.is_empty() || !self.is_drawing(Menu::Saves) { vec![] } else { SavePoint::list(&self.paths, &folder).into_iter().map(|s| menus::SavePoint { file: s.file.to_string_lossy().into_owned(), label: s.label, local: s.at.0 }).collect() },
             link: self.sync.url_for(&folder), left_out: if folder.is_empty() { None } else { self.sync.left_out(&folder) },
             pcs: match &self.pcs {
@@ -630,6 +634,8 @@ impl Core {
             match effect {
                 Effect::Save => { from_menus(&self.state.choices, &mut self.choices); self.choices.save(); self.is_bar_old = true; }
                 Effect::Redraw | Effect::PartsChanged => { self.is_bar_old = true; self.redraw_menus(); }
+                Effect::MarkIdea { number, name, mark, folder } => { let _ = gallery::mark(&folder, &[(number as i32, name, mark)]); }
+                Effect::SendPicks => { self.close(Menu::Walk, desk); self.send_picks(0, desk); }
                 Effect::Walk => { self.close(Menu::Walk, desk); self.start_walk(desk); }
                 Effect::New => { self.close(Menu::New, desk); self.start_new(desk); }
                 Effect::Project => self.start_project(desk),
@@ -724,17 +730,64 @@ impl Core {
         from_menus(&self.state.choices, &mut self.choices); // Also what is still being typed.
         let here = self.here().cloned();
         // The page goes in the project's folder. Without it Claude makes one itself, as it always did.
-        let ready = here.as_ref().and_then(|c| c.folder.as_deref()).and_then(|f| gallery::prepare(f, &self.choices, "").ok());
+        let code = net::Pcs::new_code();
+        let ready = here.as_ref().and_then(|c| c.folder.as_deref()).filter(|f| self.paths.check(f).is_ok()).and_then(|f| gallery::prepare(f, &self.choices, &code).ok());
         let text = ready.as_ref().map_or_else(|| ask::walk(&self.choices), |r| gallery::walk(&self.choices, r));
-        let id = ready.map(|r| r.id);
+        let id = ready.map(|r| (r.id, code));
         let is_sent = here.as_ref().is_some_and(|c| c.can_take_prompts && self.courier.send(&c.id, &text, Kind::Walk).is_ok());
         if !is_sent { self.walk_in_new(here, &text, id, desk); return; }
         self.say(Says::Walk, "Sending...", false, desk);
-        self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| if is_sent { c.say(Says::Walk, "Sent to Claude", true, d); } else { c.walk_in_new(here, &text, id, d); }));
+        self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| if is_sent { c.open_walk(here.as_ref(), id.as_ref(), true, d); c.say(Says::Walk, "Sent to Claude", true, d); } else { c.walk_in_new(here, &text, id, d); }));
     }
-    fn walk_in_new(&mut self, here: Option<Chat>, text: &str, id: Option<String>, desk: &mut dyn Desk) {
-        let link = actions::menu::walk_in_new(here.as_ref(), text, id.as_deref());
+    fn walk_in_new(&mut self, here: Option<Chat>, text: &str, id: Option<(String, String)>, desk: &mut dyn Desk) {
+        let link = actions::menu::walk_in_new(here.as_ref(), text, id.as_ref().map(|i| i.0.as_str()));
+        if link.is_ok() { self.open_walk(here.as_ref(), id.as_ref(), false, desk); }
         self.open_new(Says::Walk, link, desk);
+    }
+
+    // ---- Picks from a gallery ----
+
+    /// From now on the picks of this walk are taken: `id` is its folder and its code. `is_here`: it went to this chat, not to a new one.
+    fn open_walk(&mut self, here: Option<&Chat>, id: Option<&(String, String)>, is_here: bool, desk: &mut dyn Desk) {
+        let (Some(here), Some((id, code))) = (here, id) else { return };
+        self.walks.add(code, id, here.folder.as_deref().unwrap_or(""), if is_here { &here.id } else { "" }, time::now());
+        self.watch_picks(desk);
+    }
+    /// What is copied is looked at only while a walk takes picks.
+    fn watch_picks(&mut self, desk: &mut dyn Desk) { desk.watch_copies(self.caps().walk && self.walks.is_open(time::now())); }
+    /// Something was copied. Anything without the code of an open walk is left alone, and not kept or told anywhere.
+    fn copied(&mut self, desk: &mut dyn Desk) {
+        if !self.caps().walk || !self.walks.is_open(time::now()) { self.watch_picks(desk); return; }
+        let Some(text) = desk.peek(picks::START, picks::MOST) else { return };
+        match self.walks.take(&text, time::now()) {
+            Got::Nothing => {}
+            Got::Again => self.say(Says::Walk, "Picks came already", true, desk),
+            Got::Broken => self.say(Says::Walk, "Couldn't read the picks", true, desk),
+            Got::Picks(walk, picks) => {
+                let words = picks.keep(&walk);
+                // In place of the text with the code: words that can be pasted, should the chat not take them.
+                let _ = desk.copy(&words);
+                self.waiting = Some((walk, words));
+                self.send_picks(0, desk);
+            }
+        }
+    }
+    /// Sends the picks to the chat that the walk is from. While it can't take them they wait, and are ready to paste.
+    fn send_picks(&mut self, turn: u32, desk: &mut dyn Desk) {
+        if self.is_sending { if turn < 30 { self.after(1000, desk, move |c, d| c.send_picks(turn + 1, d)); } return; }
+        let Some((walk, words)) = self.waiting.clone() else { return };
+        if turn == 0 { let _ = desk.copy(&words); }
+        let chat = self.shot.chats.iter().filter(|c| c.pc.is_none()).find(|c| if walk.chat.is_empty() { c.folder.as_deref() == Some(&walk.folder) && c.saved_at.as_deref().is_some_and(|s| picks::began(s, &walk.id)) } else { c.id == walk.chat });
+        let chat = chat.map(|c| (c.id.clone(), c.can_take_prompts));
+        if let Some((id, _)) = chat.as_ref().filter(|_| walk.chat.is_empty()) { self.walks.found(&walk.id, id); }
+        let is_on_its_way = chat.is_some_and(|(id, can)| can && self.courier.send(&id, &words, Kind::Walk).is_ok());
+        if !is_on_its_way { self.say(Says::Walk, "Paste your picks", true, desk); return; }
+        self.say(Says::Walk, "Sending picks...", false, desk);
+        self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| {
+            // Others may have come in the meantime: those still wait.
+            if is_sent && c.waiting.as_ref().is_some_and(|w| w.1 == words) { c.waiting = None; }
+            c.say(Says::Walk, if is_sent { "Picks sent" } else { "Paste your picks" }, true, d);
+        }));
     }
     fn open_new(&mut self, on: Says, link: Result<String, Trouble>, desk: &mut dyn Desk) {
         let words = match link.map(Page::Web) { Ok(page) if (self.open)(&page) => "Press Enter there".to_string(), Err(t) if t.0 == actions::menu::OPEN_A_CHAT => t.0, _ => DIDNT_WORK.into() };

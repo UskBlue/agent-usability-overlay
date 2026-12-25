@@ -169,6 +169,32 @@ pub fn paste(owner: HWND) -> Option<String> {
     })
 }
 
+pub fn watch_copies(h: HWND, is_on: bool) -> bool { unsafe { if is_on { AddClipboardFormatListener(h) } else { RemoveClipboardFormatListener(h) }.is_ok() } }
+pub fn peek(owner: HWND, start: &str, most: usize) -> Option<String> {
+    let start: Vec<u16> = start.encode_utf16().collect();
+    unsafe {
+        if IsClipboardFormatAvailable(UNICODE_TEXT).is_err() { return None; }
+        // Programs that keep a history leave these alone, and so does this.
+        for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("Clipboard Viewer Ignore")] {
+            let format = RegisterClipboardFormatW(name);
+            if format != 0 && IsClipboardFormatAvailable(format).is_ok() { return None; }
+        }
+    }
+    clipboard(owner, || unsafe {
+        let m = HGLOBAL(GetClipboardData(UNICODE_TEXT).ok()?.0);
+        let size = GlobalSize(m) / 2;
+        if size < start.len() { return None; }
+        let from = GlobalLock(m) as *const u16;
+        if from.is_null() { return None; }
+        let text = (std::slice::from_raw_parts(from, start.len()) == start.as_slice()).then(|| std::slice::from_raw_parts(from, size)).and_then(|all| {
+            let end = all.iter().take(most + 1).position(|c| *c == 0).unwrap_or(all.len());
+            (end <= most).then(|| String::from_utf16_lossy(&all[..end]))
+        });
+        _ = GlobalUnlock(m);
+        text
+    })
+}
+
 pub fn is_dark() -> bool {
     let (mut light, mut size) = (1u32, 4u32);
     let ok = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut light as *mut _ as _), Some(&mut size)) }.is_ok();

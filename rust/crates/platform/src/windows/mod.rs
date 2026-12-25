@@ -49,7 +49,7 @@ struct Overlay {
     hover: Option<(isize, Place)>,
     drag: Drag,
     combos: Vec<Option<Combo>>, are_paused: bool, are_on: bool, keyboard: HKL, keys_at: Option<Instant>, refused: Option<(Vec<usize>, Vec<usize>)>,
-    timers: Timers, out: VecDeque<Event>, is_quitting: bool,
+    timers: Timers, out: VecDeque<Event>, is_quitting: bool, is_watching_copies: bool,
     /// Something changed: the parts are to be put in place.
     is_dirty: bool, settled: Option<Standing>, looks: u8, check_at: Instant, find_at: Instant, last_front: HWND,
     front_hooks: Vec<HWINEVENTHOOK>, hooks: Vec<HWINEVENTHOOK>,
@@ -134,7 +134,7 @@ impl Overlay {
             parts, faces: Default::default(), taken: Taken::default(), layout: Layout::default(), tip: None,
             menu: None, torn: Vec::new(), opening: None, pending: None, clicks: HashMap::new(), is_quick: false, turned_at: None, front_at: None, hover: None, drag: Drag::default(),
             combos: Vec::new(), are_paused: false, are_on: false, keyboard: HKL::default(), keys_at: None, refused: None,
-            timers: Timers::default(), out: VecDeque::new(), is_quitting: false,
+            timers: Timers::default(), out: VecDeque::new(), is_quitting: false, is_watching_copies: false,
             is_dirty: true, settled: None, looks: 2, check_at: now + LOOK_AGAIN, find_at: now, last_front: none(), front_hooks, hooks: Vec::new(),
             program: None, leave_at: Some(now + options.grace), misses: 0, grace: now + options.grace,
         })
@@ -284,6 +284,7 @@ impl Overlay {
             Raw::Active(h, is_active) => if menu(self, h).is_some() { if is_active { if let Some(m) = &mut self.menu { m.is_active = true; } } else { self.close_open_menu(); } },
             Raw::Close(h) => if menu(self, h).is_some() { self.close_open_menu(); },
             Raw::Shortcut(n) => if n < self.combos.len() { self.out.push_back(Event::Shortcut(n)); },
+            Raw::Copied => self.out.push_back(Event::Copied),
             Raw::End => self.is_quitting = true,
         }
     }
@@ -550,6 +551,12 @@ impl Desk for Overlay {
     fn hold_log_off(&mut self, is_held: bool) { INBOX.with(|i| i.is_held.set(is_held)); }
     fn copy(&mut self, text: &str) -> Result<(), Trouble> { sys::copy(self.parts[0].h, text) }
     fn paste(&mut self) -> Option<String> { sys::paste(self.parts[0].h) }
+    fn watch_copies(&mut self, is_on: bool) {
+        if is_on == self.is_watching_copies { return; }
+        // It counts as on only when Windows agreed, so the next call tries again.
+        if sys::watch_copies(self.parts[0].h, is_on) { self.is_watching_copies = is_on; }
+    }
+    fn peek(&mut self, start: &str, most: usize) -> Option<String> { sys::peek(self.parts[0].h, start, most) }
     fn is_dark(&self) -> bool { sys::is_dark() }
     fn can_move(&self) -> bool { sys::can_move() }
     fn quit(&mut self) { self.is_quitting = true; }

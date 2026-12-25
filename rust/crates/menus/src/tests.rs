@@ -135,15 +135,53 @@ fn gallery_walk() {
 }
 
 #[test]
+fn picks_that_wait() {
+    let (mut s, mut f) = (MenuState::default(), facts());
+    assert!(!has(Menu::Walk, &s, &f, "Send my picks"));
+    f.has_picks = true;
+    assert_eq!(press(Menu::Walk, &mut s, &f, "Send my picks"), [E::SendPicks]);
+}
+
+#[test]
 fn earlier_walks() {
-    let idea = |walk: &str, n, name: &str, page: &str| Idea { walk: walk.into(), name: name.into(), what: "What it does".into(), page: page.into(), number: n };
+    let idea = |walk: &str, n, name: &str, page: &str| Idea { walk: walk.into(), name: name.into(), what: "What it does".into(), page: page.into(), number: n, ..Default::default() };
     let (mut s, mut f) = (MenuState::default(), facts());
     press(Menu::Walk, &mut s, &f, "Past ideas");
     assert!(has(Menu::Walk, &s, &f, "Ideas show here after a walk with \"Remember\" ticked"));
     f.past = vec![idea("Monday", 1, "Dark mode", "https://claude.ai/x/1"), idea("Monday", 2, "Big text", "https://claude.ai/x/1"), idea("Tuesday", 0, "Sounds", "gallery-walk/t.html"), idea("Friday", 4, "Plain", "")];
-    assert_eq!(words(Menu::Walk, &s, &f), ["New walk", "Past ideas (4)", "Friday (1)", "4  Plain", "show file", "Tuesday (1)", "Sounds", "open gallery", "Monday (2)", "1  Dark mode", "2  Big text"]);
+    assert_eq!(words(Menu::Walk, &s, &f), ["New walk", "Past ideas (4)", "Search", "", "All", "Picked", "Built", "Not for me", "Friday (1)", "4  Plain", "show file", "Tuesday (1)", "Sounds", "open gallery", "Monday (2)", "1  Dark mode", "2  Big text"]);
     assert_eq!(press(Menu::Walk, &mut s, &f, "show file"), [E::OpenPage { page: "gallery-walk/t.html".into(), folder: here().folder }]);
     assert!(tree(Menu::Walk, &s, &f).click("Friday (1)").is_none());
+
+    // What the person thinks of one.
+    assert_eq!(press(Menu::Walk, &mut s, &f, "2  Big text"), [E::Redraw]);
+    assert!(has(Menu::Walk, &s, &f, "What it does"));
+    f.past[1].mark = "no".into();
+    assert!(has(Menu::Walk, &s, &f, "not for me"));
+    let t = tree(Menu::Walk, &s, &f);
+    // "Picked" and the like are also above the list: those that mark come last.
+    let marks: Vec<A> = ["Picked", "Built", "Not for me"].iter().map(|m| t.all().iter().rev().find_map(|e| e.click(m)).unwrap()).collect();
+    let mark = |m: &'static str| A::MarkIdea { number: 2, name: "Big text".into(), mark: m };
+    assert_eq!(marks, [mark("picked"), mark("built"), mark("")], "a second click takes it away");
+    assert_eq!(s.act(mark("built"), &f), [E::MarkIdea { number: 2, name: "Big text".into(), mark: "built", folder: here().folder }, E::Redraw]);
+    assert_eq!(press(Menu::Walk, &mut s, &f, "2  Big text"), [E::Redraw]);
+    assert!(!has(Menu::Walk, &s, &f, "What it does"));
+
+    // Looking for one.
+    let found = |s: &MenuState| words(Menu::Walk, s, &f).into_iter().skip(8).collect::<Vec<_>>();
+    for (find, want) in [("DARK", "1  Dark mode"), ("4", "4  Plain"), (" tuesday ", "Sounds"), ("nothing like it", "Nothing found")] {
+        assert_eq!(s.act(A::Typed(Slot::PastFind, find.into()), &f), [E::Redraw]);
+        assert!(found(&s).contains(&want.to_string()) && found(&s).len() <= 3, "{find}: {:?}", found(&s));
+    }
+    s.act(A::Typed(Slot::PastFind, String::new()), &f);
+    s.act(A::Pick(Pick::Past, "Not for me".into()), &f);
+    assert_eq!(found(&s), ["open gallery", "Monday (1)", "not for me", "2  Big text"].map(String::from));
+    s.act(A::Pick(Pick::Past, "All".into()), &f);
+    s.act(A::Typed(Slot::PastFind, "dark".into()), &f);
+    press(Menu::Walk, &mut s, &f, "1  Dark mode");
+    assert_eq!((s.past_find.as_str(), s.open_idea.as_ref().map(|i| i.0)), ("dark", Some(1)), "the search stays while one is opened");
+    s.opened(Menu::Walk);
+    assert!(s.past_find.is_empty() && s.past_show.is_empty() && s.open_idea.is_none());
 }
 
 #[test]

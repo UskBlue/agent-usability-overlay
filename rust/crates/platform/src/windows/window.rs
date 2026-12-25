@@ -6,7 +6,7 @@ use std::{cell::{Cell, RefCell}, collections::VecDeque};
 use ::windows::{core::w, Win32::{Foundation::*, System::LibraryLoader::GetModuleHandleW, UI::{Accessibility::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}}};
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Raw { Mouse(isize, Mouse), Key(isize, Key, Held), Text(isize, String), Active(isize, bool), Close(isize), Shortcut(usize), End }
+pub enum Raw { Mouse(isize, Mouse), Key(isize, Key, Held), Text(isize, String), Active(isize, bool), Close(isize), Shortcut(usize), Copied, End }
 
 /// What changed around the overlay, as bits.
 pub mod change { pub const FRONT: u32 = 1; pub const MOVED: u32 = 2; pub const LOOK: u32 = 4; pub const CHECK: u32 = 8; }
@@ -118,6 +118,7 @@ unsafe extern "system" fn on_message(h: HWND, message: u32, w: WPARAM, l: LPARAM
                 if !text.chars().any(char::is_control) { put(Raw::Text(id, text)); }
             }
             WM_HOTKEY => if w.0 >= 1 { put(Raw::Shortcut(w.0 - 1)); },
+            WM_CLIPBOARDUPDATE => put(Raw::Copied),
             WM_CLOSE => put(Raw::Close(id)), // Never by itself: a part that is gone would not come back.
             WM_QUERYENDSESSION => return LRESULT(!i.is_held.get() as isize),
             WM_ENDSESSION => if w.0 != 0 { put(Raw::End); },
