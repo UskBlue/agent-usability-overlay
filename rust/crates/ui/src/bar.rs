@@ -74,7 +74,7 @@ impl Bar {
             Row::Middle => {
                 let here = self.here.as_ref();
                 if self.shown.walk {
-                    add(0.0, main_part(icon(Icon::Frames, t), &words(&self.says.walk, "GalleryWalk"), theme), anchor(Menu::Walk), format!("GalleryWalk: {} ideas. {}", self.ideas, here.filter(|c| c.can_take_prompts).map_or("Opens a new chat".into(), |c| format!("Sends to: {}", c.title))), BarAction::StartWalk);
+                    add(0.0, main_part(icon(Icon::Frames, t), &words(&self.says.walk, "GalleryWalk"), theme), anchor(Menu::Walk), format!("GalleryWalk: {} ideas. {}", self.ideas, match here { Some(c) if c.can_take_prompts => format!("Sends to: {}", c.title), None if self.shot.app == App::Claude => "Sends to the project on screen".into(), _ => "Opens a new chat".into() }), BarAction::StartWalk);
                     add(0.0, arrow_part(theme, is(Menu::Walk)), "bar walk arrow".into(), String::new(), BarAction::Turn(Menu::Walk));
                 }
                 if self.shown.new {

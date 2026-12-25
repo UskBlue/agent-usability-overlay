@@ -13,8 +13,8 @@ pub type Download = Arc<dyn Fn(&overlay_sync::Repo) -> Result<Vec<u8>, Trouble> 
 pub enum Watching { At(Option<u64>), Soon }
 /// Fills in the app's own form for a new project, in this window. Takes a while.
 pub type MakeProject = Arc<dyn Fn(u64, &NewProject) -> Made + Send + Sync>;
-/// Sends a line to the main chat of the project that this window shows. Takes a while.
-pub type AskProject = Arc<dyn Fn(u64, &str) -> Asked + Send + Sync>;
+/// Sends a line to the main chat of the project that this window shows; with an id, only when it is that project. Gives the project's id too. Takes a while.
+pub type AskProject = Arc<dyn Fn(u64, &str, Option<&str>) -> (Asked, String) + Send + Sync>;
 pub type StartWatch = Box<dyn FnOnce(Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)>>;
 
 pub struct Outside {
@@ -85,9 +85,9 @@ fn make_project(window: u64, new: &NewProject) -> Made { overlay_titlebar::Butto
 fn make_project(_: u64, _: &NewProject) -> Made { Made::No }
 
 #[cfg(windows)]
-fn ask_project(window: u64, line: &str) -> Asked { overlay_titlebar::Buttons::new(window as isize, &overlay_titlebar::CLAUDE).map_or(Asked::Elsewhere, |b| overlay_titlebar::chat::ask(&b, line)) }
+fn ask_project(window: u64, line: &str, only: Option<&str>) -> (Asked, String) { overlay_titlebar::Buttons::new(window as isize, &overlay_titlebar::CLAUDE).map_or((Asked::Elsewhere, String::new()), |b| overlay_titlebar::chat::ask(&b, line, only)) }
 #[cfg(not(windows))]
-fn ask_project(_: u64, _: &str) -> Asked { Asked::Elsewhere }
+fn ask_project(_: u64, _: &str, _: Option<&str>) -> (Asked, String) { (Asked::Elsewhere, String::new()) }
 
 #[cfg(windows)]
 fn watch(app: App, on_look: Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)> {

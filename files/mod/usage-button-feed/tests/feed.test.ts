@@ -34,6 +34,7 @@ test('a press is sent once, and only when fresh and for this chat', async ($, on
   const saved: Record<string, any> = {}
   let request: Record<string, unknown> = {}
   const sent: string[] = []
+  const asked: unknown[] = []
   mock.env(on, { USERPROFILE: 'C:\\Users\\me' })
   on('fs.read', (_: unknown, e: any) => ({
     value: e.path === 'C:\\Users\\me\\.claude\\usage-button\\request.json' ? JSON.stringify(request) : '',
@@ -49,7 +50,7 @@ test('a press is sent once, and only when fresh and for this chat', async ($, on
   on('session.redact', (_: unknown, e: any) => ({ value: e.text ?? e }))
   on('agent.list', () => ({ value: [] }))
   on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 1, tokens: 0, percent: 0 }, rateLimits: [] } }))
-  on('prompt.submit', (_: unknown, e: any) => { sent.push(e.text); return { text: e.text } })
+  on('prompt.submit', (_: unknown, e: any) => { sent.push(e.text); asked.push(e.origin?.asUser); return { text: e.text } })
   await $.session.start({ cwd: 'C:\\work', surface: 'desktop', isInteractive: true })
   const press = async (over: object, wait = 6_500) => {
     request = { number: Math.random().toString(), chat: 'own', at: clock.now(), text: 'GalleryWalk: 50 ideas', ...over }
@@ -64,6 +65,7 @@ test('a press is sent once, and only when fresh and for this chat', async ($, on
   await press({ kind: 'own', text: 'Explain that' }, 20_000)
   await press({ kind: 'own', text: ' ' })
   expect(sent).toEqual(['GalleryWalk: 50 ideas', 'Explain that'])
+  expect(asked).toEqual([true, true])
 })
 
 /** A chat with the calls it makes counted, and a store that can refuse to write. */

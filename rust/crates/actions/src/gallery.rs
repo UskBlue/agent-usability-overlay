@@ -43,6 +43,10 @@ fn some(path: &Path) -> Option<String> { fs::metadata(path).ok().filter(|m| m.is
 fn inside<'a>(page: &'a str, start: &str) -> Option<&'a str> { let from = page.find(start)? + start.len(); page[from..].split("</script>").next() }
 fn is_ours(page: &str) -> bool { page.lines().nth(1).is_some_and(|l| l.starts_with(MARK)) }
 
+fn look(c: &Choices) -> &str { if c.look == "Slide show" { "Slides" } else { &c.look } }
+/// The name of a new walk's folder. One in a project has no folder, but such a name too.
+pub fn new_id() -> String { format!("{}-{}", Local::now().day(), &crate::courier::new_number()[..4]) }
+
 /// Puts the page of a new walk in the project's folder. `code` is what the overlay knows the picks by.
 pub fn prepare(folder: &str, c: &Choices, code: &str) -> io::Result<Ready> {
     let dir = dir_of(folder);
@@ -55,12 +59,10 @@ pub fn prepare(folder: &str, c: &Choices, code: &str) -> io::Result<Ready> {
     let has_old = c.is_remembering && !past.is_empty();
     if has_old { paths::write(&dir.join(OLD), old_ideas(&past).as_bytes())?; }
     let first = past.iter().map(|i| i.number).max().unwrap_or(0).max(0).min(1_000_000) + 1;
-    let day = Local::now().day();
     for _ in 0..20 {
-        let id = format!("{day}-{}", &crate::courier::new_number()[..4]);
+        let id = new_id();
         match fs::create_dir(dir.join(&id)) { Err(e) if e.kind() == ErrorKind::AlreadyExists => continue, made => made? }
-        let look = if c.look == "Slide show" { "Slides" } else { &c.look };
-        let settings = json!({ "code": code, "walk": id, "first": first, "look": look, "keep": c.is_remembering });
+        let settings = json!({ "code": code, "walk": id, "first": first, "look": look(c), "keep": c.is_remembering });
         let (before, rest) = PAGE.split_once(SETTINGS).ok_or(ErrorKind::InvalidData)?;
         let after = rest.split_once("</script>").ok_or(ErrorKind::InvalidData)?.1;
         paths::write(&dir.join(&id).join("index.html"), format!("{before}{SETTINGS}{settings}</script>{after}").as_bytes())?;
@@ -216,6 +218,22 @@ pub fn walk(c: &Choices, ready: &Ready) -> String {
     s + "\nThen give me the link and your five favorites. Do not build any of them until I have picked."
 }
 
+/// Where Claude gets the page when it can't read this PC, as in a project. The one of this very version: an older overlay may not know what a newer page sends.
+pub fn address(version: u32) -> String { format!("{}/v{version}/rust/crates/actions/src/gallery.html", overlay_model::HOME.replace("https://github.com/", "https://raw.githubusercontent.com/")) }
+
+/// The words that start a walk in the main chat of a project. One line, as the person sees it being written: the rest is in the note of the page.
+pub fn line(c: &Choices, id: &str, code: &str, version: u32) -> String {
+    let mut s = format!("GalleryWalk: brainstorm at least {} unique ideas for this project, ranked best first, and make me one private artifact of them. The page is ready-made: get {} and do what the note at its top says for a project, with code {code}, walk {id}, first 1 and look {}. If you can't get it, make a simple page yourself.", c.count, address(version), look(c));
+    s += &format!(" {}", ask::level(c).trim_start_matches("- "));
+    s += &if c.picked.is_empty() { " Style: surprise me, in many directions.".to_string() } else { format!(" Style, spread evenly: {}.", c.picked.join(", ")) };
+    if c.is_short { s += " Short first: only a name, one line and the drawing. The full story comes later, for what I pick."; }
+    if c.is_plain { s += " No big words."; }
+    if c.has_colors { s += " Use the project's own main colors."; }
+    if c.is_remembering { s += " Don't repeat ideas from earlier galleries of this project."; }
+    if !c.walk_extra.trim().is_empty() { s += &format!(" Also: {}", c.walk_extra.trim()); }
+    one_line(&format!("{s} Then give me the link and your five favorites, and build none until I have picked."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +241,23 @@ mod tests {
     fn c() -> Choices { Choices::new(Path::new("")) }
     fn made(name: &str) -> (PathBuf, String) { let d = test_dir(name); let p = d.to_str().unwrap().to_string(); (d, p) }
     fn put(d: &Path, id: &str, name: &str, text: &str) { fs::write(d.join(IDEAS).join(id).join(name), text).unwrap(); }
+
+    #[test]
+    fn a_walk_in_a_project() {
+        let mut c = c();
+        c.picked.clear();
+        let id = new_id();
+        assert!(is_id(&id), "{id}");
+        assert_eq!(address(29), "https://raw.githubusercontent.com/UskBlue/agent-usability-overlay/v29/rust/crates/actions/src/gallery.html");
+        assert!(Path::new(env!("CARGO_MANIFEST_DIR")).ends_with("rust/crates/actions"), "or the address is wrong");
+        let s = line(&c, &id, "SECRET", 29);
+        assert!(s.starts_with("GalleryWalk: ") && s.contains(&format!("with code SECRET, walk {id}, first 1 and look Wall.")) && s.contains("surprise me") && !s.contains("this chat"), "{s}");
+        assert!(s.len() < 1000, "the person sees it being written: {}", s.len());
+        c.look = "Slide show".into(); c.picked = vec!["Layout".into(), "Motion".into()]; c.walk_extra = "in\n Dutch".into(); c.is_short = true;
+        let s = line(&c, &id, "SECRET", 29);
+        assert!(s.contains("look Slides.") && s.contains("spread evenly: Layout, Motion.") && s.contains("Also: in Dutch Then") && !s.contains('\n'), "{s}");
+        assert!(PAGE.contains("In a Claude project, where the message gives a code, a walk, first and look"), "what the line counts on");
+    }
 
     #[test]
     fn a_page_is_put_in_place() {
@@ -234,7 +269,7 @@ mod tests {
         let set: Value = serde_json::from_str(inside(&page, SETTINGS).unwrap()).unwrap();
         assert_eq!((str(&set, "code"), str(&set, "walk"), str(&set, "look"), set["first"].as_i64(), set["keep"].as_bool()), ("SECRET", r.id.as_str(), "Slides", Some(1), Some(true)));
         assert!(is_ours(&page) && page.len() < PAGE.len() + 200 && inside(&page, IN_PAGE) == Some(""));
-        assert!(PAGE.len() < 24_000, "Claude reads all of it each time: {}", PAGE.len());
+        assert!(PAGE.len() < 26_000, "Claude reads all of it each time: {}", PAGE.len());
         assert_eq!(PAGE.matches(SETTINGS).count(), 1);
         for bad in ["", "../x", "2026-12-25-A3f1", "2026-12-25-a3f", "2026-12-25-a3f1x"] { assert!(!is_id(bad), "{bad}"); }
         assert!(prepare(d.join("gone").to_str().unwrap(), &c, "x").is_err() && !d.join("gone").exists());
