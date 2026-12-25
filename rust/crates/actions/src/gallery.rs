@@ -219,7 +219,11 @@ pub fn walk(c: &Choices, ready: &Ready) -> String {
 }
 
 /// Where Claude gets the page when it can't read this PC, as in a project. The one of this very version: an older overlay may not know what a newer page sends.
-pub fn address(version: u32) -> String { format!("{}/v{version}/rust/crates/actions/src/gallery.html", overlay_model::HOME.replace("https://github.com/", "https://raw.githubusercontent.com/")) }
+/// A version that is only made to try is not on GitHub under its number: build it with OVERLAY_PAGE_AT set to a commit that is there.
+pub fn address(version: u32) -> String {
+    let at = option_env!("OVERLAY_PAGE_AT").map_or_else(|| format!("v{version}"), String::from);
+    format!("{}/{at}/rust/crates/actions/src/gallery.html", overlay_model::HOME.replace("https://github.com/", "https://raw.githubusercontent.com/"))
+}
 
 /// The words that start a walk in the main chat of a project. One line, as the person sees it being written: the rest is in the note of the page.
 pub fn line(c: &Choices, id: &str, code: &str, version: u32) -> String {
