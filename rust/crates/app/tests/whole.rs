@@ -55,7 +55,7 @@ fn overlay(id: &str, said: PathBuf) {
                 on_look.borrow_mut()(Look { window: id as _, title: "Chat 0 - Claude".into(), is_read: true, wide: 1500, taken, names: vec!["Chat 0".into()], ..Default::default() });
             })
         }),
-        download: Arc::new(move |_| Err(no())), published: Arc::new(move || Err(no())), update: Arc::new(|| Ok(false)), can_update: false, bad_version: 0, hand_over: Box::new(|| None), stands: Box::new(|| ()), pcs: None, is_updated: false, tries: false,
+        download: Arc::new(move |_| Err(no())), published: Arc::new(move || Err(no())), update: Arc::new(|| Ok(false)), can_update: false, bad_version: 0, hand_over: Box::new(|| None), stands: Box::new(|| ()), walked: Arc::new(|_| Default::default()), pcs: None, is_updated: false, tries: false,
     };
     let mut target = Target::claude();
     target.program = app_name(id);

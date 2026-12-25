@@ -20,7 +20,7 @@ fn menus(theme: &Theme) -> Vec<El<MenuAction>> {
     ];
     let see = |m, s: MenuState, f: &Facts| draw(m, &s, f, theme);
     vec![
-        see(Menu::Walk, with(&|s| s.choices.count = "33".into()), &facts),
+        see(Menu::Walk, with(&|s| s.choices.count = "33".into()), &Facts { guess: "About 2.1M tokens, 4% of your 5-hour limit, 6 minutes".into(), ..facts.clone() }),
         see(Menu::Walk, with(&|s| { s.is_on_advanced = true; s.choices.level = "Deep".into(); s.choices.help[2].model = "Haiku".into(); s.choices.is_plain = true; }), &facts),
         see(Menu::Walk, with(&|s| s.is_on_past = true), &facts),
         see(Menu::New, with(&|_| {}), &facts),

@@ -242,9 +242,8 @@ impl MenuState {
     pub fn opened(&mut self, menu: Menu) {
         self.turning = Some(menu);
         self.forget_boxes();
-        self.past_find.clear();
-        self.open_idea = None;
         match menu {
+            Menu::Walk => { self.past_find.clear(); self.open_idea = None; }
             Menu::Saves => self.asked = None,
             Menu::Sync => { self.asked = None; self.is_on_pcs = false; }
             Menu::Mine if !self.has_draft() => self.editing = None,

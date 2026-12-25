@@ -289,6 +289,8 @@ pub struct Facts {
     pub caps: Caps,
     pub here: Option<Here>,
     pub past: Vec<Idea>,
+    /// About what a walk would take; "" while there is nothing to go by.
+    pub guess: String,
     /// Picks from a gallery that the chat did not take yet.
     pub has_picks: bool,
     pub saves: Vec<SavePoint>,

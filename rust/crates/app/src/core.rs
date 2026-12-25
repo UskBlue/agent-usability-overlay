@@ -1,6 +1,7 @@
 //! What the overlay does. Everything here runs on one thread; slow work goes to others, which send back what to do next.
 use crate::{outside::*, sheet::*};
 use overlay_actions::{self as actions, ask, courier::{Kind, Wait}, gallery, keys::Action, menu::Page, picks::{self, Got, Walks}, reports::{self, Schedule, Schedules, Waits}, Courier, SavePoint, DIDNT_WORK};
+use overlay_claude::walks::{Ask, Found};
 use overlay_menus::{self as menus, Effect, Facts, MenuState};
 use overlay_model::{time::{self, Ms}, App, Chat, Snapshot, Trouble};
 use overlay_net as net;
@@ -48,6 +49,7 @@ pub struct Core {
     ask_reader: mpsc::Sender<()>, is_reading: bool, read_at: Ms,
     shot: Snapshot, recent: Recent, last_open: String, names: Option<Vec<String>>, window: Option<u64>,
     choices: actions::Choices, state: MenuState, lists: Lists, sync: Arc<GitSync>, courier: Courier,
+    /** What earlier walks took, and for which chat and when that was read. */ walked: Found, walked_for: (Option<PathBuf>, Ms), read_walked: Arc<dyn Fn(Option<PathBuf>) -> Found + Send + Sync>,
     walks: Walks, /** Picks that no chat took yet: the walk they are from, and the words. */ waiting: Option<(picks::Walk, String)>, schedules: Schedules,
     says: ui::Says, turns: [u32; 7], is_sending: bool, is_quitting: bool, is_alone: bool, make_project: MakeProject, is_replaced: bool, has_new: bool, wants_pcs: bool,
 
@@ -93,7 +95,7 @@ impl Core {
         let sync = Arc::new(GitSync::new(paths.sync(), sync::Places { big, saves: paths.saves.clone() }));
         let caps = actions::Caps::new(&paths, o.app);
         Core {
-            caps, torn: vec![], grab: None, app: o.app, courier: Courier::new(&paths), walks: Walks::new(&paths.walks()), waiting: None, schedules: Schedules::new(&paths, time::now()), post, inbox, open: o.open, title: o.title, is_in_front: o.is_in_front, is_shift: o.is_shift, watch, download: o.download, published: o.published, update: o.update,
+            caps, torn: vec![], grab: None, app: o.app, courier: Courier::new(&paths), walked: Found::default(), walked_for: (None, 0), read_walked: o.walked, walks: Walks::new(&paths.walks()), waiting: None, schedules: Schedules::new(&paths, time::now()), post, inbox, open: o.open, title: o.title, is_in_front: o.is_in_front, is_shift: o.is_shift, watch, download: o.download, published: o.published, update: o.update,
             can_update: o.can_update, bad_version: o.bad_version, hand_over: o.hand_over, stands: o.stands, pcs: o.pcs, is_updated: o.is_updated, tries: o.tries,
             ask_reader, is_reading: false, read_at: 0, shot: { let mut s = Snapshot::default(); (s.app, s.is_reading) = (o.app, true); s }, recent: Recent::default(), last_open: String::new(), names: None, window: None,
             state: MenuState { choices: to_menus(&choices), ..Default::default() }, choices, lists: Lists::default(), sync, paths,
@@ -240,6 +242,7 @@ impl Core {
         let is_near = |at: Ms| time::now() - at < 2 * time::MINUTE;
         Facts {
             app: self.app, caps: self.caps(), has_new: self.has_new, version: net::update::VERSION, local_now: actions::local::Local::now().0,
+            guess: if self.is_drawing(Menu::Walk) { self.guess() } else { String::new() },
             has_picks: self.waiting.is_some(),
             here: self.here().map(|c| menus::Here { title: c.title.clone(), can_take_prompts: c.can_take_prompts, has_agents: !folder.is_empty() && ask::has(&folder, "AGENTS.md"), has_claude: !folder.is_empty() && (ask::has(&folder, "CLAUDE.md") || ask::has(&folder, ".claude/CLAUDE.md")), folder: folder.clone() }),
             past: if folder.is_empty() || !self.is_drawing(Menu::Walk) { vec![] } else { ask::past(&folder).into_iter().map(|i| menus::Idea { walk: i.walk, name: i.name, what: i.what, page: i.page, number: i.number.into(), mark: i.mark }).collect() },
@@ -395,7 +398,11 @@ impl Core {
     /// The other menus are about the open chat, so they go along with it.
     fn redraw_torn_menus(&mut self) {
         if !self.torn.iter().any(|s| matches!(s.body, Body::Menu(_))) { return; }
-        if self.is_torn(Menu::Walk) { self.collect_ideas(); }
+        if self.is_torn(Menu::Walk) {
+            self.collect_ideas();
+            // It can stay for hours, while chats get longer and walks end.
+            if self.walked_for.1 < time::now() - 5 * time::MINUTE || self.here().is_some_and(|c| c.saved_at != self.walked_for.0) { self.read_walks(); }
+        }
         let (now, facts) = (time::now(), self.facts());
         // "Sure?" was asked about the chat before.
         if self.torn.iter().any(|s| matches!(s.body, Body::Menu(_)) && s.facts.folder() != facts.folder()) { self.state.asked = None; }
@@ -442,7 +449,7 @@ impl Core {
             Some(menu) => {
                 self.state.opened(menu);
                 // Ideas that Claude wrote since are added to the list.
-                if menu == Menu::Walk { self.collect_ideas(); }
+                if menu == Menu::Walk { self.collect_ideas(); self.read_walks(); }
                 if std::mem::take(&mut self.wants_pcs) && menu == Menu::Sync { self.state.is_on_pcs = true; self.state.pc_words.clear(); }
                 let facts = self.facts();
                 let mut d = Drawn::new(scale);
@@ -732,6 +739,29 @@ impl Core {
         self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| if is_sent { c.say(on, "Sent to Claude", true, d); } else { copy(c, d, &text); }));
     }
 
+    /// Reads what earlier walks took, for the guess in the menu.
+    fn read_walks(&mut self) {
+        let (read, open) = (self.read_walked.clone(), self.here().and_then(|c| c.saved_at.clone()));
+        self.walked_for = (open.clone(), time::now());
+        // The menu shows first: reading at that very moment would hold it up.
+        self.work(move || { thread::sleep(Duration::from_millis(300)); Ok(read(open)) }, |c, _, found| if let Ok(found) = found { if c.walked != found { c.walked = found; if c.is_drawing(Menu::Walk) { c.redraw_menus(); } } });
+    }
+    /// About what the walk would take, as chosen now; "" without walks like it to go by.
+    fn guess(&self) -> String {
+        let c = &self.state.choices;
+        let ask = Ask { count: c.count.parse().unwrap_or(50), level: c.level.to_lowercase(), helpers: c.help().count.parse().unwrap_or(0), is_ready_made: true };
+        let Some(g) = self.walked.guess(&ask, self.here().is_some_and(|c| c.can_take_prompts)) else { return String::new() };
+        let mut words = format!("About {} tokens", overlay_model::tokens(g.tokens));
+        // What the limit went up by for the chats of this window tells what a walk is of it. After too little, that says nothing.
+        let used: f64 = self.shot.chats.iter().map(|c| c.window_cost).sum();
+        if let Some(l) = self.shot.five().filter(|l| l.percent >= 3.0 && used > 0.0 && l.resets_at.is_none_or(|r| r > time::now())) {
+            let percent = l.percent * g.cost / used;
+            words += &if percent < 1.0 { ", under 1% of your 5-hour limit".to_string() } else { format!(", {percent:.0}% of your 5-hour limit") };
+        }
+        let minutes = g.minutes.round().max(1.0);
+        words + &format!(", {minutes} minute{}", if minutes == 1.0 { "" } else { "s" })
+    }
+
     fn start_walk(&mut self, desk: &mut dyn Desk) {
         // While it says something, a click has just been taken: a second one would start a second walk.
         if !self.says.walk.is_empty() || self.is_sending { return; }
@@ -778,6 +808,7 @@ impl Core {
                 let _ = desk.copy(&words);
                 self.waiting = Some((walk, words));
                 self.send_picks(0, desk);
+                self.redraw_menus();
             }
         }
     }
@@ -794,7 +825,7 @@ impl Core {
         self.say(Says::Walk, "Sending picks...", false, desk);
         self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| {
             // Others may have come in the meantime: those still wait.
-            if is_sent && c.waiting.as_ref().is_some_and(|w| w.1 == words) { c.waiting = None; }
+            if is_sent && c.waiting.as_ref().is_some_and(|w| w.1 == words) { c.waiting = None; c.redraw_menus(); }
             c.say(Says::Walk, if is_sent { "Picks sent" } else { "Paste your picks" }, true, d);
         }));
     }
