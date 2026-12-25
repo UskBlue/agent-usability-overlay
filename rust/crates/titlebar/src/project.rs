@@ -6,7 +6,10 @@
 pub const PROJECTS_PAGE: &str = "claude://claude.ai/epitaxy/projects/browse";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewProject { pub name: String, /** What it is; can be empty. */ pub goal: String, /** The first message. */ pub prompt: String }
+pub struct NewProject { pub name: String, /** What it is; can be empty. */ pub goal: String, /** Goes in the project's context as a file. */ pub rules: String, /** The first message, when that file is there. */ pub line: String,
+    /** The first message when the file cannot be added: all of it. */ pub prompt: String }
+/// How that file is called there.
+pub const RULES_FILE: &str = "Project rules.md";
 
 /// How far it got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +47,8 @@ pub trait Hands {
     fn press(&self, part: Part) -> bool;
     fn write(&self, part: Part, words: &str) -> bool;
     fn words(&self, part: Part) -> Option<String>;
+    /// Adds a file in the form for a new project. False when that cannot be done now, or it is not seen there after some seconds.
+    fn attach(&self, name: &str, words: &str) -> bool;
     fn pause(&self, ms: u64);
 }
 
@@ -71,28 +76,31 @@ pub fn make(h: &dyn Hands, new: &NewProject) -> Made {
     if !fill(h, Part::Name, &new.name) { return Made::No; }
     // Without this box the project can still be made: the prompt tells what it is too.
     if !new.goal.is_empty() && wait(h, 2000, || h.has(Part::Goal)) { fill(h, Part::Goal, &new.goal); }
+    let has_rules = h.attach(RULES_FILE, &new.rules);
     if !h.words(Part::Name).is_some_and(|w| same(&w, &new.name)) || !is_there() { return Made::No; }
     if !wait(h, 8000, || h.press(Part::Create)) { return Made::No; }
     if !wait(h, 60_000, || h.path().is_some_and(|p| is_project(&p)) && !h.has(Part::Name)) { return Made::Unsure; }
-    fill_in(h, new)
+    begin(h, if has_rules { &new.line } else { &new.prompt })
 }
 
-/// This many looks at the same address.
-const STILL: u32 = 5;
+/// While the app still makes the project, its address has another id. When the ids of the app begin with something else one day, it counts after this many looks at the same one.
+const REAL: &str = "/project/chan_";
+const STILL: u32 = 50;
 
-/// The rest, on the page of a project that was just made: the first message.
-pub fn fill_in(h: &dyn Hands, new: &NewProject) -> Made {
+/// The first message, on the page of a project that was just made.
+fn begin(h: &dyn Hands, words: &str) -> Made {
     // The address can change once more while the app opens it.
     let mut last = None;
     let mut still = 0;
-    if !wait(h, 15_000, || { let p = h.path().filter(|p| is_project(p)); still = if p.is_some() && p == last { still + 1 } else { 0 }; last = p; still >= STILL && h.has(Part::Prompt) }) { return Made::NoPrompt; }
+    if !wait(h, 15_000, || { let p = h.path().filter(|p| is_project(p)); still = if p.is_some() && p == last { still + 1 } else { 0 }; last = p; (still >= STILL || last.as_ref().is_some_and(|p| p.contains(REAL))) && h.has(Part::Prompt) }) { return Made::NoPrompt; }
     let home = last;
     // Should the person go elsewhere meanwhile, nothing is typed there.
     let is_home = || h.path() == home;
-    if h.words(Part::Prompt).is_some_and(|w| w.trim().len() > 60) || !fill(h, Part::Prompt, &new.prompt) || !is_home() { return Made::NoPrompt; }
+    if h.words(Part::Prompt).is_some_and(|w| w.trim().len() > 60) { return Made::NoPrompt; }
+    if !fill(h, Part::Prompt, words) || !is_home() { return Made::NoPrompt; }
     if !wait(h, 5000, || is_home() && h.press(Part::Send)) { return Made::NoPrompt; }
     // Sent, the box is empty again.
-    if wait(h, 8000, || !h.words(Part::Prompt).is_some_and(|w| same(&w, &new.prompt))) { Made::Started } else { Made::NoPrompt }
+    if wait(h, 8000, || !h.words(Part::Prompt).is_some_and(|w| same(&w, words))) { Made::Started } else { Made::NoPrompt }
 }
 
 #[cfg(test)]
@@ -124,7 +132,7 @@ mod tests {
             if !self.has(p) { return false; }
             match p {
                 Part::NewButton => self.form.set(true),
-                Part::Create => { self.made.set(self.made.get() + 1); if self.breaks != "made" { self.form.set(false); *self.path.borrow_mut() = "/epitaxy/project/abc".into(); } }
+                Part::Create => { self.made.set(self.made.get() + 1); if self.breaks != "made" { self.form.set(false); *self.path.borrow_mut() = if self.breaks == "address" { "/epitaxy/project/creating-1" } else if self.breaks == "id" { "/epitaxy/project/abc" } else { "/epitaxy/project/chan_abc" }.into(); self.time.set(0); } }
                 _ => { let w = self.prompt.take(); if self.breaks == "taken" { *self.prompt.borrow_mut() = w.clone(); } self.sent.borrow_mut().push(w); }
             }
             true
@@ -137,19 +145,20 @@ mod tests {
             true
         }
         fn words(&self, p: Part) -> Option<String> { self.has(p).then(|| self.cell(p).borrow().clone()) }
+        fn attach(&self, name: &str, words: &str) -> bool { let is_fine = self.form.get() && self.breaks != "file"; if is_fine { self.sent.borrow_mut().push(format!("{name}: {words}")); } is_fine }
         fn pause(&self, ms: u64) {
             self.time.set(self.time.get() + ms);
             // The real app shows another address first.
-            if self.breaks == "address" && self.time.get() % 100 == 0 && self.is_home() { *self.path.borrow_mut() = "/epitaxy/project/abcdef".into(); }
+            if self.breaks == "address" && self.time.get() == 900 && self.is_home() { *self.path.borrow_mut() = "/epitaxy/project/chan_abc".into(); }
         }
     }
-    fn new() -> NewProject { NewProject { name: "Shop".into(), goal: "a shop".into(), prompt: "the prompt\n\n- two".into() } }
+    fn new() -> NewProject { NewProject { name: "Shop".into(), goal: "a shop".into(), rules: "the rules".into(), line: "begin".into(), prompt: "the prompt\n\n- two".into() } }
 
     #[test]
     fn a_project_is_made_and_told() {
-        for breaks in ["", "goal", "address"] {
+        for breaks in ["", "goal", "address", "id", "file"] {
             let app = App::at(breaks);
-            assert_eq!((make(&app, &new()), app.made.get(), app.sent.take()), (Made::Started, 1, vec!["the prompt\n- two".to_string()]), "{breaks}");
+            assert_eq!((make(&app, &new()), app.made.get(), app.sent.take()), (Made::Started, 1, if breaks == "file" { vec!["the prompt\n- two".to_string()] } else { vec!["Project rules.md: the rules".into(), "begin".into()] }), "{breaks}");
             assert_eq!((app.name.take(), app.goal.take()), ("Shop".into(), if breaks == "goal" { "" } else { "a shop" }.into()));
         }
     }
@@ -159,7 +168,7 @@ mod tests {
         for (breaks, end, made) in [("page", Made::No, 0), ("button", Made::No, 0), ("form", Made::No, 0), ("writing", Made::No, 0), ("create", Made::No, 0), ("made", Made::Unsure, 1), ("prompt", Made::NoPrompt, 1), ("send", Made::NoPrompt, 1), ("taken", Made::NoPrompt, 1), ("leaves", Made::NoPrompt, 1)] {
             let app = App::at(breaks);
             assert_eq!((make(&app, &new()), app.made.get()), (end, made), "{breaks}");
-            assert!(breaks == "taken" || app.sent.borrow().is_empty(), "{breaks}: nothing is sent");
+            assert!(breaks == "taken" || app.sent.borrow().iter().all(|s| s.starts_with("Project rules.md")), "{breaks}: nothing is sent");
             assert!(app.time.get() < 90_000, "{breaks}: it gives up in time");
         }
         // Another page, and a form with something of the person's own.

@@ -318,7 +318,7 @@ fn a_new_project() {
     r.choose("Yes");
     r.choose("Start new project");
     assert_eq!((r.menu(), end(&mut r)), (None, "Project started".into()));
-    { let made = &r.made.lock().unwrap().1[1].1; assert!(made.name == "Candles" && made.goal == "a candle shop" && made.prompt.starts_with("My way.\n") && made.prompt.contains("a candle shop") && made.prompt.contains("Put it on GitHub") && made.prompt.contains("project's instructions")); }
+    { let made = &r.made.lock().unwrap().1[1].1; assert!(made.name == "Candles" && made.goal == "a candle shop" && made.prompt.starts_with("My way.\n") && made.prompt.contains("a candle shop") && made.prompt.contains("Put it on GitHub") && made.prompt.starts_with(&made.rules) && made.line.starts_with("Let's start: a candle shop")); }
     assert_eq!((idea(&r), r.core.state.choices.project_name.as_str(), r.core.state.choices.project_prompt.as_str()), (Default::default(), "", "My way."));
     // When the app does not go along, the prompt is ready to paste, and what was filled in stays until there is a project.
     for (made, says, left) in [(Made::No, "Copied, make it there", "a boat"), (Made::Unsure, "Copied, make it there", "a boat"), (Made::NoPrompt, "Copied, paste it there", "")] {

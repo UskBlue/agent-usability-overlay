@@ -1,5 +1,6 @@
 //! Tries the new project form in the real Claude app. It changes what the app shows, and `make` makes a project in the person's account: ask them first.
-//! Open `PROJECTS_PAGE` before it. `new_project look` | `make <name> <goal> <file with the prompt>` | `rest`, with the same: on the page of a project that is there.
+//! Open `PROJECTS_PAGE` before it. `new_project look` | `make <name> <goal> <file with the rules> <line>`
+//! `drop <file>` puts a file in the form, and makes nothing.
 //! It tells each step with its time.
 #[cfg(windows)]
 fn main() {
@@ -14,6 +15,7 @@ fn main() {
         fn press(&self, p: Part) -> bool { let b = self.0.press(p); self.tell(format!("press {p:?} {b}")); b }
         fn write(&self, p: Part, w: &str) -> bool { let b = self.0.write(p, w); self.tell(format!("write {p:?} {b}")); b }
         fn words(&self, p: Part) -> Option<String> { let w = self.0.words(p); self.tell(format!("words {p:?} {:?}", w.as_ref().map(|w| w.len()))); w }
+        fn attach(&self, n: &str, w: &str) -> bool { let b = self.0.attach(n, w); self.tell(format!("attach {b}")); b }
         fn pause(&self, ms: u64) { self.0.pause(ms) }
     }
     let args: Vec<String> = std::env::args().collect();
@@ -29,8 +31,17 @@ fn main() {
         for p in [Part::NewButton, Part::Name, Part::Goal, Part::Create, Part::Prompt, Part::Send] { app.has(p); }
         return;
     }
-    let new = NewProject { name: at(2), goal: at(3), prompt: std::fs::read_to_string(at(4)).unwrap() };
-    println!("{:?}", if at(1) == "make" { make(&app, &new) } else { fill_in(&app, &new) });
+    if at(1) == "drop" {
+        app.press(Part::NewButton);
+        for _ in 0..100 { if app.has(Part::Name) { break; } app.pause(20); }
+        app.attach(RULES_FILE, &std::fs::read_to_string(at(2)).unwrap());
+        return;
+    }
+    let rules = std::fs::read_to_string(at(4)).unwrap();
+    let new = NewProject { name: at(2), goal: at(3), line: at(5), prompt: rules.clone(), rules };
+    if at(1) == "make" { println!("{:?}", make(&app, &new)); }
+    drop(app);
+    std::thread::sleep(std::time::Duration::from_secs(17)); // For the file to be deleted.
 }
 #[cfg(not(windows))]
 fn main() {}

@@ -316,6 +316,13 @@ pub fn project_start(c: &Choices) -> String {
     project(c) + "\n\nFirst save all of the above as this project's instructions, so each new thread follows it. If you can't change those, write it in AGENTS.md, with the line `@AGENTS.md` in CLAUDE.md. Then show me the tasks and begin with the first."
 }
 
+/// The first message when the rules are in the project as a file: short, as it stays on top of the chat.
+pub fn project_line(c: &Choices) -> String {
+    let idea = c.idea.trim();
+    let what = if idea.is_empty() { "Let's start this project.".into() } else { format!("Let's start: {idea}\n\n") };
+    format!("{what}{}Follow \"Project rules.md\" in this project's context, and save it as the project's instructions.", if idea.is_empty() { " " } else { "" })
+}
+
 /// What the project is called: the name that was typed, else the first words of what it is.
 pub fn project_name(c: &Choices) -> String {
     let typed = overlay_model::one_line(&c.project_name);
@@ -458,8 +465,11 @@ mod tests {
         }
         (c.project_prompt, c.idea, c.github) = ("p".repeat(1500), "i".repeat(1500), "Ask me".into());
         assert!(project(&c).encode_utf16().count() < crate::courier::MOST_PROMPT);
+        assert!(project_line(&c).starts_with("Let's start: iii"));
         let start = project_start(&c);
         assert!(start.starts_with(&project(&c)) && start.contains("as this project's instructions") && start.contains("`@AGENTS.md`") && start.encode_utf16().count() < crate::courier::MOST_PROMPT);
+        c.idea.clear();
+        assert_eq!(project_line(&c), "Let's start this project. Follow \"Project rules.md\" in this project's context, and save it as the project's instructions.");
         for words in ["its own thread", "TASKS.md", "Test each new feature"] { assert!(overlay_model::PROJECT_PROMPT.contains(words)); }
         assert!(overlay_model::PROJECT_PROMPT.encode_utf16().count() < 1500, "it fits in the box");
     }

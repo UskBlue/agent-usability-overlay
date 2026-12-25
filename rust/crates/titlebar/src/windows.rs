@@ -1,6 +1,6 @@
 //! Windows' own way to read a screen, UI Automation. Everything it gives is let go of when dropped.
 use crate::{project::{Hands, Part}, Ask, Fail, Kid, Kind, Place, Screen, WindowId};
-use std::{cell::Cell, ffi::c_void, sync::OnceLock, time::Instant};
+use std::{cell::{Cell, RefCell}, ffi::c_void, sync::OnceLock, time::Instant};
 use windows::{core::{Error, BSTR, HRESULT, VARIANT}, Win32::{Foundation::{HWND, RECT}, Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS},
     System::{Com::{CoCreateInstance, CoIncrementMTAUsage, CLSCTX_INPROC_SERVER}, SystemInformation::GetTickCount},
     UI::{Accessibility::*, HiDpi::{GetDpiForWindow, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE},
@@ -112,12 +112,22 @@ impl Screen for Uia {
     }
 }
 
+/// The folder of a file that was given to the app. It goes again some time later, as the app reads the file only once it needs it.
+/// It is always the same folder: should that fail, the next file takes the place of this one, so they never pile up.
+struct Lent(std::path::PathBuf);
+impl Drop for Lent {
+    fn drop(&mut self) {
+        let folder = std::mem::take(&mut self.0);
+        std::thread::spawn(move || for _ in 0..10 { std::thread::sleep(std::time::Duration::from_secs(15)); if std::fs::remove_dir_all(&folder).is_ok() || !folder.exists() { break; } });
+    }
+}
+
 /// The app's window, for `project::make`. To be made by the thread that uses it.
-pub struct Buttons { reader: IUIAutomation, window: IUIAutomationElement, app: &'static crate::TargetApp }
+pub struct Buttons { reader: IUIAutomation, id: WindowId, lent: RefCell<Option<Lent>>, window: IUIAutomationElement, app: &'static crate::TargetApp }
 impl Buttons {
     pub fn new(window: WindowId, app: &'static crate::TargetApp) -> windows::core::Result<Buttons> {
         let reader = Uia::new()?.reader;
-        Ok(Buttons { window: unsafe { reader.ElementFromHandle(hwnd(window)) }?, reader, app })
+        Ok(Buttons { id: window, lent: RefCell::default(), window: unsafe { reader.ElementFromHandle(hwnd(window)) }?, reader, app })
     }
     fn all(&self, kind: UIA_CONTROLTYPE_ID) -> windows::core::Result<Vec<IUIAutomationElement>> {
         unsafe {
@@ -171,5 +181,23 @@ impl Hands for Buttons {
     fn press(&self, part: Part) -> bool { self.find(part).and_then(|e| invoke(&e)).is_some_and(|p| unsafe { p.Invoke() }.is_ok()) }
     fn write(&self, part: Part, words: &str) -> bool { self.find(part).and_then(|e| value(&e)).is_some_and(|p| unsafe { p.SetValue(&BSTR::from(words)) }.is_ok()) }
     fn words(&self, part: Part) -> Option<String> { self.find(part).and_then(|e| value(&e)).and_then(|p| unsafe { p.CurrentValue() }.ok()).map(|b| b.to_string()) }
+    fn attach(&self, name: &str, words: &str) -> bool {
+        let folder = Lent(std::env::temp_dir().join("overlay-new-project"));
+        let file = folder.0.join(name);
+        if std::fs::create_dir_all(&folder.0).and_then(|_| std::fs::write(&file, words)).is_err() { return false; }
+        self.lent.replace(Some(folder));
+        let place = || unsafe {
+            let named = self.reader.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from("Add context")))?;
+            let on = self.window.FindFirst(TreeScope_Descendants, &named).or_else(|e| self.find(Part::Name).ok_or(e))?;
+            let r = on.CurrentBoundingRectangle()?;
+            Ok::<_, Error>(((r.left + r.right) / 2, (r.top + r.bottom) / 2))
+        };
+        let shows = || unsafe {
+            let ask = self.reader.CreatePropertyConditionEx(UIA_NamePropertyId, &VARIANT::from(BSTR::from(name)), PropertyConditionFlags(PropertyConditionFlags_IgnoreCase.0 | PropertyConditionFlags_MatchSubstring.0))?;
+            self.window.FindFirst(TreeScope_Descendants, &ask)
+        };
+        let Ok(at) = place() else { return false };
+        crate::drag::file(&file, self.id, at) && (0..100).any(|_| shows().is_ok() || { self.pause(20); false })
+    }
     fn pause(&self, ms: u64) { std::thread::sleep(std::time::Duration::from_millis(ms)); }
 }
