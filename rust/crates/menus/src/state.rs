@@ -1,5 +1,5 @@
 //! What the menus show, as plain data. The app fills it in; nothing here reads a file or the network.
-use overlay_model::{time::Ms, App};
+use overlay_model::{time::{Ms, DAY, HOUR, MINUTE}, App};
 
 pub const COUNTS: [&str; 5] = ["10", "25", "50", "75", "100"];
 pub const LEVELS: [&str; 3] = ["Quick", "Normal", "Deep"];
@@ -28,12 +28,30 @@ pub const ACTIONS: [&str; 3] = ["Just catch up", "Next step", "Keep going"];
 /// Whether a new project goes on GitHub, and where its first words go.
 pub const GITHUBS: [&str; 3] = ["Ask me", "Yes", "No"];
 pub const STARTS: [&str; 3] = ["New chat", "Open chat", "Copy"];
+/// The ready-made structures of a progress report, and what each is.
+pub const TEMPLATES: [(&str, &str); 6] = [
+    ("Sorted", "Done, working on now, next, and what needs you"),
+    ("Short", "Three sentences at most"),
+    ("Checklist", "Every task on a line, with a mark for how it goes"),
+    ("Table", "Every task in a row, with its status and what is left"),
+    ("Explained", "Told as a story, for when you lost track"),
+    ("Needs me", "Only the questions and steps that wait for you"),
+];
+/// How often a report is asked for: so many of these. The shortest and longest, too.
+pub const UNITS: [(&str, Ms); 3] = [("Minutes", MINUTE), ("Hours", HOUR), ("Days", DAY)];
+pub const SHORTEST: Ms = 5 * MINUTE;
+pub const LONGEST: Ms = 30 * DAY;
+/// "every 30 minutes", "every hour", "every 2 days"
+pub fn every(ms: Ms) -> String {
+    let (name, unit) = UNITS.iter().rev().find(|u| ms % u.1 == 0).unwrap_or(&UNITS[0]);
+    match ms / unit { 1 => format!("every {}", name.to_lowercase().trim_end_matches('s')), n => format!("every {n} {}", name.to_lowercase()) }
+}
 /// What can be left out of the title bar, in the order it has there. The three dots always show, or nothing could be brought back.
-pub const PARTS: [&str; 8] = ["Sync", "GalleryWalk", "Continue with New", "New project", "Save point", "My overlay buttons", "Logistics", "Usage"];
-pub const KEY_ACTIONS: [&str; 10] = ["GalleryWalk", "Continue with New", "Save point", "Sync", "Logistics", "Usage", "My overlay button 1", "My overlay button 2", "My overlay button 3", "New project"];
+pub const PARTS: [&str; 9] = ["Sync", "GalleryWalk", "Continue with New", "New project", "Progress report", "Save point", "My overlay buttons", "Logistics", "Usage"];
+pub const KEY_ACTIONS: [&str; 11] = ["GalleryWalk", "Continue with New", "Save point", "Sync", "Logistics", "Usage", "My overlay button 1", "My overlay button 2", "My overlay button 3", "New project", "Progress report"];
 /// How the list of keys goes: each beside the button it stands beside in the title bar.
-pub const KEY_ORDER: [usize; 10] = [0, 1, 9, 2, 3, 4, 5, 6, 7, 8];
-pub const FIRST_KEYS: [&str; 10] = ["Ctrl+Alt+G", "Ctrl+Alt+N", "Ctrl+Alt+S", "Ctrl+Alt+Y", "Ctrl+Alt+L", "Ctrl+Alt+U", "Ctrl+Shift+F1", "Ctrl+Shift+F2", "Ctrl+Shift+F3", "Ctrl+Alt+P"];
+pub const KEY_ORDER: [usize; 11] = [0, 1, 9, 10, 2, 3, 4, 5, 6, 7, 8];
+pub const FIRST_KEYS: [&str; 11] = ["Ctrl+Alt+G", "Ctrl+Alt+N", "Ctrl+Alt+S", "Ctrl+Alt+Y", "Ctrl+Alt+L", "Ctrl+Alt+U", "Ctrl+Shift+F1", "Ctrl+Shift+F2", "Ctrl+Shift+F3", "Ctrl+Alt+P", "Ctrl+Alt+R"];
 /// The icons for the person's own buttons, in Segoe Fluent Icons.
 pub const GLYPHS: [&str; 10] = ["\u{E945}", "\u{E82F}", "\u{E8FB}", "\u{E943}", "\u{E90F}", "\u{E721}", "\u{E8A5}", "\u{E790}", "\u{E734}", "\u{E7FC}"];
 pub const MOST_IDEAS: u32 = 200;
@@ -54,6 +72,7 @@ pub struct Caps {
     pub walk: bool,
     pub handoff: bool,
     pub project: bool,
+    pub report: bool,
     pub saves: bool,
     pub own: bool,
     pub keys: bool,
@@ -66,13 +85,14 @@ pub struct Caps {
     pub usage: bool,
 }
 impl Caps {
-    pub const ALL: Caps = Caps { walk: true, handoff: true, project: true, saves: true, own: true, keys: true, sync: true, projects: true, pcs: true, logistics: true, usage: true };
+    pub const ALL: Caps = Caps { walk: true, handoff: true, project: true, report: true, saves: true, own: true, keys: true, sync: true, projects: true, pcs: true, logistics: true, usage: true };
     pub fn has(&self, part: &str) -> bool {
         match part {
             "Sync" => self.sync,
             "GalleryWalk" => self.walk,
             "Continue with New" => self.handoff,
             "New project" => self.project,
+            "Progress report" => self.report,
             "Save point" => self.saves,
             "Logistics" => self.logistics,
             "Usage" => self.usage,
@@ -89,13 +109,13 @@ pub struct OwnButton { pub name: String, pub icon: String, pub text: String }
 /// The keys in the order of KEY_ACTIONS; an empty one is off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keys {
-    pub chosen: [String; 10],
+    pub chosen: [String; 11],
     /// Another app has it already.
-    pub taken: [bool; 10],
+    pub taken: [bool; 11],
     /// It types a letter or sign on this keyboard, so it is left alone.
-    pub typing: [bool; 10],
+    pub typing: [bool; 11],
 }
-impl Default for Keys { fn default() -> Self { Keys { chosen: FIRST_KEYS.map(String::from), taken: [false; 10], typing: [false; 10] } } }
+impl Default for Keys { fn default() -> Self { Keys { chosen: FIRST_KEYS.map(String::from), taken: [false; 11], typing: [false; 11] } } }
 impl Keys {
     /// One key has one job: the action that had it before loses it.
     pub fn set(&mut self, at: usize, combo: &str) {
@@ -133,6 +153,11 @@ pub struct Choices {
     pub idea: String,
     pub github: String,
     pub start: String,
+    /// The progress report: its structure, what is added, and how often it is asked for on a schedule.
+    pub report: String,
+    pub report_extra: String,
+    pub often: String,
+    pub unit: String,
     pub own: Vec<OwnButton>,
     pub keys: Keys,
     pub hidden: Vec<String>,
@@ -145,7 +170,7 @@ impl Default for Choices {
         Choices {
             count: "50".into(), level: "Normal".into(), picked: vec!["Visual".into(), "Function".into()], walk_extra: String::new(), is_remembering: true,
             look: "Wall".into(), is_short: false, is_plain: false, has_colors: false, help: ["0", "0", "4"].map(|n| Help { count: n.into(), model: "Same".into() }),
-            detail: "Medium".into(), agents: "Short".into(), action: "Next step".into(), new_extra: String::new(), idea: String::new(), github: "Ask me".into(), start: "New chat".into(), own: vec![], keys: Keys::default(), hidden: vec![],
+            detail: "Medium".into(), agents: "Short".into(), action: "Next step".into(), new_extra: String::new(), idea: String::new(), github: "Ask me".into(), start: "New chat".into(), report: "Sorted".into(), report_extra: String::new(), often: "30".into(), unit: "Minutes".into(), own: vec![], keys: Keys::default(), hidden: vec![],
             is_auto_sync: true, touched_auto_sync: false,
         }
     }
@@ -156,6 +181,15 @@ impl Choices {
     pub fn help(&self) -> &Help { &self.help[LEVELS.iter().position(|l| *l == self.level).unwrap_or(1)] }
     pub fn help_mut(&mut self) -> &mut Help { &mut self.help[LEVELS.iter().position(|l| *l == self.level).unwrap_or(1)] }
     pub fn has_usual_count(&self) -> bool { COUNTS.contains(&self.count.as_str()) }
+    /// Takes a typed number for the schedule. Anything else changes nothing.
+    pub fn set_often(&mut self, text: &str) -> bool {
+        let is_good = text.bytes().all(|b| b.is_ascii_digit()) && text.parse::<u32>().is_ok_and(|n| (1..1000).contains(&n));
+        if is_good { self.often = text.trim_start_matches('0').into(); }
+        is_good
+    }
+    /// How often the schedule asks, as it was picked, and no shorter or longer than it can be.
+    pub fn picked_every(&self) -> Ms { self.often.parse::<Ms>().unwrap_or(30) * UNITS.iter().find(|u| u.0 == self.unit).map_or(MINUTE, |u| u.1) }
+    pub fn every(&self) -> Ms { self.picked_every().clamp(SHORTEST, LONGEST) }
     /// Takes a typed number of ideas, at most 200. Anything else changes nothing.
     pub fn set_count(&mut self, text: &str) -> bool {
         if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) { return false; }
@@ -177,6 +211,10 @@ pub struct Here {
     pub has_agents: bool,
     pub has_claude: bool,
 }
+
+/// A chat that is asked for a report again and again. `next` is by the clock on the wall; `waits`: its time has come, but it waits for this.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Asks { pub chat: String, pub title: String, pub every: Ms, pub next: Ms, pub waits: String, pub is_here: bool }
 
 /// What the person can say of an old idea, and how that is put to the app.
 pub const MARKS: [(&str, &str); 3] = [("Picked", "picked"), ("Built", "built"), ("Not for me", "no")];
@@ -254,6 +292,8 @@ pub struct Facts {
     /// Picks from a gallery that the chat did not take yet.
     pub has_picks: bool,
     pub saves: Vec<SavePoint>,
+    /// The chats that are asked for a report by themselves.
+    pub asks: Vec<Asks>,
     /// The clock on the wall now, as in SavePoint.
     pub local_now: Ms,
     /// The GitHub link of the open chat's folder; empty when it has none.

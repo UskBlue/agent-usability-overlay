@@ -25,6 +25,10 @@ fn menus(theme: &Theme) -> Vec<El<MenuAction>> {
         see(Menu::Walk, with(&|s| s.is_on_past = true), &facts),
         see(Menu::New, with(&|_| {}), &facts),
         see(Menu::Project, with(&|_| {}), &facts),
+        see(Menu::Report, with(&|_| {}), &facts),
+        see(Menu::Report, with(&|s| { s.choices.report = "Checklist".into(); s.choices.often = "2".into(); s.choices.unit = "Hours".into(); }), &Facts { local_now: 20_000 * 86_400_000 + 50_000_000, asks: vec![
+            Asks { chat: "a".into(), title: "Holiday plan".into(), every: 1_800_000, next: 20_000 * 86_400_000 + 51_000_000, is_here: true, ..Default::default() },
+            Asks { chat: "b".into(), title: "A web shop with quite a long name that has to be cut".into(), every: 86_400_000, waits: "waits for your limit to reset".into(), ..Default::default() }], ..facts.clone() }),
         see(Menu::Mine, with(&|_| {}), &facts),
         see(Menu::Mine, with(&|s| s.choices.own = vec![own("Explain", 1, "x"), own("Test it", 2, "x")]), &facts),
         see(Menu::Mine, with(&|s| s.is_on_keys = true), &facts),
