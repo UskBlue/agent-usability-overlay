@@ -2,6 +2,8 @@
 //! icons are, and which chat is on screen. It reads the names of panes and the places of icons there, not the messages, and keeps nothing.
 //! See TITLEBAR.md.
 pub mod chat;
+#[cfg(windows)]
+mod drag;
 mod look;
 pub mod project;
 mod recent;

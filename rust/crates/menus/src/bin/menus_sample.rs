@@ -1,5 +1,5 @@
 //! Draws every menu with made-up data to a picture, laid out as the C# program's `--sample file.png`: menus_sample file.png [light] [more]
-//! With "more": the states that picture does not have.
+//! With "more": the states that picture does not have. With "project": only that menu, drawn as the program does, where long words scroll.
 use overlay_menus::*;
 use overlay_ui::{picture, sample, Clock, El, Text, Theme};
 
@@ -86,7 +86,7 @@ fn main() {
     let theme = Theme::of(args.iter().any(|a| a == "light"));
     let all = if args.iter().any(|a| a == "more") { more(&theme) } else { menus(&theme) };
     let page = sample::page(&theme, &Clock::system(), all.into_iter().map(El::drop_actions).collect());
-    let (w, h, mut px) = picture(&Text::new(), &page, 2.0);
+    let (w, h, mut px) = if args.iter().any(|a| a == "project") { picture(&Text::new(), &draw(Menu::Project, &MenuState::default(), &Facts::default(), &theme), 2.0) } else { picture(&Text::new(), &page, 2.0) };
     for p in px.chunks_exact_mut(4) { p.swap(0, 2); }
     let to = args.first().map_or("menus.png", |a| a);
     let mut png = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(to).expect("a place to write to")), w as u32, h as u32);

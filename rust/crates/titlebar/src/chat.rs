@@ -73,6 +73,8 @@ mod tests {
             true
         }
         fn words(&self, p: Part) -> Option<String> { self.has(p).then(|| self.text.borrow().clone()) }
+        fn is_titled(&self, _: &str) -> bool { false }
+        fn attach(&self, _: &str, _: &str) -> bool { false }
         fn pause(&self, ms: u64) { self.time.set(self.time.get() + ms); }
     }
     impl Chats for App { fn boxes(&self) -> usize { match self.breaks { "box" => 0, "two" => 2, _ => 1 } } }

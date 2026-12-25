@@ -826,7 +826,7 @@ impl Core {
             _ => {
                 let Some(window) = self.window else { let words = self.no_chat(); self.say(Says::Project, words, true, desk); return };
                 if !(self.open)(&Page::Web(PROJECTS_PAGE.into())) { copy(self, "Copied, paste it in"); return; }
-                let (make, new) = (self.make_project.clone(), NewProject { name: ask::project_name(&self.choices), goal: self.choices.idea.trim().into(), prompt: text });
+                let (make, new) = (self.make_project.clone(), NewProject { name: ask::project_name(&self.choices), goal: self.choices.idea.trim().into(), rules: ask::project(&self.choices), line: ask::project_line(&self.choices), prompt: text });
                 self.say(Says::Project, "Making it...", false, desk);
                 self.work(move || Ok((make(window, &new), new)), |c, d, done| {
                     let Ok((made, new)) = done else { c.say(Says::Project, DIDNT_WORK, true, d); return };
