@@ -204,12 +204,24 @@ fn continue_with_new() {
 #[test]
 fn new_project() {
     let (mut s, mut f) = (MenuState::default(), facts());
-    assert!(has(Menu::Project, &s, &f, "Claude asks you before it makes anything there.") && has(Menu::Project, &s, &f, "Opens a new chat. Choose a folder and press Enter there."));
-    for (chip, note) in [("Yes", "Private at first. Each feature gets its own branch and goes into main when its tests pass."), ("No", "Stays on your PC."), ("Copy", "Copies the words. Paste them in a Claude project, where each task can have a thread."), ("Open chat", "Sends to: Holiday plan")] {
+    assert!(has(Menu::Project, &s, &f, "Claude asks you before it makes anything there.") && has(Menu::Project, &s, &f, "Makes a new project in Claude and starts its first chat with the prompt."));
+    for (chip, note) in [("Yes", "Private at first. Each feature gets its own branch and goes into main when its tests pass."), ("No", "Stays on your PC."), ("No", "Nothing picked, so the prompt says nothing about it."), ("Copy", "Copies the prompt, to paste it yourself."), ("Open chat", "Sends to: Holiday plan")] {
         assert_eq!(press(Menu::Project, &mut s, &f, chip), [E::Save, E::Redraw]);
         assert!(has(Menu::Project, &s, &f, note), "{note}");
     }
-    assert_eq!((s.choices.github.as_str(), s.choices.start.as_str()), ("No", "Open chat"));
+    assert_eq!((s.choices.github.as_str(), s.choices.start.as_str()), ("", "Open chat"));
+    // The default prompt can be read there, changed, and brought back. The choices are not in it.
+    let usual = overlay_model::PROJECT_PROMPT;
+    assert!(has(Menu::Project, &s, &f, usual) && has(Menu::Project, &s, &f, "Prompt, click in it to change it"));
+    s.act(A::Typed(Slot::ProjectPrompt, "Mine".into()), &f);
+    assert_eq!(s.act(A::Left(Slot::ProjectPrompt), &f), [E::Save]);
+    assert!(has(Menu::Project, &s, &f, "Mine") && has(Menu::Project, &s, &f, "Prompt, your own version") && !has(Menu::Project, &s, &f, usual));
+    s.act(A::Typed(Slot::ProjectName, "Shop".into()), &f);
+    assert_eq!(press(Menu::Project, &mut s, &f, "Reset"), [E::Save, E::Redraw]);
+    assert!(has(Menu::Project, &s, &f, usual) && s.choices.project_prompt.is_empty() && s.choices.project_name == "Shop", "only the prompt goes back");
+    s.act(A::Typed(Slot::ProjectPrompt, format!("{usual} ")), &f);
+    assert!(s.choices.project_prompt.is_empty(), "the default typed again is the default");
+    assert_eq!((A::ResetPrompt.menu(), Slot::of(overlay_ui::Id("project-prompt", 0))), (Some(Menu::Project), Slot::ProjectPrompt));
     s.act(A::Typed(Slot::Idea, "a shop".into()), &f);
     assert_eq!(s.closed(Menu::Project, &f), [E::Save], "kept when the menu closes");
     assert!(has(Menu::Project, &s, &f, "a shop"));

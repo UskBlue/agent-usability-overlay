@@ -25,9 +25,9 @@ pub const MODELS: [&str; 3] = ["Same", "Sonnet", "Haiku"];
 pub struct Help { pub count: String, pub model: String }
 pub const SIZES: [&str; 3] = ["Short", "Medium", "Long"];
 pub const ACTIONS: [&str; 3] = ["Just catch up", "Next step", "Keep going"];
-/// Whether a new project goes on GitHub, and where its first words go.
+/// Whether a new project goes on GitHub ("" when nothing is said about it), and where its prompt goes: a project of its own, made in the app.
 pub const GITHUBS: [&str; 3] = ["Ask me", "Yes", "No"];
-pub const STARTS: [&str; 3] = ["New chat", "Open chat", "Copy"];
+pub const STARTS: [&str; 3] = ["New project", "Open chat", "Copy"];
 /// The ready-made structures of a progress report, and what each is.
 pub const TEMPLATES: [(&str, &str); 6] = [
     ("Sorted", "Done, working on now, next, and what needs you"),
@@ -149,8 +149,10 @@ pub struct Choices {
     pub agents: String,
     pub action: String,
     pub new_extra: String,
-    /// The new project: what it is, whether it goes on GitHub, and where its first words go.
+    /// The new project: what it is and is called, the person's own prompt (empty for the usual one), whether it goes on GitHub, and where the prompt goes.
     pub idea: String,
+    pub project_name: String,
+    pub project_prompt: String,
     pub github: String,
     pub start: String,
     /// The progress report: its structure, what is added, and how often it is asked for on a schedule.
@@ -170,7 +172,7 @@ impl Default for Choices {
         Choices {
             count: "50".into(), level: "Normal".into(), picked: vec!["Visual".into(), "Function".into()], walk_extra: String::new(), is_remembering: true,
             look: "Wall".into(), is_short: false, is_plain: false, has_colors: false, help: ["0", "0", "4"].map(|n| Help { count: n.into(), model: "Same".into() }),
-            detail: "Medium".into(), agents: "Short".into(), action: "Next step".into(), new_extra: String::new(), idea: String::new(), github: "Ask me".into(), start: "New chat".into(), report: "Sorted".into(), report_extra: String::new(), often: "30".into(), unit: "Minutes".into(), own: vec![], keys: Keys::default(), hidden: vec![],
+            detail: "Medium".into(), agents: "Short".into(), action: "Next step".into(), new_extra: String::new(), idea: String::new(), project_name: String::new(), project_prompt: String::new(), github: "Ask me".into(), start: "New project".into(), report: "Sorted".into(), report_extra: String::new(), often: "30".into(), unit: "Minutes".into(), own: vec![], keys: Keys::default(), hidden: vec![],
             is_auto_sync: true, touched_auto_sync: false,
         }
     }

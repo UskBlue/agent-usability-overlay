@@ -41,7 +41,7 @@ impl Desk for Pretend {
 struct Told(Arc<Mutex<Snapshot>>);
 impl Provider for Told { fn app(&self) -> App { App::Claude } fn read(&mut self, _: &[serde_json::Value]) -> Snapshot { self.0.lock().unwrap().clone() } }
 
-struct Rig { core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>> }
+struct Rig { core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>>, /** How the next new project ends, and those that were asked for. */ made: Arc<Mutex<(overlay_titlebar::project::Made, Vec<(u64, overlay_titlebar::project::NewProject)>)>> }
 impl Drop for Rig { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.dir); } }
 
 static N: AtomicU32 = AtomicU32::new(0);
@@ -63,7 +63,10 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
     let (zip, update) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(Ok(false))));
     let title = Rc::new(RefCell::new("Holiday plan - Claude".to_string()));
     let (o, b, z, u) = (opened.clone(), begun.clone(), zip.clone(), update.clone());
+    let made = Arc::new(Mutex::new((overlay_titlebar::project::Made::Started, vec![])));
+    let m = made.clone();
     let outside = Outside {
+        make_project: Arc::new(move |w, new| { let mut m = m.lock().unwrap(); m.1.push((w, new.clone())); m.0 }),
         app, paths: actions::Paths::below(&dir), reader: Box::new(Told(shot.clone())),
         open: Box::new(move |p| { o.borrow_mut().push(match p { Page::Web(l) => l.clone(), Page::Reveal(p) => format!("reveal {}", p.display()) }); true }),
         title: { let t = title.clone(); Box::new(move |_| t.borrow().clone()) }, is_in_front: Box::new(|_| true), is_shift: Box::new(|| false), watch: Box::new(|_| Box::new(|_| ())),
@@ -71,7 +74,7 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
         published: Arc::new(|| Ok("1".into())), update: Arc::new(move || u.lock().unwrap().clone()), can_update: true, bad_version: 0,
         hand_over: Box::new(move || { *b.borrow_mut() += 1; None }), stands: Box::new(|| ()), pcs: None, is_updated: false, tries: false,
     };
-    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update };
+    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update, made };
     r.tell(Event::Start);
     r.tell(Event::Window(Some(7)));
     r.look("Holiday plan");
@@ -291,38 +294,48 @@ fn marks_on_old_ideas() {
 
 #[test]
 fn a_new_project() {
+    use overlay_titlebar::project::{Made, PROJECTS_PAGE};
     let mut r = rig();
     let idea = |r: &Rig| (r.core.state.choices.idea.clone(), actions::Choices::new(&r.core.paths.choices()).idea);
-    // One click opens a new chat with the words in it, and nothing is written in the open chat's folder.
+    let end = |r: &mut Rig| { r.until("the project", |r| r.core.says.project != "Making it..."); let says = r.core.says.project.clone(); r.tick(4000); assert_eq!(r.core.says.project, ""); says };
+    // One click makes one in the app's own window, and writes nothing in the open chat's folder.
     r.click(Part::Middle, "bar project", Button::Left);
-    assert_eq!(r.core.says.project, "Press Enter there");
-    assert!(r.opened.borrow()[0].starts_with("claude://code/new?q=Start%20a%20new%20project") && !r.opened.borrow()[0].contains("&folder="));
-    assert_eq!(fs::read_dir(&r.folder).unwrap().count(), 1);
+    assert_eq!((r.core.says.project.as_str(), r.opened.borrow().as_slice()), ("Making it...", &[PROJECTS_PAGE.to_string()][..]));
+    assert!(crate::outside::may_open(PROJECTS_PAGE));
     r.tell(Event::Shortcut(9));
-    assert_eq!(r.opened.borrow().len(), 1, "not a second time while it still says something");
-    r.tick(4000);
-    assert_eq!(r.core.says.project, "");
-    // With an idea, from the menu; the next project starts without it.
+    assert_eq!(r.opened.borrow().len(), 1, "not a second one while it is being made");
+    assert_eq!(end(&mut r), "Project started");
+    {
+        let made = r.made.lock().unwrap();
+        assert!(made.1.len() == 1 && made.1[0].0 == 7 && made.1[0].1.name == "New project" && made.1[0].1.goal.is_empty() && made.1[0].1.prompt.starts_with(overlay_model::PROJECT_PROMPT));
+    }
+    assert_eq!((fs::read_dir(&r.folder).unwrap().count(), r.desk.copied.as_str()), (1, ""));
+    // Filled in under the arrow, with a prompt of the person's own. The next project starts without the name and what it is, but with that prompt.
     r.press(Menu::Project);
-    r.act(menus::MenuAction::Typed(menus::Slot::Idea, "a candle shop".into()));
+    r.act(menus::MenuAction::Typed(menus::Slot::Idea, "a candle shop ".into()));
+    r.act(menus::MenuAction::Typed(menus::Slot::ProjectName, "Candles".into()));
+    r.act(menus::MenuAction::Typed(menus::Slot::ProjectPrompt, "My way.".into()));
     r.choose("Yes");
     r.choose("Start new project");
-    assert_eq!((r.menu(), idea(&r)), (None, Default::default()));
-    assert!(r.opened.borrow()[1].contains("a%20candle%20shop") && r.opened.borrow()[1].contains("It%20goes%20on%20GitHub"));
-    r.tick(4000);
-    // Too long for a link.
-    r.press(Menu::Project);
-    r.act(menus::MenuAction::Typed(menus::Slot::Idea, "long ".repeat(200)));
-    r.tell(Event::Shortcut(9));
-    assert_eq!((r.core.says.project.as_str(), r.opened.borrow()[2].as_str(), idea(&r)), ("Copied, paste it there", "claude://code/new?q=", Default::default()));
-    assert!(r.desk.copied.contains("long long"));
-    r.tick(4000);
-    // Copied, for a project of Claude's own.
+    assert_eq!((r.menu(), end(&mut r)), (None, "Project started".into()));
+    { let made = &r.made.lock().unwrap().1[1].1; assert!(made.name == "Candles" && made.goal == "a candle shop" && made.prompt.starts_with("My way.\n") && made.prompt.contains("a candle shop") && made.prompt.contains("Put it on GitHub") && made.prompt.starts_with(&made.rules) && made.line.starts_with("Let's start: a candle shop")); }
+    assert_eq!((idea(&r), r.core.state.choices.project_name.as_str(), r.core.state.choices.project_prompt.as_str()), (Default::default(), "", "My way."));
+    // When the app does not go along, the prompt is ready to paste, and what was filled in stays until there is a project.
+    for (made, says, left) in [(Made::No, "Copied, make it there", "a boat"), (Made::Unsure, "Copied, make it there", "a boat"), (Made::NoPrompt, "Copied, paste it there", "")] {
+        r.made.lock().unwrap().0 = made;
+        r.press(Menu::Project);
+        r.act(menus::MenuAction::Typed(menus::Slot::Idea, "a boat".into()));
+        r.choose("Start new project");
+        assert_eq!((end(&mut r).as_str(), idea(&r).0.as_str()), (says, left));
+        assert!(r.desk.copied.contains("a boat"));
+    }
+    // Copied, to paste it anywhere.
+    let before = r.opened.borrow().len();
     r.press(Menu::Project);
     r.choose("Copy");
     r.desk.copied.clear();
     r.choose("Start new project");
-    assert!(r.core.says.project == "Copied, paste it in" && r.desk.copied.starts_with("Start a new project") && r.opened.borrow().len() == 3);
+    assert!(r.core.says.project == "Copied, paste it in" && r.desk.copied.starts_with("My way.") && r.opened.borrow().len() == before);
     r.tick(4000);
     // To the open chat, and never to another one.
     r.chats(|c| c.can_take_own = true);

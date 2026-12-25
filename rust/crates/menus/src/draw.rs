@@ -1,7 +1,7 @@
 //! The menus themselves. Words and sizes are those of the C# version.
 use crate::{act::MenuAction as A, act::*, state::*};
 use overlay_model::time;
-use overlay_ui::{boxed, check, chip, clickable, column, ends, go, icon, key_box, line, line_box, menu, number_chip, pick, ring, room, row, scroll, sign, small, strong, switch, tab, text, text_box, topped, wrap, wrapped, Align, Color, El, Icon, Id, Keyed, KeyTold, Skin, Theme, Told, BLUE, GREEN, PICKED, RED};
+use overlay_ui::{boxed, check, chip, clickable, column, ends, field, go, icon, key_box, line, line_box, menu, number_chip, pick, ring, room, row, scroll, sign, small, strong, switch, tab, text, text_box, topped, wrap, wrapped, Align, Color, El, Icon, Id, Keyed, KeyTold, Skin, Theme, Told, BLUE, GREEN, PICKED, RED};
 
 type E = El<MenuAction>;
 
@@ -159,22 +159,29 @@ fn new(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
 fn project(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     let c = &state.choices;
     let app = facts.app.name();
+    let prompt = if c.project_prompt.is_empty() { overlay_model::PROJECT_PROMPT } else { &c.project_prompt };
     let all = vec![
         strong("Start a new project", theme.text, 12.0),
-        wrapped(format!("Tells {app} to keep the work sorted: each task in its own named thread, and each feature tested before it counts as done."), theme.dim).gap(3.0),
-        text_box(Slot::Idea.name(), "What you want to make, or leave it empty", &c.idea, 58.0, theme, told()),
+        line_box(Slot::ProjectName.name(), "Project name, or leave it empty", &c.project_name, 60, theme, told()),
+        text_box(Slot::Idea.name(), "What you want to make, or leave it empty", &c.idea, 44.0, theme, told()),
         chips("Put it on GitHub", &GITHUBS, &c.github, theme, Pick::GitHub),
-        wrapped(match c.github.as_str() { "Yes" => "Private at first. Each feature gets its own branch and goes into main when its tests pass.".into(), "No" => "Stays on your PC.".into(), _ => format!("{app} asks you before it makes anything there.") }, theme.dim).gap(4.0),
-        chips("Where it starts", &STARTS, &c.start, theme, Pick::Start),
+        wrapped(match c.github.as_str() {
+            "Yes" => "Private at first. Each feature gets its own branch and goes into main when its tests pass.".into(), "No" => "Stays on your PC.".into(), "Ask me" => format!("{app} asks you before it makes anything there."),
+            _ => "Nothing picked, so the prompt says nothing about it.".into(),
+        }, theme.dim).gap(4.0),
+        ends(dim(if c.project_prompt.is_empty() { "Prompt, click in it to change it" } else { "Prompt, your own version" }, theme).down(Align::Middle), small("Reset", BLUE, A::ResetPrompt).tip("Brings the default prompt back")).gap(9.0),
+        field(Slot::ProjectPrompt.name(), prompt, theme, told()).lines(1500).high(150.0).margin(0.0, 3.0, 0.0, 0.0),
+        wrapped("What you fill in and pick above is always added to it.", theme.dim).gap(4.0),
+        chips("Where it goes", &STARTS, &c.start, theme, Pick::Start),
         wrapped(match (c.start.as_str(), &facts.here) {
-            ("Copy", _) => format!("Copies the words. Paste them in a {app} project, where each task can have a thread."),
+            ("Copy", _) => "Copies the prompt, to paste it yourself.".into(),
             ("Open chat", Some(h)) => format!("Sends to: {}", h.title),
             ("Open chat", None) => format!("Open {} first", facts.a_chat()),
-            _ => "Opens a new chat. Choose a folder and press Enter there.".into(),
+            _ => format!("Makes a new project in {app} and starts its first chat with the prompt."),
         }, theme.dim).gap(4.0),
         go("Start new project", A::StartProject),
     ];
-    menu(column(all), 340.0, theme)
+    menu(column(all), 360.0, theme)
 }
 
 // ---- Progress report ----
