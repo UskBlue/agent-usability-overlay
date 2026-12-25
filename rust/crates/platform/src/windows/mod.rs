@@ -523,12 +523,12 @@ impl Desk for Overlay {
     }
     fn is_open(&self, id: MenuId) -> bool { self.menu.as_ref().is_some_and(|m| m.id == id) || self.torn.iter().any(|t| t.id == id) }
     fn set_caret(&mut self, id: MenuId, caret: Rect) {
-        let Some(m) = self.menu.as_ref().filter(|m| m.id == id) else { return };
+        let Some(h) = self.menu.as_ref().filter(|m| m.id == id).map(|m| m.h).or(self.torn.iter().find(|t| t.id == id).map(|t| t.h)) else { return };
         unsafe {
-            let c = ImmGetContext(m.h);
+            let c = ImmGetContext(h);
             if c.is_invalid() { return; }
             _ = ImmSetCompositionWindow(c, &COMPOSITIONFORM { dwStyle: CFS_POINT, ptCurrentPos: POINT { x: caret.l, y: caret.t }, ..Default::default() });
-            _ = ImmReleaseContext(m.h, c);
+            _ = ImmReleaseContext(h, c);
         }
     }
     fn set_tip(&mut self, picture: Option<Pixels>) {

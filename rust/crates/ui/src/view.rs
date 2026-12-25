@@ -143,9 +143,14 @@ impl<A: Clone + PartialEq> View<A> {
         let id = id.into();
         self.root.as_ref()?.all().into_iter().find(|e| e.id == Some(id) || matches!(&e.kind, Kind::Field(f) if f.id == id)).map(|e| { let (r, s) = (e.laid.at, self.scale); Px::new((r.x * s).round() as i32, (r.y * s).round() as i32, ((r.x + r.w) * s).round() as i32, ((r.y + r.h) * s).round() as i32) })
     }
+    /// Where the element that does this is. For tests.
+    #[doc(hidden)]
+    pub fn rect_doing(&self, action: &A) -> Option<Px> { self.root.as_ref()?.all().into_iter().find(|e| e.on.as_ref() == Some(action)).map(|e| self.px(e.laid.at)) }
     /// Whether the pointer is on that element.
     pub fn is_over(&self, id: impl Into<Id>) -> bool { let id = id.into(); self.root.as_ref().is_some_and(|r| r.all().iter().any(|e| e.id == Some(id) && e.laid.is_over)) }
     pub fn focused(&self) -> Option<Id> { self.focus }
+    /// Whether Enter makes a new line in the field that has the keyboard.
+    pub fn has_lines(&self) -> bool { self.focus.and_then(|id| self.field(id)).is_some_and(|f| f.has_lines) }
     /// Whether nothing under the pointer does anything: a menu can be taken there and dragged.
     pub fn is_free(&self) -> bool {
         let Some((x, y)) = self.mouse else { return false };

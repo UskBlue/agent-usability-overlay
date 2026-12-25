@@ -464,3 +464,36 @@ fn an_address_typed_for_real() {
     h.redraw();
     assert!(!h.shown().contains(&"MY-PC".to_string()), "emptied, as in the C# version");
 }
+
+/// Several menus can be open at once, once they are dragged off their buttons.
+#[test]
+fn one_menu_leaves_the_boxes_of_another_alone() {
+    let (mut s, f) = (MenuState::default(), facts());
+    s.act(A::Typed(Slot::Link, "github.com/me".into()), &f);
+    s.act(A::Typed(Slot::Address, "MY-PC".into()), &f);
+    s.act(A::Typed(Slot::Count, "7".into()), &f);
+    let turn = s.turn;
+    press(Menu::New, &mut s, &f, "Long");
+    press(Menu::Settings, &mut s, &f, "Usage");
+    s.opened(Menu::Saves);
+    s.closed(Menu::Project, &f);
+    assert_eq!((s.link(&f), s.address_box.as_str(), s.count_box.as_deref(), s.typing, s.turn), ("github.com/me", "MY-PC", Some("7"), Some(Slot::Count), turn));
+    s.act(A::KeyTurned(1, true), &f);
+    s.closed(Menu::New, &f);
+    assert_eq!(s.picking, Some(1), "the box for keys still waits");
+    press(Menu::Walk, &mut s, &f, "Deep");
+    assert_eq!((s.count_box.as_deref(), s.link(&f)), (None, "github.com/me"));
+    press(Menu::Sync, &mut s, &f, "My PCs");
+    assert!(s.link_box.is_none() && s.address_box.is_empty());
+}
+
+#[test]
+fn every_menu_has_a_handle_or_a_cross() {
+    let all = [Menu::Walk, Menu::New, Menu::Project, Menu::Saves, Menu::Mine, Menu::Settings, Menu::Sync];
+    let (mut s, f) = (MenuState::default(), facts());
+    let crosses = |m, s: &MenuState| kinds(|e| e.on == Some(A::PutAway), &tree(m, s, &f));
+    for m in all { assert_eq!(crosses(m, &s), 0, "{m:?}"); }
+    s.torn = all.to_vec();
+    for m in all { assert_eq!(crosses(m, &s), 1, "{m:?}"); assert_eq!(tree(m, &s, &f).all().into_iter().filter_map(|e| e.on.as_ref()).filter_map(A::menu).find(|x| *x != m), None, "{m:?}: all it does is its own"); }
+    assert_eq!(words(Menu::Settings, &s, &f).iter().filter(|w| *w == "Settings").count(), 1);
+}

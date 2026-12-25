@@ -641,6 +641,170 @@ fn a_list_is_dragged_off_and_stays() {
     }
 }
 
+/// Drags the open menu off its button by its handle, and lets it go.
+fn drag_off(r: &mut Rig) -> Place {
+    let menu = r.menu().unwrap();
+    let (id, x) = (id_of(menu), r.desk.picture.w / 2);
+    let go = |r: &mut Rig, on, what| r.tell(Event::Mouse { on, what });
+    go(r, Place::Menu(id), Mouse::Move { x, y: 6 });
+    go(r, Place::Menu(id), Mouse::Down { x, y: 6, button: Button::Left, at: 1 });
+    go(r, Place::Menu(id), Mouse::Move { x: x + 40, y: 30 });
+    go(r, Place::Menu(id + TORN), Mouse::Up { x, y: 6, button: Button::Left, at: 2 });
+    assert!(r.menu().is_none() && r.core.is_torn(menu), "{menu:?} comes off");
+    Place::Menu(id + TORN)
+}
+fn torn(r: &Rig, menu: Menu) -> &Drawn<menus::MenuAction> { let Body::Menu(d) = &r.core.torn.iter().find(|s| s.menu == Some(menu)).unwrap().body else { panic!() }; d }
+fn says(r: &Rig, menu: Menu, w: &str) -> bool { words(torn(r, menu).view.tree()).contains(w) }
+/// A real click in the middle of something.
+fn hit(r: &mut Rig, on: Place, p: ui::Px) {
+    let (x, y, at) = ((p.l + p.r) / 2, (p.t + p.b) / 2, 1_000_000 * N.fetch_add(1, SeqCst));
+    for what in [Mouse::Move { x, y }, Mouse::Down { x, y, button: Button::Left, at }, Mouse::Up { x, y, button: Button::Left, at }] { r.tell(Event::Mouse { on, what }); }
+}
+/// Where what does this is, in a menu that was torn off.
+fn spot(r: &Rig, menu: Menu, action: &menus::MenuAction) -> ui::Px { torn(r, menu).view.rect_doing(action).unwrap_or_else(|| panic!("no {action:?}")) }
+fn field(r: &Rig, menu: Menu, name: &str) -> ui::Px { let v = &torn(r, menu).view; let id = v.tree().unwrap().all().iter().find_map(|e| match &e.kind { ui::Kind::Field(f) if f.id.0 == name => Some(f.id), _ => None }).unwrap(); v.rect_of(id).unwrap() }
+
+#[test]
+fn every_menu_is_dragged_off_and_stays() {
+    let mut r = rig();
+    for menu in MENUS { r.press(menu); drag_off(&mut r); }
+    assert_eq!((r.core.torn.len(), r.desk.torn.len()), (MENUS.len(), MENUS.len()), "all of them at once");
+    r.tell(Event::Shown(false));
+    r.tell(Event::Shown(true));
+    r.read();
+    assert_eq!(r.desk.torn.len(), MENUS.len(), "they stay without the app");
+    for menu in MENUS {
+        if matches!(menu, Menu::Usage | Menu::Logistics) { continue; }
+        // The cross, and then again with the button.
+        let p = spot(&r, menu, &menus::MenuAction::PutAway);
+        hit(&mut r, Place::Menu(id_of(menu) + TORN), p);
+        assert!(!r.core.is_torn(menu) && !r.core.state.torn.contains(&menu) && !r.desk.torn.iter().any(|t| t.0 == id_of(menu) + TORN), "{menu:?}: its cross puts it away");
+        r.press(menu);
+        assert_eq!(r.menu(), Some(menu));
+        drag_off(&mut r);
+        r.press(menu);
+        assert!(r.menu().is_none() && !r.core.is_torn(menu), "{menu:?}: its button puts it away");
+    }
+    r.click(Part::Right, ui::row_of(Menu::Usage, r.core.shown()).1, Button::Right);
+    let (id, y) = (CONTEXT, r.desk.picture.h - 3);
+    for what in [Mouse::Move { x: 9, y }, Mouse::Down { x: 9, y, button: Button::Left, at: 5 }, Mouse::Move { x: 90, y: 90 }] { r.tell(Event::Mouse { on: Place::Menu(id), what }); }
+    assert_eq!(r.desk.torn.len(), 2, "the menu of the right mouse button is no button's");
+}
+
+#[test]
+fn a_menu_that_was_dragged_off_works() {
+    let mut r = rig();
+    r.press(Menu::New);
+    let new = drag_off(&mut r);
+    r.press(Menu::Sync);
+    let sync = drag_off(&mut r);
+    // What is typed in one stays while another is used.
+    let p = field(&r, Menu::Sync, "link");
+    hit(&mut r, sync, p);
+    assert!(r.desk.is_typed, "it takes the keyboard");
+    r.tell(Event::Key { menu: id_of(Menu::Sync) + TORN, key: Key::Letter('A'), held: Held { ctrl: true, ..Default::default() } });
+    r.tell(Event::Text { menu: id_of(Menu::Sync) + TORN, text: "github.com/some".into() });
+    let p = spot(&r, Menu::New, &menus::MenuAction::Pick(menus::Pick::Detail, "Long".into()));
+    hit(&mut r, new, p);
+    assert_eq!(r.core.state.choices.detail, "Long");
+    assert!(says(&r, Menu::New, "Your last 60 requests"), "it shows what was picked");
+    r.press(Menu::Walk);
+    r.choose("Deep");
+    assert_eq!(r.core.state.link_box.as_ref().map(|l| l.1.as_str()), Some("github.com/some"), "half a link is still there");
+    // Enter in a box of many lines makes a line; Esc gives the keyboard back, and keeps the words.
+    let id = id_of(Menu::New) + TORN;
+    let p = field(&r, Menu::New, "new-extra");
+    hit(&mut r, new, p);
+    r.tell(Event::Text { menu: id, text: "in".into() });
+    r.tell(Event::Key { menu: id, key: Key::Enter, held: Held::default() });
+    assert!(r.desk.is_typed);
+    r.tell(Event::Text { menu: id, text: "Dutch".into() });
+    r.tell(Event::Key { menu: id, key: Key::Escape, held: Held::default() });
+    assert!(!r.desk.is_typed && r.core.is_torn(Menu::New));
+    let kept = actions::Choices::new(&r.core.paths.choices()).new_extra;
+    assert_eq!(kept.split_whitespace().collect::<Vec<_>>(), ["in", "Dutch"]);
+    // Its work starts, and it stays.
+    let p = spot(&r, Menu::New, &menus::MenuAction::StartNew);
+    hit(&mut r, new, p);
+    r.until("the note", |r| r.core.says.new == "Press Enter there");
+    assert!(r.core.is_torn(Menu::New));
+}
+
+#[test]
+fn a_menu_that_was_dragged_off_follows_the_chat() {
+    let mut r = rig();
+    let other = r.dir.join("projects").join("Garden");
+    fs::create_dir_all(&other).unwrap();
+    { let mut s = r.shot.lock().unwrap(); let mut c = s.chats[0].clone(); (c.id, c.title, c.folder) = ("def".into(), "Tulips".into(), Some(other.to_string_lossy().into_owned())); s.known.push(c.clone()); s.chats.push(c); }
+    r.read();
+    r.press(Menu::Saves);
+    let saves = drag_off(&mut r);
+    assert!(says(&r, Menu::Saves, "Save points: Shop"));
+    let p = spot(&r, Menu::Saves, &menus::MenuAction::MakeSave);
+    hit(&mut r, saves, p);
+    r.until("the save point", |r| r.core.says.save.starts_with("Saved"));
+    assert!(says(&r, Menu::Saves, "Put back"), "the new one shows by itself");
+    let file = SavePoint::list(&r.core.paths, &r.folder.to_string_lossy())[0].file.to_string_lossy().into_owned();
+    let back = menus::MenuAction::PutBack(file);
+    let p = spot(&r, Menu::Saves, &back);
+    hit(&mut r, saves, p);
+    assert!(says(&r, Menu::Saves, "Sure? Click again"));
+    r.look("Tulips");
+    assert!(says(&r, Menu::Saves, "Save points: Garden") && !says(&r, Menu::Saves, "Put back"), "{}", words(torn(&r, Menu::Saves).view.tree()));
+    r.look("Holiday plan");
+    assert!(says(&r, Menu::Saves, "Put back") && !says(&r, Menu::Saves, "Sure?"), "it asks again");
+}
+
+#[test]
+fn new_ideas_show_in_the_gallery_walk_that_was_dragged_off() {
+    let mut r = rig();
+    r.press(Menu::Walk);
+    drag_off(&mut r);
+    r.click(Part::Middle, "bar walk", Button::Left);
+    assert!(!says(&r, Menu::Walk, "Past ideas ("));
+    fs::write(r.walk().join("ideas.json"), r#"{"title":"T","ideas":[["One"],["Two"]]}"#).unwrap();
+    r.read();
+    assert!(says(&r, Menu::Walk, "Past ideas (2)"));
+}
+
+#[test]
+fn a_menu_that_was_dragged_off_never_holds_up_an_update() {
+    let mut r = rig();
+    r.press(Menu::Mine);
+    let mine = drag_off(&mut r);
+    assert!(!r.core.is_in_hand(true));
+    let p = spot(&r, Menu::Mine, &menus::MenuAction::OwnTab { is_keys: true });
+    hit(&mut r, mine, p);
+    let p = field(&r, Menu::Mine, "key");
+    hit(&mut r, mine, p);
+    assert!(r.desk.is_typed && r.desk.is_paused && r.core.is_in_hand(true), "but while something is typed in it, it does");
+    r.tell(Event::Key { menu: id_of(Menu::Mine) + TORN, key: Key::Letter('K'), held: Held { ctrl: true, alt: true, ..Default::default() } });
+    assert!(!r.desk.is_typed && !r.desk.is_paused && !r.core.is_in_hand(true));
+    assert_eq!(r.core.state.choices.keys.chosen[0], "Ctrl+Alt+K");
+    // At the end the words that are still being typed are kept.
+    r.press(Menu::Walk);
+    let walk = drag_off(&mut r);
+    let p = field(&r, Menu::Walk, "walk-extra");
+    hit(&mut r, walk, p);
+    r.tell(Event::Text { menu: id_of(Menu::Walk) + TORN, text: "only birds".into() });
+    r.tell(Event::Scale(1.5));
+    assert!(says(&r, Menu::Walk, "GalleryWalk") && r.core.is_in_hand(true), "another scaling changes nothing");
+    r.tell(Event::AppEnded);
+    assert!(r.desk.is_over);
+    assert_eq!(actions::Choices::new(&r.core.paths.choices()).walk_extra, "only birds");
+}
+
+#[test]
+fn what_went_wrong_shows_in_the_menu_that_was_dragged_off() {
+    let mut r = rig();
+    *r.update.lock().unwrap() = Err(Trouble::new("There is a newer version"));
+    r.press(Menu::Sync);
+    drag_off(&mut r);
+    r.click(Part::Left, "bar sync", Button::Left);
+    r.until("the answer", |r| r.core.says.sync == "Didn't work");
+    assert!(r.menu().is_none() && r.core.is_torn(Menu::Sync) && says(&r, Menu::Sync, "There is a newer version"));
+}
+
 #[test]
 fn a_max_stops_the_chat_until_it_is_raised() {
     for app in [App::Claude, App::Antigravity] {

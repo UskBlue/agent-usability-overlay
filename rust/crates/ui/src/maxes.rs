@@ -87,12 +87,4 @@ pub(crate) fn maxes(shot: &Snapshot, lists: &Lists, theme: &Theme, clock: &Clock
     column(all)
 }
 
-/// A list that hangs under its button has a small handle: dragged by that, or by any place that does nothing, it stays open. Then it has a name and a cross.
-pub(crate) fn panel(mut all: Vec<El<ListAction>>, name: &str, is_torn: bool, theme: &Theme) -> El<ListAction> {
-    if is_torn {
-        let cross = shape(Shape::Path { data: "M0,0 L8,8 M8,0 L0,8".into(), color: theme.dim, thick: 1.4, is_round: false }, 8.0, 8.0);
-        let cross = boxed(cross, Skin { over: Some(theme.raised), down: Some(theme.line), round: [6.0; 4], pad: Edges::all(6.0), ..Skin::default() }).margin(0.0, -4.0, -5.0, -2.0).tip("Close").on(ListAction::PutAway);
-        all.insert(0, ends(strong(name, theme.dim, 11.0), cross).margin(0.0, 0.0, 0.0, 7.0));
-    } else { all.insert(0, boxed(room(0.0), Skin { back: theme.line, round: [1.5; 4], ..Skin::default() }).wide(34.0).high(3.0).across(Align::Middle).margin(0.0, -7.0, 0.0, 4.0)); }
-    menu(column(all), 420.0, theme)
-}
+pub(crate) fn panel(all: Vec<El<ListAction>>, name: &str, is_torn: bool, theme: &Theme) -> El<ListAction> { topped(menu(column(all), 420.0, theme), name, is_torn.then_some(ListAction::PutAway), theme) }
