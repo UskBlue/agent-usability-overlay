@@ -657,6 +657,18 @@ fn a_menu_that_was_dragged_off_follows_the_chat() {
 }
 
 #[test]
+fn new_ideas_show_in_the_gallery_walk_that_was_dragged_off() {
+    let mut r = rig();
+    r.press(Menu::Walk);
+    drag_off(&mut r);
+    r.click(Part::Middle, "bar walk", Button::Left);
+    assert!(!says(&r, Menu::Walk, "Past ideas ("));
+    fs::write(r.walk().join("ideas.json"), r#"{"title":"T","ideas":[["One"],["Two"]]}"#).unwrap();
+    r.read();
+    assert!(says(&r, Menu::Walk, "Past ideas (2)"));
+}
+
+#[test]
 fn a_menu_that_was_dragged_off_never_holds_up_an_update() {
     let mut r = rig();
     r.press(Menu::Mine);

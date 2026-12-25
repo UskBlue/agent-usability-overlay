@@ -384,9 +384,11 @@ impl Core {
             if let Body::List(d) = &mut self.torn[i].body { d.view.set(&self.text, tree, now); }
         }
     }
+    fn collect_ideas(&self) { if let Some(folder) = self.folder() { let _ = gallery::collect(&folder); } }
     /// The other menus are about the open chat, so they go along with it.
     fn redraw_torn_menus(&mut self) {
         if !self.torn.iter().any(|s| matches!(s.body, Body::Menu(_))) { return; }
+        if self.is_torn(Menu::Walk) { self.collect_ideas(); }
         let (now, facts) = (time::now(), self.facts());
         // "Sure?" was asked about the chat before.
         if self.torn.iter().any(|s| matches!(s.body, Body::Menu(_)) && s.facts.folder() != facts.folder()) { self.state.asked = None; }
@@ -433,7 +435,7 @@ impl Core {
             Some(menu) => {
                 self.state.opened(menu);
                 // Ideas that Claude wrote since are added to the list.
-                if menu == Menu::Walk { if let Some(folder) = self.here().and_then(|c| c.folder.clone()) { let _ = gallery::collect(&folder); } }
+                if menu == Menu::Walk { self.collect_ideas(); }
                 if std::mem::take(&mut self.wants_pcs) && menu == Menu::Sync { self.state.is_on_pcs = true; self.state.pc_words.clear(); }
                 let facts = self.facts();
                 let mut d = Drawn::new(scale);
