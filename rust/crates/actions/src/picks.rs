@@ -169,22 +169,40 @@ impl Picks {
         all.into_iter().map(|s| (s.1, s.2)).collect()
     }
 
-    /// The words for the chat. The first line begins as the mod wants it. A walk in a project has no files on this PC to point at.
+    /// The words for the main chat of a project, where the person sees them being typed: only what they chose. What to do with it is told in the page's note.
+    fn short(&self) -> String {
+        let of = if self.title.is_empty() { String::new() } else { format!(" from \"{}\"", self.title.replace('"', "'")) };
+        let mut s = match &self.more { Some(like) => format!("GalleryWalk: ten more ideas like {}{of}.\n", like.noted()), None => format!("GalleryWalk: my picks{of}.\n") };
+        if self.more.is_some() { if !self.build.is_empty() { s += &format!("I picked: {}\n", list(&self.build)); } }
+        else {
+            let steps = self.steps();
+            let goes = steps.iter().any(|p| p.0 > 1);
+            let mut last = 0;
+            for (i, (go, words)) in steps.iter().enumerate() {
+                if goes && *go != last { s += &format!("Part {go}:\n"); last = *go; }
+                s += &format!("{}. {words}\n", i + 1);
+            }
+            if !self.notes.is_empty() { s += &format!("Comments: {}\n", self.notes.iter().map(Pick::noted).collect::<Vec<_>>().join("; ")); }
+        }
+        if !self.no.is_empty() { s += &format!("Not for me: {}\n", self.no.iter().map(Pick::noted).collect::<Vec<_>>().join("; ")); }
+        if !self.top.is_empty() && self.more.is_none() { s += &format!("My own order, best first: {}\n", list(&self.top)); }
+        s
+    }
+
+    /// The words for the chat. The first line begins as the mod wants it.
     pub fn words(&self, walk: &Walk) -> String {
-        let is_project = !walk.project.is_empty();
+        if !walk.project.is_empty() { return self.short(); }
         let at = format!("{}/{}", crate::ask::IDEAS, walk.id);
-        let ideas = if is_project { "the gallery's ideas.json".to_string() } else { format!("{at}/ideas.json") };
-        let again = format!("Then publish it again to the same artifact{}, and give me the link.", if is_project { String::new() } else { format!(", whose link is in {at}/link.txt") });
-        // A project can have several galleries in one chat. In a chat the folder tells which one it is.
-        let title = if self.title.is_empty() || !is_project { String::new() } else { format!(" from the gallery \"{}\"", self.title.replace('"', "'")) };
+        let ideas = format!("{at}/ideas.json");
+        let again = format!("Then publish it again to the same artifact, whose link is in {at}/link.txt, and give me the link.");
         if let Some(like) = &self.more {
-            let mut s = format!("GalleryWalk: brainstorm ten more ideas in the direction of idea {}{title}.\n\n", like.noted());
+            let mut s = format!("GalleryWalk: brainstorm ten more ideas in the direction of idea {}.\n\n", like.noted());
             s += &format!("- Read {ideas}, and don't repeat what is in it. Add the ten at the end of \"more\" as {{\"like\":{},\"ideas\":[...]}}, best first, in the same form. Leave all else in it as it is.\n", like.number);
             if !self.build.is_empty() { s += &format!("- What I picked so far, so lean toward it: {}\n", list(&self.build)); }
             if !self.no.is_empty() { s += &format!("- Not for me, so stay away from what is like it: {}\n", list(&self.no)); }
             return s + &format!("- {again} Do not build any of them until I have picked.\n");
         }
-        let mut s = format!("GalleryWalk: my picks{title}. More on each idea is in {ideas}.\n");
+        let mut s = format!("GalleryWalk: my picks. More on each idea is in {ideas}.\n");
         let steps = self.steps();
         if !steps.is_empty() {
             if steps.len() > 1 { s += "\nDo these, in this order:\n"; } else { s += "\n"; }
@@ -203,7 +221,7 @@ impl Picks {
             for p in self.no.iter().filter(|p| !p.note.is_empty()) { s += &format!("- {}\n", p.noted()); }
         }
         if !self.top.is_empty() { s += &format!("\nMy own order, best first: {}\n", list(&self.top)); }
-        if !self.build.is_empty() && !is_project { s += &format!("\nEach time one is built and works, add its number to {at}/built.txt.\n"); }
+        if !self.build.is_empty() { s += &format!("\nEach time one is built and works, add its number to {at}/built.txt.\n"); }
         s
     }
 
@@ -267,7 +285,9 @@ mod tests {
         let mut w = Walks::new(&d.join("walks.json"));
         let Got::Picks(walk, p) = w.take(&text(r#"{"id":"abcdefgh1","title":"T","build":[{"n":1,"name":"One","go":1,"at":2}],"explain":[{"n":2,"name":"Two","note":"why?","go":1,"at":1}]}"#), 2000) else { panic!() };
         assert_eq!((walk.project.as_str(), walk.folder.as_str()), ("chan_1", ""));
-        assert_eq!(p.keep(&walk), "GalleryWalk: my picks from the gallery \"T\". More on each idea is in the gallery's ideas.json.\n\nDo these, in this order:\n1. Explain 2, \"Two\" more, and don't build it yet. My comment: why?\n2. Build 1, \"One\"\n\nTo explain one, put its longer story in \"details\" in the gallery's ideas.json, by its number. Then publish it again to the same artifact, and give me the link.\n");
+        assert_eq!(p.keep(&walk), "GalleryWalk: my picks from \"T\".\n1. Explain 2, \"Two\" more, and don't build it yet. My comment: why?\n2. Build 1, \"One\"\n");
+        let Got::Picks(walk, p) = w.take(&text(r#"{"id":"abcdefgh2","title":"T","more":[{"n":2,"name":"Two"}],"build":[{"n":1,"name":"One","go":1,"at":1}],"no":[{"n":3,"name":"Three","note":"too big"}]}"#), 2000) else { panic!() };
+        assert_eq!(p.keep(&walk), "GalleryWalk: ten more ideas like 2, \"Two\" from \"T\".\nI picked: 1, \"One\"\nNot for me: 3, \"Three\". My comment: too big\n");
         assert!(!d.join(ask::IDEAS).exists());
     }
 

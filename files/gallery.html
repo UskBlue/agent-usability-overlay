@@ -11,9 +11,17 @@ drawing, 320 wide and 160 high: "COLOR|shape|shape", the first being the backgro
   COLOR: K ink, W white, G grey, B blue, Y yellow, R red, P pink, T teal, or 1 to 5 from "colors".
 Only when asked for: "colors" (wall, card, accent, two more), "details":{"12":"longer text"} by the idea's number,
   "more":[{"like":12,"ideas":[IDEA]}] for later ideas. Add to the end of "more"; never move ideas, as their numbers would change.
-In a Claude project, where the message gives a code, a walk, first and look: save this page as index.html, put those in the script with id "settings" below
-  and change nothing else in it. Write ideas.json beside it, with 2 to 6 topics as the groups, and publish the two as one artifact with the title of the ideas as
-  its title. When picks come later that ask for more, change that ideas.json and publish it again to the same artifact.
+In a Claude project the person sends one short line that leads here. It asks for that many unique ideas or more for the project, as one private artifact.
+  Look at the project first, drop ideas that are too alike or were in an earlier gallery of it, and rank the rest, the best for the person first. The words after
+  the number are styles: spread the ideas evenly over them, and without any go in many directions. Work alone, unless the line names helpers: those each
+  brainstorm in another direction and give back names with one line each, and you keep the best. Quick: keep it short. Deep: go in many more directions.
+  Short first: only the name, one line and the drawing, and what to know first stays empty until the person picks. No big words: write for someone who
+  does not code. Project colors: give the project's 3 to 5 main colors in "colors". Repeats are fine: ideas from earlier galleries may come back.
+  Save this page as index.html and put the code from the line in the script with id "settings" below, as "code" and as "walk", and the look, if one is named, as
+  "look" (Wall, Minimal or Slides). Change nothing else in it. Write ideas.json with 2 to 6 topics as the groups, and publish the two as one artifact with the title of
+  the ideas as its title. Then give the link and your five favorites, and build none until the picks come.
+  Picks come as a line too. Do what it says in that order, one part at a time: finish and test it, tell it in short, then go on. An idea to explain is not built
+  yet: put its longer story in "details". For ten more like one, add them to "more". After either, publish again to the same artifact and give the link.
 No second file possible? Put the same JSON in the empty script with id "ideas" below, each < in it as \u003c. -->
 <html lang="en"><head><meta charset="utf-8"><title>GalleryWalk</title>
 <meta name="claude:search" content="A gallery of ideas. Tabs hold the ideas by topic, ranked best first. Each card can be picked, sent back for more detail, turned down, and every card takes a comment. There is a slide show, a build order to sort and a round of this one or that one.">

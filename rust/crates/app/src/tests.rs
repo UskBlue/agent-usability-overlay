@@ -277,8 +277,8 @@ fn a_walk_in_a_project() {
     press(&mut r, Asked::Sent);
     assert_eq!((r.core.says.walk.as_str(), r.desk.is_watching), ("Sent to Claude", true));
     let line = sent(&mut r).remove(0).1;
-    assert!(line.starts_with("GalleryWalk: brainstorm") && line.contains("for this project") && !r.folder.join("gallery-walk").exists() && r.opened.borrow().is_empty(), "{line}");
-    let code = line.split("with code ").nth(1).unwrap()[..20].to_string();
+    assert!(line.starts_with("GalleryWalk, 50 ideas") && line.len() < 260 && !r.folder.join("gallery-walk").exists() && r.opened.borrow().is_empty(), "{line}");
+    let code = line.split("(code ").nth(1).unwrap()[..20].to_string();
     r.tick(4000);
 
     // The picks go to the same project, in one line.
@@ -286,7 +286,7 @@ fn a_walk_in_a_project() {
     assert_eq!(r.core.says.walk, "Sending picks...");
     r.until("the picks", |r| !r.core.is_sending);
     let line = sent(&mut r).remove(0).1;
-    assert!(r.core.says.walk == "Picks sent" && r.core.waiting.is_none() && line.starts_with("GalleryWalk: my picks from the gallery \"T\".") && !line.contains('\n') && !line.contains(&code), "{line}");
+    assert!(r.core.says.walk == "Picks sent" && r.core.waiting.is_none() && line.starts_with("GalleryWalk: my picks from \"T\".") && !line.contains('\n') && !line.contains(&code), "{line}");
 
     // Something is in the way: they wait in the menu, and are ready to paste.
     r.asked.lock().unwrap().0 = Asked::Draft;

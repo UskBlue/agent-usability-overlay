@@ -792,7 +792,7 @@ impl Core {
     /// Claude can't read this PC from there, so it gets the page from GitHub, and the walk has no folder.
     fn walk_in_project(&mut self, window: u64, desk: &mut dyn Desk) {
         let (id, code) = (gallery::new_id(), net::Pcs::new_code());
-        let line = gallery::line(&self.choices, &id, &code, net::update::VERSION);
+        let line = gallery::line(&self.choices, &code, net::update::VERSION);
         self.is_sending = true;
         self.say(Says::Walk, "Sending...", false, desk);
         let ask = self.ask_project.clone();
