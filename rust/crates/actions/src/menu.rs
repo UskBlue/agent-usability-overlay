@@ -64,15 +64,16 @@ pub fn page(page: &str, folder: &str) -> Option<Page> {
     full(&Path::new(folder).join(page).to_string_lossy()).filter(|p| p.exists()).map(Page::Reveal)
 }
 
-/// When the open chat can't take the walk's prompt: leaves it in the project's folder. Gives the link that opens a new chat to do it.
-pub fn walk_in_new(chat: Option<&Chat>, text: &str) -> Result<String, Trouble> {
+/// When the open chat can't take the walk's prompt: leaves it in the project's folder, beside its page if it has one (`id`). Gives the link that opens a new chat to do it.
+pub fn walk_in_new(chat: Option<&Chat>, text: &str, id: Option<&str>) -> Result<String, Trouble> {
     let (chat, folder) = with_folder(chat)?;
     let dir = Path::new(folder).join(ask::IDEAS);
     if !Path::new(folder).is_dir() { return Err(failed(())); } // Not made again, empty.
     fs::create_dir_all(&dir).map_err(failed)?;
     let words = format!("\"This chat\" below means the project in this folder, last worked on in the chat \"{}\".\n\n{text}", ask::cut(&chat.title, 80));
-    paths::write(&dir.join("next-walk.md"), words.as_bytes()).map_err(failed)?;
-    Ok(ask::new_chat(folder, &format!("Do the GalleryWalk described in {}/next-walk.md", ask::IDEAS)))
+    let at = id.map_or("next-walk.md".to_string(), |id| format!("{id}/{}", crate::gallery::WORDS));
+    paths::write(&dir.join(&at), words.as_bytes()).map_err(failed)?;
+    Ok(ask::new_chat(folder, &format!("Do the GalleryWalk described in {}/{at}", ask::IDEAS)))
 }
 fn with_folder(chat: Option<&Chat>) -> Result<(&Chat, &str), Trouble> {
     chat.and_then(|c| Some((c, c.folder.as_deref().filter(|f| !f.is_empty())?))).ok_or_else(|| Trouble::new(OPEN_A_CHAT))
@@ -271,9 +272,9 @@ mod tests {
         let dir = test_dir("new-chat"); let folder = dir.join("proj"); let t = dir.join("t.jsonl");
         fs::write(&t, "{\"type\":\"user\",\"message\":{\"content\":\"build it\"}}\n").unwrap();
         let mut chat = Chat { id: "a".into(), title: "T".repeat(79) + "\u{1F600}x", folder: Some(folder.to_str().unwrap().into()), saved_at: Some(t), ..Default::default() };
-        assert!(walk_in_new(Some(&chat), "x").is_err() && !folder.exists(), "a folder that is gone is not made");
+        assert!(walk_in_new(Some(&chat), "x", None).is_err() && !folder.exists(), "a folder that is gone is not made");
         fs::create_dir(&folder).unwrap();
-        assert!(walk_in_new(Some(&chat), "GalleryWalk: x").unwrap().starts_with("claude://code/new?q=Do%20the%20GalleryWalk%20described%20in%20gallery-walk%2Fnext-walk.md&folder="));
+        assert!(walk_in_new(Some(&chat), "GalleryWalk: x", None).unwrap().starts_with("claude://code/new?q=Do%20the%20GalleryWalk%20described%20in%20gallery-walk%2Fnext-walk.md&folder="));
         assert_eq!(fs::read_to_string(folder.join("gallery-walk/next-walk.md")).unwrap(), format!("\"This chat\" below means the project in this folder, last worked on in the chat \"{}\".\n\nGalleryWalk: x", "T".repeat(79)));
         let files = [FileUse { path: "mine.txt".into(), chats: vec!["a".into()], ..Default::default() }, FileUse { path: "other.txt".into(), chats: vec!["b".into()], ..Default::default() }];
         assert!(continue_with_new(Some(&chat), &c(), &files).unwrap().contains("HANDOFF.md%20and%20set%20up"));

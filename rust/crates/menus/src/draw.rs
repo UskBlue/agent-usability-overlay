@@ -45,15 +45,34 @@ fn walk(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     counts.push(number_chip(Slot::Count.name(), &own, "Custom", 3, theme, told()).tip(format!("Your own number, up to {MOST_IDEAS}")));
     all.push(pick("How many ideas", counts, theme));
     all.push(chips("Level", &LEVELS, &c.level, theme, Pick::Level));
-    all.push(dim(match c.level.as_str() { "Deep" => "4 helpers brainstorm. Uses the most of your limit.", "Quick" => "Short ideas, uses the least of your limit.", _ => "Looks at your project first." }, theme).gap(4.0));
+    let help = c.help();
+    all.push(dim(match (help.count.as_str(), c.level.as_str()) {
+        ("0", "Quick") => "Short ideas, uses the least of your limit.".to_string(),
+        ("0", "Deep") => "Looks at your project, and in many directions.".into(),
+        ("0", _) => "Looks at your project first.".into(),
+        (n, level) => format!("{n} {}helpers brainstorm. {}", if help.model == "Same" { String::new() } else { format!("{} ", help.model) }, if level == "Deep" && help.model == "Same" { "Uses the most of your limit." } else { "Uses more of your limit." }),
+    }, theme).gap(4.0));
     let styles = STYLES.iter().map(|(name, what)| {
         let what = what[..1].to_uppercase() + &what[1..];
         chip(name, c.picked.iter().any(|p| p == name), theme, A::Pick(Pick::Style, (*name).into())).quick_tip(what)
     });
     all.push(pick("Style, pick as many as you like", styles.collect(), theme));
     if c.picked.is_empty() { all.push(dim(format!("Nothing picked, so {} surprises you", facts.app.name()), theme).gap(4.0)); }
+    all.push(chips("Gallery look", &LOOKS, &c.look, theme, Pick::Look));
+    let extras = [(SHORT_FIRST, c.is_short, "Only a name and one line first. Ideas you pick get the full story later. Uses less of your limit."), (PLAIN, c.is_plain, "Every card is written for someone who does not write code."), (COLORS, c.has_colors, "The gallery gets the colors of your project.")];
+    all.push(pick("Extras", extras.iter().map(|(name, is_on, tip)| chip(name, *is_on, theme, A::Pick(Pick::Extra, (*name).into())).quick_tip(*tip)).collect(), theme));
     all.push(text_box(Slot::WalkExtra.name(), "Add to the prompt", &c.walk_extra, 58.0, theme, told()));
     all.push(check("remember", c.is_remembering, "Remember ideas, so they don't come back", theme, A::Remember).high(15.0).gap(11.0));
+    all.push(clickable(text(if state.is_on_advanced { "Hide advanced settings" } else { "Advanced settings" }, BLUE, 11.0), theme, "", A::Advanced).margin(-7.0, 6.0, -7.0, 0.0));
+    if state.is_on_advanced {
+        let counts = HELPERS.iter().map(|n| chip(if *n == "0" { "None" } else { n }, help.count == *n, theme, A::Pick(Pick::Helpers, (*n).into()))).collect();
+        all.push(pick(&format!("Helpers on {}", c.level), counts, theme));
+        if help.count != "0" {
+            let models = MODELS.iter().map(|m| chip(if *m == "Same" { "Same as chat" } else { m }, help.model == *m, theme, A::Pick(Pick::Model, (*m).into()))).collect();
+            all.push(pick("Helpers run on", models, theme));
+            all.push(dim("Haiku is the lightest on your limit, then Sonnet", theme).gap(4.0));
+        }
+    }
     all.push(go("Start GalleryWalk", A::StartWalk));
     all.push(centered(match &facts.here { Some(h) if h.can_take_prompts => format!("Sends to: {}", h.title), _ => "Opens a new chat, then press Enter there".into() }, theme));
     menu(column(all), 360.0, theme)

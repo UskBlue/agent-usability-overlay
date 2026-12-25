@@ -23,7 +23,7 @@ impl Slot {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pick { Level, Style, Detail, Agents, Action, GitHub, Start }
+pub enum Pick { Level, Style, Look, Extra, Helpers, Model, Detail, Agents, Action, GitHub, Start }
 
 /// What an element of a menu says when it is used. Folders are those the menu was drawn for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +32,8 @@ pub enum MenuAction {
     /// The box lost the keyboard.
     Left(Slot),
     WalkTab { is_past: bool },
+    /// Opens or folds the advanced settings of GalleryWalk.
+    Advanced,
     Count(String),
     Pick(Pick, String),
     Remember,
@@ -162,6 +164,7 @@ pub struct MenuState {
     #[doc(hidden)]
     pub turning: Option<Menu>,
     pub is_on_past: bool,
+    pub is_on_advanced: bool,
     pub is_on_keys: bool,
     pub is_on_pcs: bool,
     pub editing: Option<Editing>,
@@ -182,6 +185,9 @@ pub struct MenuState {
     pub typing: Option<Slot>,
 }
 
+pub(crate) const SHORT_FIRST: &str = "Short first";
+pub(crate) const PLAIN: &str = "No big words";
+pub(crate) const COLORS: &str = "Project colors";
 const CONNECTING: &str = "Connecting...";
 
 impl MenuState {
@@ -287,10 +293,15 @@ impl MenuState {
                 _ => {}
             },
             A::WalkTab { is_past } => { self.is_on_past = is_past; self.redraw(&mut out); }
+            A::Advanced => { self.is_on_advanced = !self.is_on_advanced; self.redraw(&mut out); }
             A::Count(v) => { c.count = v; self.done(&mut out); }
             A::Pick(what, v) => {
                 match what {
                     Pick::Level => c.level = v,
+                    Pick::Look => c.look = v,
+                    Pick::Extra => { let on = match v.as_str() { SHORT_FIRST => &mut c.is_short, PLAIN => &mut c.is_plain, _ => &mut c.has_colors }; *on = !*on; }
+                    Pick::Helpers => c.help_mut().count = v,
+                    Pick::Model => c.help_mut().model = v,
                     Pick::Detail => c.detail = v,
                     Pick::Agents => c.agents = v,
                     Pick::Action => c.action = v,
