@@ -56,6 +56,7 @@ impl Brush<'_, '_> {
                     Icon::Frames => { self.path("M1,2 H6 V8 H1 Z M8,2 H13 V6 H8 Z M8,8.5 H13 V13 H8 Z M1,10.5 H6 V13 H1 Z", (at.l, at.t), self.scale, 1.3, true, *c); return; }
                     Icon::Baton => { self.path("M1,3 H7 M1,7 H5 M1,11 H7 M7,7 H13 M10,4 L13,7 L10,10", (at.l, at.t), self.scale, 1.3, true, *c); return; }
                     Icon::Folder => { self.path("M1,2.5 H5.3 L6.8,4.3 H13 V12 H1 Z M7,6.3 V10 M5.1,8.2 H8.9", (at.l, at.t), self.scale, 1.3, true, *c); return; }
+                    Icon::Report => { self.path("M1,1.5 H13 V10 H7.5 L4.5,12.8 V10 H1 Z M3.8,4.6 H10.2 M3.8,7 H8", (at.l, at.t), self.scale, 1.3, true, *c); return; }
                     Icon::GitHub => { self.fill(GITHUB, (at.l, at.t), self.scale, *c); return; }
                     Icon::Disk => '\u{E74E}', Icon::Arrows => '\u{E895}', Icon::Plus => '\u{E710}',
                 };

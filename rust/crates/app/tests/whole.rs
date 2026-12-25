@@ -18,7 +18,7 @@ use overlay_ui::Menu;
 use std::{cell::RefCell, fs, io::Write, path::PathBuf, process::exit, sync::{Arc, Mutex}, thread, time::Instant};
 use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 
-const ALL: [Menu; 9] = [Menu::Usage, Menu::Logistics, Menu::Walk, Menu::New, Menu::Saves, Menu::Mine, Menu::Settings, Menu::Sync, Menu::Project];
+const ALL: [Menu; 10] = [Menu::Usage, Menu::Logistics, Menu::Walk, Menu::New, Menu::Saves, Menu::Mine, Menu::Settings, Menu::Sync, Menu::Project, Menu::Report];
 
 pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
