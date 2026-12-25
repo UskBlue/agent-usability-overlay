@@ -1,6 +1,6 @@
 //! Sends a line to the main chat of the Claude project on screen, which has no other way in: it writes in the app's own box and presses Send,
 //! as the person would. Only after the person pressed a button for it, and never over or with something they are typing themselves.
-use crate::project::{is_project, same, wait, Hands, Part};
+use crate::project::{project_of, same, wait, Hands, Part};
 
 /// The app's window, with a way to tell whether there is more than one chat in it.
 pub trait Chats: Hands {
@@ -12,7 +12,7 @@ pub trait Chats: Hands {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Asked {
     Sent,
-    /// No project is on screen.
+    /// No project is on screen, or not the right one.
     Elsewhere,
     /// The box holds something of the person's own.
     Draft,
@@ -24,10 +24,14 @@ pub enum Asked {
     Left,
 }
 
-/// Can take some seconds, so not on the thread that draws. `line` is one line.
-pub fn ask(h: &dyn Chats, line: &str) -> Asked {
+/// Can take some seconds, so not on the thread that draws. `line` is one line. With `only`, it goes to the project with that id and to no other.
+/// Gives the id of the project on screen too, or "".
+pub fn ask(h: &dyn Chats, line: &str, only: Option<&str>) -> (Asked, String) {
     let home = h.path();
-    if !home.as_deref().is_some_and(is_project) { return Asked::Elsewhere; }
+    let Some(id) = home.as_deref().and_then(project_of).map(String::from) else { return (Asked::Elsewhere, String::new()) };
+    (if only.is_some_and(|o| o != id) { Asked::Elsewhere } else { tell(h, line, home) }, id)
+}
+fn tell(h: &dyn Chats, line: &str, home: Option<String>) -> Asked {
     let is_home = || h.path() == home;
     match h.boxes() { 0 => return Asked::No, 1 => {} _ => return Asked::Many }
     let Some(now) = h.words(Part::Prompt) else { return Asked::No };
@@ -82,7 +86,7 @@ mod tests {
     #[test]
     fn a_line_is_sent_once() {
         let a = app("");
-        assert_eq!((ask(&a, LINE), a.sent.take(), a.text.take()), (Asked::Sent, vec![LINE.to_string()], String::new()));
+        assert_eq!((ask(&a, LINE, None), a.sent.take(), a.text.take()), ((Asked::Sent, "a".to_string()), vec![LINE.to_string()], String::new()));
     }
 
     #[test]
@@ -90,10 +94,18 @@ mod tests {
         for (breaks, end, text) in [("page", Asked::Elsewhere, "\n"), ("chat", Asked::Elsewhere, "\n"), ("draft", Asked::Draft, "my own"), ("two", Asked::Many, "\n"), ("box", Asked::No, "\n"), ("writing", Asked::No, "\n"),
             ("send", Asked::No, ""), ("stuck", Asked::Left, LINE), ("typing", Asked::Left, "Progress report, please. and me"), ("leaves", Asked::Left, LINE)] {
             let a = app(breaks);
-            assert_eq!(ask(&a, LINE), end, "{breaks}");
+            assert_eq!(ask(&a, LINE, None).0, end, "{breaks}");
             assert!(a.sent.borrow().is_empty() && *a.text.borrow() == text, "{breaks}: {:?}", a.text);
             assert!(a.time.get() < 15_000, "{breaks}: it gives up in time");
         }
-        assert_eq!({ let a = app("draft"); ask(&a, LINE); a.writes.get() }, 0, "a draft is never touched");
+        assert_eq!({ let a = app("draft"); ask(&a, LINE, None); a.writes.get() }, 0, "a draft is never touched");
+    }
+
+    #[test]
+    fn it_goes_to_the_right_project_only() {
+        let a = app("");
+        assert_eq!((ask(&a, LINE, Some("b")), a.writes.get()), ((Asked::Elsewhere, "a".to_string()), 0));
+        assert_eq!(ask(&a, LINE, Some("a")).0, Asked::Sent);
+        assert_eq!([project_of("/epitaxy/project/chan_1/thread/2"), project_of("/epitaxy/project/"), project_of("/epitaxy/local_1")], [Some("chan_1"), None, None]);
     }
 }

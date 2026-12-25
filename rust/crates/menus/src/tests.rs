@@ -134,6 +134,9 @@ fn gallery_walk() {
     assert!(has(Menu::Walk, &s, &f, "About 2.0M tokens"));
     f.here.as_mut().unwrap().can_take_prompts = false;
     assert!(has(Menu::Walk, &s, &f, "Opens a new chat, then press Enter there") && has(Menu::Walk, &s, &f, "only small ones"));
+    let here = f.here.take();
+    assert!(has(Menu::Walk, &s, &f, "Sends to the project on screen"));
+    f.here = here;
 }
 
 #[test]

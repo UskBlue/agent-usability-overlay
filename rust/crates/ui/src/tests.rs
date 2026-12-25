@@ -167,7 +167,7 @@ fn show_more() {
 fn bar_rows() {
     let mut b = Bar { ideas: "50".into(), own: vec![("Explain".into(), "\u{E82F}".into())], ..Default::default() };
     let tips = |b: &Bar, r: Row| b.row(r, false, &T).all().iter().filter_map(|e| e.tip.as_ref().map(|t| t.text.clone())).collect::<Vec<_>>();
-    assert_eq!(tips(&b, Row::Middle), ["GalleryWalk: 50 ideas. Opens a new chat", "Open a Code chat first", "Start a new project, with its work sorted from day one", "Open a Code chat or a project first", "Open a Code chat first", "Explain", "My overlay buttons and keys"]);
+    assert_eq!(tips(&b, Row::Middle), ["GalleryWalk: 50 ideas. Sends to the project on screen", "Open a Code chat first", "Start a new project, with its work sorted from day one", "Open a Code chat or a project first", "Open a Code chat first", "Explain", "My overlay buttons and keys"]);
     b.here = Some(Chat { can_take_prompts: true, ..chat("h", "Holiday plan") });
     assert_eq!(tips(&b, Row::Middle)[..6], ["GalleryWalk: 50 ideas. Sends to: Holiday plan", "Continue \"Holiday plan\" in a new chat", "Start a new project, with its work sorted from day one", "Ask for a progress report. Sends to: Holiday plan", "Save a copy of this project", "Explain. Sends to: Holiday plan"]);
     assert_eq!(tips(&b, Row::Left), ["Get the latest version of the overlay", "Overlay settings"]);

@@ -69,7 +69,8 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
     let asked = Arc::new(Mutex::new((overlay_titlebar::chat::Asked::Sent, vec![])));
     let a = asked.clone();
     let outside = Outside {
-        ask_project: Arc::new(move |w, line| { let mut a = a.lock().unwrap(); a.1.push((w, line.to_string())); a.0 }),
+        // The project on screen is always "p1".
+        ask_project: Arc::new(move |w, line, only| { let mut a = a.lock().unwrap(); if only.is_some_and(|o| o != "p1") { return (overlay_titlebar::chat::Asked::Elsewhere, "p1".into()); } a.1.push((w, line.to_string())); (a.0, if a.0 == overlay_titlebar::chat::Asked::Elsewhere { "" } else { "p1" }.into()) }),
         make_project: Arc::new(move |w, new| { let mut m = m.lock().unwrap(); m.1.push((w, new.clone())); m.0 }),
         app, paths: actions::Paths::below(&dir), reader: Box::new(Told(shot.clone())),
         open: Box::new(move |p| { o.borrow_mut().push(match p { Page::Web(l) => l.clone(), Page::Reveal(p) => format!("reveal {}", p.display()) }); true }),
@@ -258,6 +259,52 @@ fn picks_go_to_the_chat_of_the_walk() {
     mod_answers(&mut r, true);
     r.press(Menu::Walk);
     assert!(!r.all().contains("Send my picks"));
+}
+
+#[test]
+fn a_walk_in_a_project() {
+    use overlay_titlebar::chat::Asked;
+    let mut r = rig();
+    r.look("My project");
+    let sent = |r: &mut Rig| std::mem::take(&mut r.asked.lock().unwrap().1);
+    let press = |r: &mut Rig, end: Asked| { r.asked.lock().unwrap().0 = end; r.click(Part::Middle, "bar walk", Button::Left); assert!(r.core.is_sending && r.core.says.walk == "Sending..."); r.until("the answer", |r| !r.core.is_sending); };
+    for (end, says) in [(Asked::Elsewhere, "Open a chat or a project"), (Asked::Draft, "Chat box isn't empty"), (Asked::Many, "Show only one chat")] {
+        press(&mut r, end);
+        assert_eq!((r.core.says.walk.as_str(), r.desk.is_watching), (says, false));
+        sent(&mut r);
+        r.tick(4000);
+    }
+    press(&mut r, Asked::Sent);
+    assert_eq!((r.core.says.walk.as_str(), r.desk.is_watching), ("Sent to Claude", true));
+    let line = sent(&mut r).remove(0).1;
+    assert!(line.starts_with("GalleryWalk: brainstorm") && line.contains("for this project") && !r.folder.join("gallery-walk").exists() && r.opened.borrow().is_empty(), "{line}");
+    let code = line.split("with code ").nth(1).unwrap()[..20].to_string();
+    r.tick(4000);
+
+    // The picks go to the same project, in one line.
+    picked(&mut r, &code, "abcdefgh1");
+    assert_eq!(r.core.says.walk, "Sending picks...");
+    r.until("the picks", |r| !r.core.is_sending);
+    let line = sent(&mut r).remove(0).1;
+    assert!(r.core.says.walk == "Picks sent" && r.core.waiting.is_none() && line.starts_with("GalleryWalk: my picks from the gallery \"T\".") && !line.contains('\n') && !line.contains(&code), "{line}");
+
+    // Something is in the way: they wait in the menu, and are ready to paste.
+    r.asked.lock().unwrap().0 = Asked::Draft;
+    picked(&mut r, &code, "abcdefgh2");
+    r.until("the answer", |r| !r.core.is_sending);
+    assert!(r.core.says.walk == "Paste your picks" && r.desk.copied.starts_with("GalleryWalk: my picks"));
+    r.asked.lock().unwrap().0 = Asked::Sent;
+    r.press(Menu::Walk);
+    r.choose("Send my picks");
+    r.until("the picks again", |r| !r.core.is_sending);
+    assert!(r.core.says.walk == "Picks sent" && r.core.waiting.is_none());
+
+    // Another project is on screen: nothing goes there.
+    sent(&mut r);
+    r.core.walks.add_project("ABCDEFGHJKMNPQRSTUVW", "2026-12-25-a3f1", "p2", time::now());
+    picked(&mut r, "ABCDEFGHJKMNPQRSTUVW", "abcdefgh3");
+    r.until("no", |r| !r.core.is_sending);
+    assert!(r.core.says.walk == "Paste your picks" && r.core.waiting.is_some() && sent(&mut r).is_empty());
 }
 
 #[test]
@@ -508,9 +555,11 @@ fn own_button() {
 fn without_a_chat_nothing_is_sent() {
     let mut r = rig();
     r.look("Something else");
+    r.asked.lock().unwrap().0 = overlay_titlebar::chat::Asked::Elsewhere; // No project either.
     for n in 0..3 { r.tell(Event::Shortcut(n)); }
+    r.until("the walk", |r| !r.core.is_sending);
     let s = &r.core.says;
-    assert_eq!([&s.walk, &s.new, &s.save], ["Open a Code chat first"; 3]);
+    assert_eq!([&s.walk, &s.new, &s.save], ["Open a chat or a project", "Open a Code chat first", "Open a Code chat first"]);
     assert!(r.opened.borrow().is_empty());
     assert!(!r.folder.join("gallery-walk").exists());
 }
@@ -676,9 +725,11 @@ fn never_to_the_chat_before() {
     r.read();
     // Another chat was opened, and the title bar was not looked at since.
     *r.title.borrow_mut() = "Game - Claude".into();
-    for n in [0, 1, 2, 6] { r.tell(Event::Shortcut(n)); }
+    r.asked.lock().unwrap().0 = overlay_titlebar::chat::Asked::Elsewhere;
+    for n in [1, 2, 6, 0] { r.tell(Event::Shortcut(n)); }
+    r.until("the walk", |r| !r.core.is_sending);
     let s = &r.core.says;
-    assert_eq!([&s.walk, &s.new, &s.save, &s.own], ["Open a Code chat first"; 4]);
+    assert_eq!([&s.walk, &s.new, &s.save, &s.own], ["Open a chat or a project", "Open a Code chat first", "Open a Code chat first", "Open a Code chat first"]);
     assert!(!r.core.is_sending && r.opened.borrow().is_empty());
     r.look("Holiday plan");
     assert!(r.core.here().is_some());

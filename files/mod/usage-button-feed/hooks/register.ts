@@ -146,7 +146,8 @@ async function tick($: EngineInterface): Promise<void> {
     // Told first, sent second: the button must never think it failed and start another.
     if (prompt !== undefined) {
       const number = taken
-      void $.prompt.submit({ text: prompt }).catch(() => {
+      // The person pressed a button for these words, so Claude reads them as theirs, without the lines that tell which mod they came through.
+      void $.prompt.submit({ text: prompt, asUser: true }).catch(() => {
         failed = number // The button says so, and keeps the words.
         refresh($)
       })

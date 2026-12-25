@@ -67,6 +67,8 @@ fn fill(h: &dyn Hands, part: Part, words: &str) -> bool {
     (0..8).any(|_| h.write(part, words) && wait(h, 500, || h.words(part).is_some_and(|w| same(&w, words))) || { h.pause(STEP * 10); false })
 }
 fn is_list(path: &str) -> bool { path.trim_end_matches('/').ends_with("/projects/browse") }
+/// The id in the address of a project's page.
+pub(crate) fn project_of(path: &str) -> Option<&str> { path.split_once("/project/").map(|(_, id)| id.split('/').next().unwrap_or("")).filter(|id| !id.is_empty()) }
 pub(crate) fn is_project(path: &str) -> bool { path.split_once("/project/").is_some_and(|(_, id)| !id.is_empty()) }
 
 /// To be called once PROJECTS_PAGE was opened. Can take more than a minute, so not on the thread that draws.

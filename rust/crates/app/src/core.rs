@@ -39,6 +39,9 @@ const DRAW: TimerId = 1;
 const FIRST_LATER: TimerId = 100;
 const TWO_CLICKS: u32 = 500;
 const NO_FOLDER: &str = "Open a Code chat first";
+const NO_CHAT_OR_PROJECT: &str = "Open a chat or a project";
+/// So many letters are written in the box of a project's chat at most.
+const MOST_LINE: usize = 8000;
 
 pub struct Core {
     app: App, paths: Arc<actions::Paths>, post: Post, inbox: mpsc::Receiver<News>,
@@ -768,6 +771,8 @@ impl Core {
         self.check_open();
         from_menus(&self.state.choices, &mut self.choices); // Also what is still being typed.
         let here = self.here().cloned();
+        // The main chat of a project is not one of the chats that are read here.
+        if let (None, App::Claude, Some(window)) = (&here, self.app, self.window) { return self.walk_in_project(window, desk); }
         // The page goes in the project's folder. Without it Claude makes one itself, as it always did.
         let code = net::Pcs::new_code();
         let ready = here.as_ref().and_then(|c| c.folder.as_deref()).filter(|f| self.paths.check(f).is_ok()).and_then(|f| gallery::prepare(f, &self.choices, &code).ok());
@@ -782,6 +787,26 @@ impl Core {
         let link = actions::menu::walk_in_new(here.as_ref(), text, id.as_ref().map(|i| i.0.as_str()));
         if link.is_ok() { self.open_walk(here.as_ref(), id.as_ref(), false, desk); }
         self.open_new(Says::Walk, link, desk);
+    }
+
+    /// Claude can't read this PC from there, so it gets the page from GitHub, and the walk has no folder.
+    fn walk_in_project(&mut self, window: u64, desk: &mut dyn Desk) {
+        let (id, code) = (gallery::new_id(), net::Pcs::new_code());
+        let line = gallery::line(&self.choices, &id, &code, net::update::VERSION);
+        self.is_sending = true;
+        self.say(Says::Walk, "Sending...", false, desk);
+        let ask = self.ask_project.clone();
+        self.work(move || Ok((ask(window, &line, None), line)), move |c, d, done| {
+            c.is_sending = false;
+            let Ok(((asked, project), line)) = done else { c.say(Says::Walk, DIDNT_WORK, true, d); return };
+            // In the last two the person can still send it.
+            let may_come = match asked { Asked::Sent | Asked::Left => true, Asked::No => d.copy(&line).is_ok(), _ => false };
+            if may_come && !project.is_empty() { c.walks.add_project(&code, &id, &project, time::now()); c.watch_picks(d); }
+            c.say(Says::Walk, match asked {
+                Asked::Sent => "Sent to Claude", Asked::Elsewhere => NO_CHAT_OR_PROJECT, Asked::Draft => "Chat box isn't empty", Asked::Many => "Show only one chat", Asked::Left => "Look in the chat box",
+                Asked::No => if may_come { "Copied, paste it in" } else { DIDNT_WORK },
+            }, true, d);
+        });
     }
 
     // ---- Picks from a gallery ----
@@ -817,6 +842,7 @@ impl Core {
         if self.is_sending { if turn < 30 { self.after(1000, desk, move |c, d| c.send_picks(turn + 1, d)); } return; }
         let Some((walk, words)) = self.waiting.clone() else { return };
         if turn == 0 { let _ = desk.copy(&words); }
+        if !walk.project.is_empty() { self.picks_to_project(walk.project, words, desk); return; }
         let chat = self.shot.chats.iter().filter(|c| c.pc.is_none()).find(|c| if walk.chat.is_empty() { c.folder.as_deref() == Some(&walk.folder) && c.saved_at.as_deref().is_some_and(|s| picks::began(s, &walk.id)) } else { c.id == walk.chat });
         let chat = chat.map(|c| (c.id.clone(), c.can_take_prompts));
         if let Some((id, _)) = chat.as_ref().filter(|_| walk.chat.is_empty()) { self.walks.found(&walk.id, id); }
@@ -828,6 +854,20 @@ impl Core {
             if is_sent && c.waiting.as_ref().is_some_and(|w| w.1 == words) { c.waiting = None; c.redraw_menus(); }
             c.say(Says::Walk, if is_sent { "Picks sent" } else { "Paste your picks" }, true, d);
         }));
+    }
+    /// To the main chat of the project that the walk is from, and only while that one is on screen.
+    fn picks_to_project(&mut self, project: String, words: String, desk: &mut dyn Desk) {
+        let line = overlay_model::one_line(&words);
+        let Some(window) = self.window.filter(|_| line.len() <= MOST_LINE) else { self.say(Says::Walk, "Paste your picks", true, desk); return };
+        self.is_sending = true;
+        self.say(Says::Walk, "Sending picks...", false, desk);
+        let ask = self.ask_project.clone();
+        self.work(move || Ok(ask(window, &line, Some(&project)).0), move |c, d, done| {
+            c.is_sending = false;
+            // Left in the box they are in the chat's hands too: sending them again would give them twice.
+            if matches!(done, Ok(Asked::Sent | Asked::Left)) && c.waiting.as_ref().is_some_and(|w| w.1 == words) { c.waiting = None; c.redraw_menus(); }
+            c.say(Says::Walk, match done { Ok(Asked::Sent) => "Picks sent", Ok(Asked::Left) => "Look in the chat box", _ => "Paste your picks" }, true, d);
+        });
     }
     fn open_new(&mut self, on: Says, link: Result<String, Trouble>, desk: &mut dyn Desk) {
         let words = match link.map(Page::Web) { Ok(page) if (self.open)(&page) => "Press Enter there".to_string(), Err(t) if t.0 == actions::menu::OPEN_A_CHAT => t.0, _ => DIDNT_WORK.into() };
@@ -901,7 +941,7 @@ impl Core {
         self.is_sending = true;
         self.say(Says::Report, "Sending...", false, desk);
         let ask = self.ask_project.clone();
-        self.work(move || Ok((ask(window, &line), line)), |c, d, done| {
+        self.work(move || Ok((ask(window, &line, None).0, line)), |c, d, done| {
             c.is_sending = false;
             let words = match done {
                 Err(_) => DIDNT_WORK,
