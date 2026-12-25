@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fs, io::{self, Write}, path::Path, process, sync::atomic::{AtomicBool, Ordering::SeqCst}, time::Duration};
 
 /// Raised by one with each version put on GitHub, also in the VERSION file at the top of the project. Only a higher number replaces what is installed.
-pub const VERSION: u32 = 27;
+pub const VERSION: u32 = 28;
 pub use overlay_model::HOME;
 /// The manifest beside the files of a release, and the signature over its bytes.
 pub const MANIFEST: &str = "overlay-release.json";
