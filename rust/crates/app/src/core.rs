@@ -742,7 +742,8 @@ impl Core {
     fn read_walks(&mut self) {
         let (read, open) = (self.read_walked.clone(), self.here().and_then(|c| c.saved_at.clone()));
         self.walked_for = (open.clone(), time::now());
-        self.work(move || Ok(read(open)), |c, _, found| if let Ok(found) = found { if c.walked != found { c.walked = found; if c.is_drawing(Menu::Walk) { c.redraw_menus(); } } });
+        // The menu shows first: reading at that very moment would hold it up.
+        self.work(move || { thread::sleep(Duration::from_millis(300)); Ok(read(open)) }, |c, _, found| if let Ok(found) = found { if c.walked != found { c.walked = found; if c.is_drawing(Menu::Walk) { c.redraw_menus(); } } });
     }
     /// About what the walk would take, as chosen now; "" without walks like it to go by.
     fn guess(&self) -> String {
