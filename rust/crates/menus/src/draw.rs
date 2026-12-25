@@ -198,7 +198,7 @@ fn report(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
         dim(what, theme).gap(4.0),
         text_box(Slot::ReportExtra.name(), "Add to the prompt", &c.report_extra, 44.0, theme, told()),
         go("Ask once now", A::AskReport),
-        centered(facts.here.as_ref().map_or(format!("Open {} first", facts.a_chat()), |h| format!("Sends to: {}", h.title)), theme),
+        centered(facts.here.as_ref().map_or("Open a Code chat or a project first".to_string(), |h| format!("Sends to: {}", h.title)), theme),
         line(theme).gap(11.0),
     ];
     // A number, and what it counts.

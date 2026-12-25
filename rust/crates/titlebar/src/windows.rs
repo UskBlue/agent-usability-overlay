@@ -175,6 +175,9 @@ impl Buttons {
         })
     }
 }
+impl crate::chat::Chats for Buttons {
+    fn boxes(&self) -> usize { self.all(UIA_EditControlTypeId).map_or(0, |all| all.iter().filter(|e| unsafe { e.CachedName() }.is_ok_and(|n| Part::Prompt.is_called(&n.to_string())) && self.is_own(e)).count()) }
+}
 fn value(e: &IUIAutomationElement) -> Option<IUIAutomationValuePattern> { unsafe { e.GetCurrentPatternAs(UIA_ValuePatternId) }.ok() }
 fn invoke(e: &IUIAutomationElement) -> Option<IUIAutomationInvokePattern> { unsafe { e.GetCurrentPatternAs(UIA_InvokePatternId) }.ok() }
 

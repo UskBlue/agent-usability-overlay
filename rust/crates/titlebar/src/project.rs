@@ -57,17 +57,17 @@ pub trait Hands {
 /// Short, so that the next step begins as soon as the app is ready for it.
 const STEP: u64 = 5;
 /// Tries again until it works, or the time is over.
-fn wait(h: &dyn Hands, most: u64, mut done: impl FnMut() -> bool) -> bool {
+pub(crate) fn wait(h: &(impl Hands + ?Sized), most: u64, mut done: impl FnMut() -> bool) -> bool {
     for _ in 0..most / STEP { if done() { return true; } h.pause(STEP); }
     done()
 }
-fn same(a: &str, b: &str) -> bool { a.split_whitespace().eq(b.split_whitespace()) }
+pub(crate) fn same(a: &str, b: &str) -> bool { a.split_whitespace().eq(b.split_whitespace()) }
 /// Writes, and looks whether it is really in there: the app may still be drawing. Not again at once, as it takes some ms to show.
 fn fill(h: &dyn Hands, part: Part, words: &str) -> bool {
     (0..8).any(|_| h.write(part, words) && wait(h, 500, || h.words(part).is_some_and(|w| same(&w, words))) || { h.pause(STEP * 10); false })
 }
 fn is_list(path: &str) -> bool { path.trim_end_matches('/').ends_with("/projects/browse") }
-fn is_project(path: &str) -> bool { path.split_once("/project/").is_some_and(|(_, id)| !id.is_empty()) }
+pub(crate) fn is_project(path: &str) -> bool { path.split_once("/project/").is_some_and(|(_, id)| !id.is_empty()) }
 
 /// To be called once PROJECTS_PAGE was opened. Can take more than a minute, so not on the thread that draws.
 pub fn make(h: &dyn Hands, new: &NewProject) -> Made {

@@ -19,6 +19,7 @@ watch.soon();                                                                   
 | `TargetApp`, `CLAUDE`, `ANTIGRAVITY`, `NameFrom` | An app as data: class, program, heights, what its three window buttons take (`caption`), where the overlay may begin (`from`, `sync_from`), where the chat's name is. Lengths at 96 dpi |
 | `look`, `Seen`, `Rounds`, `Next`, `most`, `pause` | The parts of `Watch`, for tests |
 | `project::make`, `Buttons` | Makes a new project in the Claude app: fills in its own form and presses its buttons, by the names in `Part::names`. When the app calls them something else, or the person goes elsewhere, it stops and tells how far it got (`Made`). Takes some 2 seconds: on a thread of its own. The file is dropped with the mouse (`drag.rs`), as the form takes one in no other way; not in a window that something covers |
+| `chat::ask` | Sends one line to the main chat of the project on screen: only in an empty box, only with one chat on screen, and it takes its line out again when it can't be sent (`Asked`) |
 | `Screen` | What a system must tell. `Uia` is that for Windows; Linux needs one with AT-SPI |
 
 The `Bar` uses `to = wide - px(caption + 6)`, `from = px(from)` and Sync from `px(sync_from)`, in place of the fixed 138, 300 and 286.

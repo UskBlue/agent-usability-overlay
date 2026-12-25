@@ -270,7 +270,7 @@ fn progress_report() {
     for w in ["On a schedule", "every hour, next at 14:00", "New chat", "every 30 minutes, waits for your answer", "Change it to every day"] { assert!(has(Menu::Report, &s, &f, w), "{w}: {:?}", words(Menu::Report, &s, &f)); }
     assert_eq!(press(Menu::Report, &mut s, &f, "Stop"), [E::StopAsking("x".into()), E::Redraw]);
     f.here = None;
-    assert!(has(Menu::Report, &s, &f, "Open a Code chat first") && !has(Menu::Report, &s, &f, "Ask every day"), "a schedule belongs to a chat");
+    assert!(has(Menu::Report, &s, &f, "Open a Code chat or a project first") && !has(Menu::Report, &s, &f, "Ask every day"), "a schedule belongs to a chat");
     f.caps.report = false;
     assert!(!has(Menu::Settings, &s, &f, "Progress report"));
 }

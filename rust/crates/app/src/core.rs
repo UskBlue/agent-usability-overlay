@@ -8,7 +8,7 @@ use overlay_net as net;
 use overlay_platform::{self as platform, Anchor, By, Desk, Edge, Event, MenuId, Mouse, Part, Pixels, Place, Shape, Size, Taken, TimerId, Waker};
 use overlay_setup::life::{Doing, Restart};
 use overlay_sync::{self as sync, GitSync};
-use overlay_titlebar::{project::{Made, NewProject, PROJECTS_PAGE}, Look, Recent, TargetApp};
+use overlay_titlebar::{chat::Asked, project::{Made, NewProject, PROJECTS_PAGE}, Look, Recent, TargetApp};
 use overlay_ui::{self as ui, BarAction, Clock, Input, ListAction, Lists, Menu, Row, Shown, Text, Theme};
 use std::{collections::HashMap, panic::{catch_unwind, AssertUnwindSafe}, path::{Path, PathBuf}, sync::{mpsc, Arc}, thread, time::Duration};
 
@@ -51,7 +51,7 @@ pub struct Core {
     choices: actions::Choices, state: MenuState, lists: Lists, sync: Arc<GitSync>, courier: Courier,
     /** What earlier walks took, and for which chat and when that was read. */ walked: Found, walked_for: (Option<PathBuf>, Ms), read_walked: Arc<dyn Fn(Option<PathBuf>) -> Found + Send + Sync>,
     walks: Walks, /** Picks that no chat took yet: the walk they are from, and the words. */ waiting: Option<(picks::Walk, String)>, schedules: Schedules,
-    says: ui::Says, turns: [u32; 7], is_sending: bool, is_quitting: bool, is_alone: bool, make_project: MakeProject, is_replaced: bool, has_new: bool, wants_pcs: bool,
+    says: ui::Says, turns: [u32; 7], is_sending: bool, is_quitting: bool, is_alone: bool, make_project: MakeProject, ask_project: AskProject, is_replaced: bool, has_new: bool, wants_pcs: bool,
 
     text: Text, theme: Theme, scale: f32, strips: [Strip; 3], is_bar_old: bool,
     caps: actions::Caps, torn: Vec<Sheet>, /** Where a menu is held to drag it. */ grab: Option<(MenuId, i32, i32)>,
@@ -99,7 +99,7 @@ impl Core {
             can_update: o.can_update, bad_version: o.bad_version, hand_over: o.hand_over, stands: o.stands, pcs: o.pcs, is_updated: o.is_updated, tries: o.tries,
             ask_reader, is_reading: false, read_at: 0, shot: { let mut s = Snapshot::default(); (s.app, s.is_reading) = (o.app, true); s }, recent: Recent::default(), last_open: String::new(), names: None, window: None,
             state: MenuState { choices: to_menus(&choices), ..Default::default() }, choices, lists: Lists::default(), sync, paths,
-            says: ui::Says::default(), turns: [0; 7], is_sending: false, is_quitting: false, is_alone: false, make_project: o.make_project, is_replaced: false, has_new: false, wants_pcs: false,
+            says: ui::Says::default(), turns: [0; 7], is_sending: false, is_quitting: false, is_alone: false, make_project: o.make_project, ask_project: o.ask_project, is_replaced: false, has_new: false, wants_pcs: false,
             text: Text::new(), theme: Theme::DARK, scale: 1.0, strips: std::array::from_fn(|_| Strip::new(1.0)), is_bar_old: true,
             sheet: None, context: None, usage_view: None, hover: None, tip: None, cursor: ui::Cursor::Arrow, clicked_at: 0, last_down: None, later: HashMap::new(), next_later: FIRST_LATER,
         }
@@ -892,8 +892,28 @@ impl Core {
         if !self.says.report.is_empty() || self.is_sending { return; }
         self.check_open();
         let c = &self.state.choices;
+        // The main chat of a project is not one of the chats that are read here.
+        if let (None, App::Claude, Some(window)) = (self.here(), self.app, self.window) { let line = reports::line(&c.report, &c.report_extra); return self.report_in_project(window, line, desk); }
         let text = reports::words(&c.report, &c.report_extra);
         self.send_own(text, Says::Report, desk);
+    }
+    fn report_in_project(&mut self, window: u64, line: String, desk: &mut dyn Desk) {
+        self.is_sending = true;
+        self.say(Says::Report, "Sending...", false, desk);
+        let ask = self.ask_project.clone();
+        self.work(move || Ok((ask(window, &line), line)), |c, d, done| {
+            c.is_sending = false;
+            let words = match done {
+                Err(_) => DIDNT_WORK,
+                Ok((Asked::Sent, _)) => "Sent to Claude",
+                Ok((Asked::Elsewhere, _)) => c.no_chat(),
+                Ok((Asked::Draft, _)) => "Chat box isn't empty",
+                Ok((Asked::Many, _)) => "Show only one chat",
+                Ok((Asked::Left, _)) => "Look in the chat box",
+                Ok((Asked::No, line)) => if d.copy(&line).is_ok() { "Copied, paste it in" } else { DIDNT_WORK },
+            };
+            c.say(Says::Report, words, true, d);
+        });
     }
     /// From now on the open chat is asked again and again, also while another one is on screen.
     fn start_asking(&mut self, every: Ms, desk: &mut dyn Desk) {

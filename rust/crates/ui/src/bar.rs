@@ -86,7 +86,7 @@ impl Bar {
                     add(0.0, arrow_part(theme, is(Menu::Project)), "bar project arrow".into(), String::new(), BarAction::Turn(Menu::Project));
                 }
                 if self.shown.report {
-                    let tip = here.map_or(first.into(), |c| format!("Ask for a progress report. Sends to: {}{}", c.title, if self.asks.is_empty() { String::new() } else { format!(". Also asks by itself, {}", self.asks) }));
+                    let tip = here.map_or("Open a Code chat or a project first".into(), |c| format!("Ask for a progress report. Sends to: {}{}", c.title, if self.asks.is_empty() { String::new() } else { format!(". Also asks by itself, {}", self.asks) }));
                     add(8.0, main_part(dot(icon(Icon::Report, t), (!self.asks.is_empty()).then_some(BLUE)), &words(&self.says.report, "Progress"), theme), anchor(Menu::Report), tip, BarAction::StartReport);
                     add(0.0, arrow_part(theme, is(Menu::Report)), "bar report arrow".into(), String::new(), BarAction::Turn(Menu::Report));
                 }

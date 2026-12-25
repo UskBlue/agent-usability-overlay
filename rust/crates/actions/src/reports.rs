@@ -26,6 +26,20 @@ pub fn words(template: &str, extra: &str) -> String {
     s + "\nThis only asks for a report. Start nothing new and change no files for it. If you were in the middle of something, go on with it afterwards."
 }
 
+/// The same in one line, for a chat where the person sees it being written.
+const LINES: [&str; 6] = [
+    "where we are in one sentence, then what is done, being worked on, next, and what you need from me.",
+    "three sentences at most.",
+    "all tasks as a checklist, marked done, being worked on, not started or waiting for me.",
+    "a table with each task, its status and what is left, then what you need from me.",
+    "told like a story to a friend who has not followed along.",
+    "only what waits for me, with what you would pick and why.",
+];
+pub fn line(template: &str, extra: &str) -> String {
+    let how = LINES[TEMPLATES.iter().position(|t| t.0 == template).unwrap_or(0)];
+    format!("Progress report, please, in everyday words: {how} {}", overlay_model::one_line(extra)).trim_end().to_string()
+}
+
 /// So much of the 5-hour limit may be used before the schedules wait for the next one.
 pub const MOST_USED: f64 = 90.0;
 /// The report itself is work of the chat, too: so long after it was asked for, that does not count as something new.
@@ -127,6 +141,13 @@ mod tests {
     fn shot() -> Snapshot { let mut s = Snapshot::default(); s.chats.push(Chat { id: "a".into(), title: "Shop".into(), can_take_own: true, last_at: T, ..Default::default() }); s }
     fn paths(name: &str) -> Paths { let p = Paths::below(&test_dir(name)); std::fs::create_dir_all(&p.data).unwrap(); p }
     fn is_due(s: &Schedules, shot: &Snapshot, now: Ms) -> bool { s.due(shot, |_| false, now).is_some() }
+
+    #[test]
+    fn one_short_line_for_each_structure() {
+        let all: Vec<String> = TEMPLATES.iter().map(|t| line(t.0, "in\n Dutch")).collect();
+        for l in &all { assert!(l.starts_with("Progress report") && l.ends_with(" in Dutch") && !l.contains('\n') && l.len() < 200, "{l}"); }
+        assert!((1..all.len()).all(|i| !all[..i].contains(&all[i])) && line("?", " ") == line("Sorted", "") && line("Short", "").ends_with("at most."));
+    }
 
     #[test]
     fn what_it_asks() {
