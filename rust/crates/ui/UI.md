@@ -75,8 +75,9 @@ Also: `view.size()` in pixels, `view.max_height(px)` (the panel scrolls beyond i
 | Field | What |
 |---|---|
 | `shot`, `here` | the snapshot, and the chat on screen in the app (None is better than a guess) |
-| `shown: Shown { sync, walk, new, project, save, own, logistics, usage }` | false: hidden by the person, or the app has no such thing. This is where the capabilities of Antigravity go |
-| `says: Says { walk, new, project, save, own, sync }` | words shown for a moment in place of a name. Those of a hidden button show at the three dots |
+| `shown: Shown { sync, walk, new, project, report, save, own, logistics, usage }` | false: hidden by the person, or the app has no such thing. This is where the capabilities of Antigravity go |
+| `says: Says { walk, new, project, report, save, own, sync }` | words shown for a moment in place of a name. Those of a hidden button show at the three dots |
+| `asks` | how often the open chat is asked for a report by itself, "" for not; a blue dot |
 | `ideas`, `own`, `has_new`, `has_link`, `open` | number of ideas, own buttons (the first two show), red dot at Sync, the project has a link, the open menu |
 
 `BarAction`: `Turn(Menu)` opens or closes a menu, `StartWalk`, `StartNew`, `StartSave`, `StartSync`, `PressOwn(n)`, `ShowPcs`, `Quit` (the last two come from `context_menu(theme, has_pcs)`, the right mouse button).

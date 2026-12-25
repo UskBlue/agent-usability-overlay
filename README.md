@@ -18,6 +18,7 @@ A small overlay in the title bar of the Claude app on Windows: see your usage pe
 | **GalleryWalk** | Asks Claude for a gallery of ideas about what you are working on. Choose how many, how thorough and which styles, or pick no style and be surprised. The overlay brings the gallery page, so Claude only writes the ideas. In it you sort them, pick, ask for more detail, turn ideas down, add notes and set the build order. **Send my picks** puts them right in the chat. Past ideas has every old idea, with a search and marks for picked, built and not for me; the next walk leans on those. |
 | **Continue with New** | Writes a `HANDOFF.md` from the open chat and opens a new chat that reads it. It can also have `AGENTS.md` and `CLAUDE.md` set up. |
 | **New project** | Makes a new project in the Claude app and starts its first chat with a prompt that keeps the work sorted from day one: each task in its own named thread, and each feature tested. It also asks Claude to save that as the project's instructions, so every later thread follows it. Under the arrow you can give it a name, say what you want to make and whether it goes on GitHub, and change the prompt itself. **Reset** brings the default prompt back. It can also go to the open chat, or be copied. |
+| **Progress** | Asks the open chat for a progress report in plain words. Under the arrow, choose a ready-made structure, such as a checklist, a table or only what needs you. It can also ask again by itself, every so many minutes, hours or days. In the main chat of a Claude project it asks once, with one short line, and not while something is typed there. |
 | **Save point** | Saves a copy of the open chat's project. Put it back with a click if something goes wrong. |
 | **+** | Your own overlay buttons: a name, an icon and a prompt. The keyboard shortcuts are here too. |
 | **Sync** | Gets the latest version of the overlay with one click. A red dot means there is one. You can also paste the link of another public GitHub project under the arrow, to get its newest files into the open chat's folder. |
@@ -91,6 +92,7 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 | Ctrl+Alt+G | GalleryWalk |
 | Ctrl+Alt+N | Continue with New |
 | Ctrl+Alt+P | New project |
+| Ctrl+Alt+R | Progress report |
 | Ctrl+Alt+S | Save point |
 | Ctrl+Alt+Y | Sync |
 | Ctrl+Alt+L | Logistics |
@@ -103,7 +105,8 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 - Tokens include what Claude reads again on every reply, so long chats grow fast.
 - The % beside a chat is an estimate: your used limit, split by what each chat's tokens cost at Anthropic's list prices. The limit goes up with those, not with the number of tokens: what Claude reads again costs little, and what it writes costs most. So a chat with fewer tokens can have a higher %. Use outside the listed chats is spread over them.
 - Files made by a command can be missing in Logistics.
-- GalleryWalk, New project and your own overlay buttons send a prompt, so they use your limit like any other prompt. New project fills in Claude's own form for you, so you see its Projects page for a moment.
+- GalleryWalk, New project, Progress and your own overlay buttons send a prompt, so they use your limit like any other prompt. New project fills in Claude's own form for you, so you see its Projects page for a moment.
+- A schedule for progress reports asks the chat it was started for, also when another one is on screen. It skips a turn when that chat did nothing new, and waits while over 90% of your 5-hour limit is used or the chat is closed. Stop it under the arrow. The blue dot shows when the open chat has one.
 - GalleryWalk keeps its pages and ideas in the `gallery-walk` folder of your project. Your list of old ideas is `ideas.jsonl` there.
 - An update to the Claude app can break some of this until the project catches up.
 

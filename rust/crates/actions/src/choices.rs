@@ -32,7 +32,9 @@ pub const ACTIONS: [&str; 3] = ["Just catch up", "Next step", "Keep going"];
 pub const GITHUBS: [&str; 3] = ["Ask me", "Yes", "No"];
 pub const STARTS: [&str; 3] = ["New project", "Open chat", "Copy"];
 /// What can be left out of the title bar, in the order it has there. The three dots always show, or nothing could be brought back.
-pub const PARTS: [&str; 8] = ["Sync", "GalleryWalk", "Continue with New", "New project", "Save point", "My overlay buttons", "Logistics", "Usage"];
+pub const PARTS: [&str; 9] = ["Sync", "GalleryWalk", "Continue with New", "New project", "Progress report", "Save point", "My overlay buttons", "Logistics", "Usage"];
+/// How often a report is asked for on a schedule: so many of these.
+pub const UNITS: [&str; 3] = ["Minutes", "Hours", "Days"];
 pub const MOST_IDEAS: u32 = 200;
 
 /// A button the person made: its prompt goes to the open chat.
@@ -61,6 +63,11 @@ pub struct Choices {
     pub project_prompt: String,
     pub github: String,
     pub start: String,
+    /// The progress report: its structure, what is added to the words, and how often it is asked for on a schedule.
+    pub report: String,
+    pub report_extra: String,
+    pub often: String,
+    pub unit: String,
     pub own: Vec<OwnButton>,
     pub keys: Keys,
     /// The styles picked. None means random.
@@ -90,6 +97,7 @@ impl Choices {
             agents: one_of(&map, "agents", &SIZES, "Short"), action: one_of(&map, "action", &ACTIONS, "Next step"), new_extra: str(&map, "newExtra").into(),
             idea: str(&map, "projectIdea").into(), project_name: str(&map, "projectName").into(), project_prompt: str(&map, "projectPrompt").into(),
             github: if map.get("projectGitHub").and_then(Value::as_str) == Some("") { String::new() } else { one_of(&map, "projectGitHub", &GITHUBS, "Ask me") }, start: one_of(&map, "projectStart", &STARTS, "New project"),
+            report: one_of(&map, "report", &crate::reports::TEMPLATES.map(|t| t.0), "Sorted"), report_extra: str(&map, "reportExtra").into(), often: "30".into(), unit: one_of(&map, "reportUnit", &UNITS, "Minutes"),
             own: items(&map, "own").iter().take(OwnButton::MOST).filter(|r| !str(r, "name").is_empty() && !str(r, "text").is_empty())
                 .map(|r| OwnButton { name: str(r, "name").into(), icon: str(r, "icon").into(), text: str(r, "text").into() }).collect(),
             keys: Keys::of(&map), picked: STYLES.iter().filter(|s| picks("styles", s.0)).map(|s| s.0.into()).collect(),
@@ -99,6 +107,7 @@ impl Choices {
             auto_sync: map.get("autoSync").and_then(Value::as_bool), file: file.into(),
         };
         c.set_count(str(&map, "count"));
+        if str(&map, "reportOften").parse::<u32>().is_ok_and(|n| (1..1000).contains(&n)) { c.often = str(&map, "reportOften").into(); }
         for (i, level) in LEVELS.iter().enumerate() { if let Some(kept) = map.get("helpers").and_then(|h| h.get(level)) { c.help[i] = Help { count: one_of(kept, "count", &HELPERS, &c.help[i].count), model: one_of(kept, "model", &MODELS, "Same") }; } }
         if c.picked.is_empty() && map.get("styles").is_none_or(Value::is_null) { c.picked = vec!["Visual".into(), "Function".into()]; }
         c
@@ -110,6 +119,7 @@ impl Choices {
             "count": self.count, "level": self.level, "styles": self.picked, "walkExtra": self.walk_extra, "remember": self.is_remembering, "hidden": self.hidden,
             "detail": self.detail, "agents": self.agents, "action": self.action, "newExtra": self.new_extra,
             "projectIdea": self.idea, "projectName": self.project_name, "projectPrompt": self.project_prompt, "projectGitHub": self.github, "projectStart": self.start,
+            "report": self.report, "reportExtra": self.report_extra, "reportOften": self.often, "reportUnit": self.unit,
             "galleryLook": self.look, "galleryShort": self.is_short, "galleryPlain": self.is_plain, "galleryColors": self.has_colors,
             "helpers": LEVELS.iter().zip(&self.help).map(|(l, h)| (l.to_string(), json!({ "count": h.count, "model": h.model }))).collect::<serde_json::Map<_, _>>(),
             "own": self.own.iter().map(|o| json!({ "name": o.name, "icon": o.icon, "text": o.text })).collect::<Vec<_>>(), "keys": self.keys.json() });
@@ -170,6 +180,10 @@ mod tests {
         (kept.idea, kept.github, kept.start) = ("a \"shop\"".into(), "Yes".into(), "Copy".into()); kept.save();
         let kept = Choices::new(&p);
         assert_eq!((kept.idea.as_str(), kept.github.as_str(), kept.start.as_str()), ("a \"shop\"", "Yes", "Copy"));
+        assert_eq!([&kept.report, &kept.report_extra, &kept.often, &kept.unit], ["Sorted", "", "30", "Minutes"]);
+        let mut r = kept.clone(); (r.report, r.report_extra, r.often, r.unit) = ("Table".into(), "x".into(), "2".into(), "Days".into()); r.save();
+        let r = Choices::new(&p);
+        assert_eq!([&r.report, &r.report_extra, &r.often, &r.unit], ["Table", "x", "2", "Days"]);
         let mut kept = kept; (kept.github, kept.project_prompt, kept.project_name) = (String::new(), "Mine\n\"too\"".into(), "Shop".into()); kept.save();
         let kept = Choices::new(&p);
         assert_eq!((kept.github.as_str(), kept.project_prompt.as_str(), kept.project_name.as_str()), ("", "Mine\n\"too\"", "Shop"), "nothing picked stays nothing");
@@ -222,10 +236,10 @@ mod tests {
             let _ = fs::remove_file(cf.with_file_name("choices.json.old"));
             fs::write(&cf, junk).unwrap();
             let j = Choices::new(&cf);
-            assert!(j.count == "50" && (0..10).all(|i| j.keys.combo(i).is_some()), "{junk}");
+            assert!(j.count == "50" && (0..11).all(|i| j.keys.combo(i).is_some()), "{junk}");
         }
         assert!(!Choices::new(Path::new("")).save(), "a picture keeps nothing");
-        assert_eq!(keys::ACTIONS.len(), 10);
+        assert_eq!(keys::ACTIONS.len(), 11);
     }
 
     #[cfg(windows)]

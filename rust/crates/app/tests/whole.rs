@@ -18,7 +18,7 @@ use overlay_ui::Menu;
 use std::{cell::RefCell, fs, io::Write, path::PathBuf, process::exit, sync::{Arc, Mutex}, thread, time::Instant};
 use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 
-const ALL: [Menu; 9] = [Menu::Usage, Menu::Logistics, Menu::Walk, Menu::New, Menu::Saves, Menu::Mine, Menu::Settings, Menu::Sync, Menu::Project];
+const ALL: [Menu; 10] = [Menu::Usage, Menu::Logistics, Menu::Walk, Menu::New, Menu::Saves, Menu::Mine, Menu::Settings, Menu::Sync, Menu::Project, Menu::Report];
 
 pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -47,7 +47,7 @@ fn overlay(id: &str, said: PathBuf) {
     fs::write(folder.join("index.html"), "one").unwrap();
     let no = || Trouble::new("no");
     let outside = Outside {
-        app: App::Claude, paths: overlay_actions::Paths::below(&dir), reader: Box::new(Told(chats(&folder.to_string_lossy()))), open: Box::new(|_| true), title: Box::new(|_| "Chat 0 - Claude".into()), is_in_front: Box::new(|_| true), is_shift: Box::new(|| false), make_project: Arc::new(|_, _| overlay_titlebar::project::Made::No),
+        app: App::Claude, paths: overlay_actions::Paths::below(&dir), reader: Box::new(Told(chats(&folder.to_string_lossy()))), open: Box::new(|_| true), title: Box::new(|_| "Chat 0 - Claude".into()), is_in_front: Box::new(|_| true), is_shift: Box::new(|| false), make_project: Arc::new(|_, _| overlay_titlebar::project::Made::No), ask_project: Arc::new(|_, _| overlay_titlebar::chat::Asked::Elsewhere),
         watch: Box::new(|on_look| {
             let on_look = RefCell::new(on_look);
             Box::new(move |w| if let Watching::At(Some(id)) = w {

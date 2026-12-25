@@ -11,13 +11,14 @@ pub fn draw(which: Menu, state: &MenuState, facts: &Facts, theme: &Theme) -> E {
         Menu::Walk => walk(state, facts, theme),
         Menu::New => new(state, facts, theme),
         Menu::Project => project(state, facts, theme),
+        Menu::Report => report(state, facts, theme),
         Menu::Saves => saves(state, facts, theme),
         Menu::Mine => mine(state, facts, theme),
         Menu::Settings => settings(state, facts, theme),
         Menu::Usage | Menu::Logistics => column(vec![]),
         Menu::Sync => if state.is_on_pcs && facts.caps.pcs { my_pcs(state, facts, theme) } else { sync(state, facts, theme) },
     };
-    let name = match which { Menu::Walk => "GalleryWalk", Menu::New => "Continue with New", Menu::Project => "New project", Menu::Saves => "Save points", Menu::Mine => "My overlay buttons", Menu::Sync => "Sync", Menu::Settings => "Settings", Menu::Usage | Menu::Logistics => return all };
+    let name = match which { Menu::Walk => "GalleryWalk", Menu::New => "Continue with New", Menu::Project => "New project", Menu::Report => "Progress report", Menu::Saves => "Save points", Menu::Mine => "My overlay buttons", Menu::Sync => "Sync", Menu::Settings => "Settings", Menu::Usage | Menu::Logistics => return all };
     topped(all, name, state.torn.contains(&which).then_some(A::PutAway), theme)
 }
 
@@ -183,6 +184,44 @@ fn project(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     menu(column(all), 360.0, theme)
 }
 
+// ---- Progress report ----
+
+fn report(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
+    let c = &state.choices;
+    let templates = TEMPLATES.iter().map(|(name, what)| chip(name, c.report == *name, theme, A::Pick(Pick::Report, (*name).into())).quick_tip(*what)).collect();
+    let what = TEMPLATES.iter().find(|t| t.0 == c.report).map_or("", |t| t.1);
+    let mut all = vec![
+        strong("Ask for a progress report", theme.text, 12.0),
+        wrapped("In plain words, with no code or big words.", theme.dim).gap(3.0),
+        pick("How it looks", templates, theme),
+        dim(what, theme).gap(4.0),
+        text_box(Slot::ReportExtra.name(), "Add to the prompt", &c.report_extra, 44.0, theme, told()),
+        go("Ask once now", A::AskReport),
+        centered(facts.here.as_ref().map_or("Open a Code chat or a project first".to_string(), |h| format!("Sends to: {}", h.title)), theme),
+        line(theme).gap(11.0),
+    ];
+    // A number, and what it counts.
+    let often = state.often_box.as_ref().unwrap_or(&c.often);
+    let mut parts = vec![number_chip(Slot::Often.name(), often, "30", 3, theme, told())];
+    parts.extend(UNITS.iter().map(|(name, _)| chip(name, c.unit == *name, theme, A::Pick(Pick::Unit, (*name).into()))));
+    all.push(pick("Or ask again and again, every", parts, theme));
+    let (picked, every_ms) = (c.picked_every(), c.every());
+    if picked != every_ms { all.push(dim(format!("The {} is {}", if picked < every_ms { "shortest" } else { "longest" }, every(every_ms).trim_start_matches("every ")), theme).gap(4.0)); }
+    let has_one = facts.asks.iter().any(|a| a.is_here);
+    if facts.here.is_some() { all.push(go(&format!("{} {}", if has_one { "Change it to" } else { "Ask" }, every(every_ms)), A::StartAsking)); }
+    all.push(wrapped(format!("{} Each report uses a little of your limit. It skips a turn when the chat did nothing new, and waits while over 90% of your 5-hour limit is used.", if has_one { "" } else { "The first one comes now." }).trim_start(), theme.dim).gap(7.0));
+    if !facts.asks.is_empty() {
+        all.push(strong("On a schedule", theme.text, 12.0).gap(11.0));
+        let list = facts.asks.iter().map(|a| {
+            let next = if a.waits.is_empty() { format!("next {}", when(a.next, facts.local_now).replace("Today ", "at ")) } else { a.waits.clone() };
+            let words = column(vec![text(if a.title.is_empty() { "New chat" } else { &a.title }, theme.text, 12.0), dim(format!("{}, {next}", every(a.every)), theme)]);
+            ends(words, small("Stop", RED, A::StopAsking(a.chat.clone())).down(Align::Middle)).gap(5.0)
+        });
+        all.push(scroll("asks", column(list.collect()), 170.0));
+    }
+    menu(column(all), 340.0, theme)
+}
+
 // ---- Save points ----
 
 /// "Today 14:05" or "3 Dec 09:12".
@@ -346,6 +385,7 @@ fn settings(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
             "GalleryWalk" => icon(Icon::Frames, color),
             "Continue with New" => icon(Icon::Baton, color),
             "New project" => icon(Icon::Folder, color),
+            "Progress report" => icon(Icon::Report, color),
             "Save point" => icon(Icon::Disk, color),
             "Logistics" => icon(Icon::Road, color),
             "Usage" => ring(35.0, if is_shown { BLUE } else { Color::rgb(0x808080) }, 14.0),

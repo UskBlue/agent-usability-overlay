@@ -41,7 +41,7 @@ impl Desk for Pretend {
 struct Told(Arc<Mutex<Snapshot>>);
 impl Provider for Told { fn app(&self) -> App { App::Claude } fn read(&mut self, _: &[serde_json::Value]) -> Snapshot { self.0.lock().unwrap().clone() } }
 
-struct Rig { core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>>, /** How the next new project ends, and those that were asked for. */ made: Arc<Mutex<(overlay_titlebar::project::Made, Vec<(u64, overlay_titlebar::project::NewProject)>)>> }
+struct Rig { /** How the next line to a project's main chat ends, and those sent. */ asked: Arc<Mutex<(overlay_titlebar::chat::Asked, Vec<(u64, String)>)>>, core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>>, /** How the next new project ends, and those that were asked for. */ made: Arc<Mutex<(overlay_titlebar::project::Made, Vec<(u64, overlay_titlebar::project::NewProject)>)>> }
 impl Drop for Rig { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.dir); } }
 
 static N: AtomicU32 = AtomicU32::new(0);
@@ -65,7 +65,10 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
     let (o, b, z, u) = (opened.clone(), begun.clone(), zip.clone(), update.clone());
     let made = Arc::new(Mutex::new((overlay_titlebar::project::Made::Started, vec![])));
     let m = made.clone();
+    let asked = Arc::new(Mutex::new((overlay_titlebar::chat::Asked::Sent, vec![])));
+    let a = asked.clone();
     let outside = Outside {
+        ask_project: Arc::new(move |w, line| { let mut a = a.lock().unwrap(); a.1.push((w, line.to_string())); a.0 }),
         make_project: Arc::new(move |w, new| { let mut m = m.lock().unwrap(); m.1.push((w, new.clone())); m.0 }),
         app, paths: actions::Paths::below(&dir), reader: Box::new(Told(shot.clone())),
         open: Box::new(move |p| { o.borrow_mut().push(match p { Page::Web(l) => l.clone(), Page::Reveal(p) => format!("reveal {}", p.display()) }); true }),
@@ -74,7 +77,7 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
         published: Arc::new(|| Ok("1".into())), update: Arc::new(move || u.lock().unwrap().clone()), can_update: true, bad_version: 0,
         hand_over: Box::new(move || { *b.borrow_mut() += 1; None }), stands: Box::new(|| ()), pcs: None, is_updated: false, tries: false,
     };
-    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update, made };
+    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update, made, asked };
     r.tell(Event::Start);
     r.tell(Event::Window(Some(7)));
     r.look("Holiday plan");
@@ -106,7 +109,7 @@ impl Rig {
         let (x, y, on, at) = ((r.l + r.r) / 2, (r.t + r.b) / 2, Place::Part(part, shape), 1_000_000 * N.fetch_add(1, SeqCst));
         for what in [Mouse::Move { x, y }, Mouse::Down { x, y, button, at }, Mouse::Up { x, y, button, at }] { self.tell(Event::Mouse { on, what }); }
     }
-    fn press(&mut self, menu: Menu) { let (row, id) = ui::row_of(menu, self.core.shown()); let id = if matches!(menu, Menu::Mine | Menu::Settings | Menu::Logistics | Menu::Usage) { id } else { ui::Id([("bar walk", "bar walk arrow"), ("bar new", "bar new arrow"), ("bar project", "bar project arrow"), ("bar save", "bar save arrow"), ("bar sync", "bar sync arrow")].iter().find(|p| p.0 == id.0).map_or(id.0, |p| p.1), 0) }; self.click(row_part(row), id, Button::Left); }
+    fn press(&mut self, menu: Menu) { let (row, id) = ui::row_of(menu, self.core.shown()); let id = if matches!(menu, Menu::Mine | Menu::Settings | Menu::Logistics | Menu::Usage) { id } else { ui::Id([("bar walk", "bar walk arrow"), ("bar new", "bar new arrow"), ("bar project", "bar project arrow"), ("bar report", "bar report arrow"), ("bar save", "bar save arrow"), ("bar sync", "bar sync arrow")].iter().find(|p| p.0 == id.0).map_or(id.0, |p| p.1), 0) }; self.click(row_part(row), id, Button::Left); }
     /// The folder of the only walk.
     fn walk(&self) -> std::path::PathBuf { let all: Vec<_> = fs::read_dir(self.folder.join("gallery-walk")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect(); assert_eq!(all.len(), 1); all[0].clone() }
     fn menu(&self) -> Option<Menu> { self.core.sheet.as_ref().and_then(|s| s.menu) }
@@ -354,6 +357,110 @@ fn a_new_project() {
     assert!(fs::read_to_string(r.dir.join("home/.claude/usage-button/request.json")).unwrap().contains("a game"));
 }
 
+fn request(r: &Rig) -> String { fs::read_to_string(r.dir.join("home/.claude/usage-button/request.json")).unwrap_or_default() }
+
+#[test]
+fn a_progress_report() {
+    let mut r = rig();
+    r.chats(|c| c.can_take_own = true);
+    r.read();
+    r.press(Menu::Report);
+    r.choose("Table");
+    r.act(menus::MenuAction::Typed(menus::Slot::ReportExtra, "in Dutch".into()));
+    r.choose("Ask once now");
+    assert_eq!((r.menu(), r.core.says.report.as_str()), (None, "Sending..."));
+    assert!(request(&r).contains("Give me a progress report") && request(&r).contains("columns Task, Status") && request(&r).contains("in Dutch"));
+    mod_answers(&mut r, true);
+    assert!(r.core.says.report == "Sent to Claude" && r.core.schedules.all.is_empty(), "once is once");
+    r.tick(4000);
+    // The button itself never starts a schedule.
+    r.click(Part::Middle, "bar report", Button::Left);
+    assert!(r.core.is_sending && r.core.schedules.all.is_empty());
+    mod_answers(&mut r, false);
+    assert!(r.core.says.report == "Copied, paste it in" && r.desk.copied.contains("progress report"));
+}
+
+#[test]
+fn a_progress_report_in_a_project() {
+    use overlay_titlebar::chat::Asked;
+    let mut r = rig();
+    r.chats(|c| c.can_take_own = true);
+    r.read();
+    // The open chat goes first.
+    r.click(Part::Middle, "bar report", Button::Left);
+    mod_answers(&mut r, true);
+    assert!(r.core.says.report == "Sent to Claude" && r.asked.lock().unwrap().1.is_empty());
+    r.tick(4000);
+    let _ = fs::remove_file(r.dir.join("home/.claude/usage-button/request.json"));
+    r.look("My project");
+    let copied = r.desk.copied.clone();
+    for (end, says) in [(Asked::Sent, "Sent to Claude"), (Asked::Elsewhere, "Open a Code chat first"), (Asked::Draft, "Chat box isn't empty"), (Asked::Many, "Show only one chat"), (Asked::Left, "Look in the chat box"), (Asked::No, "Copied, paste it in")] {
+        r.asked.lock().unwrap().0 = end;
+        r.click(Part::Middle, "bar report", Button::Left);
+        assert!(r.core.is_sending && r.core.says.report == "Sending...", "a second click does nothing");
+        r.click(Part::Middle, "bar report", Button::Left);
+        r.until("the answer", |r| !r.core.is_sending);
+        assert_eq!(r.core.says.report, says);
+        assert_eq!(r.desk.copied != copied, end == Asked::No);
+        let sent = std::mem::take(&mut r.asked.lock().unwrap().1);
+        assert_eq!(sent, [(7, actions::reports::line("Sorted", ""))]);
+        r.tick(4000);
+    }
+    assert!(request(&r).is_empty() && r.core.schedules.all.is_empty());
+}
+
+#[test]
+fn progress_reports_on_a_schedule() {
+    let mut r = rig();
+    r.chats(|c| c.can_take_own = true);
+    r.read();
+    r.press(Menu::Report);
+    r.choose("Hours");
+    r.act(menus::MenuAction::Typed(menus::Slot::Often, "2".into()));
+    r.choose("Ask every 2 hours");
+    assert_eq!((r.menu(), r.core.says.report.as_str()), (Some(Menu::Report), "Asking..."), "it stays open, to show the schedule");
+    assert!(r.all().contains("On a schedule") && r.all().contains("every 2 hours, asking now"), "{}", r.all());
+    mod_answers(&mut r, true);
+    assert_eq!(r.core.says.report, "Asked");
+    assert!(r.all().contains("every 2 hours, next ") && r.core.bar().asks == "every 2 hours", "{}", r.all());
+    r.tell(Event::Key { menu: id_of(Menu::Report), key: Key::Escape, held: Held::default() });
+    r.tick(4000);
+    r.read();
+    assert!(!r.core.is_sending, "not before its time");
+
+    // Its time comes while another chat is on screen: it still goes to its own.
+    r.look("Something else");
+    // The report was long done.
+    r.core.schedules.all[0].is_answering = false;
+    r.core.schedules.all[0].next = time::now() - 1;
+    r.chats(|c| c.last_at = time::now() + time::HOUR);
+    r.desk.copied.clear();
+    r.read();
+    assert!(r.core.is_sending && request(&r).contains("\"chat\":\"abc\""));
+    mod_answers(&mut r, false);
+    assert!(r.desk.copied.is_empty() && r.core.says.report == "Asks again soon", "nobody pressed it, so what was copied stays");
+    let next = r.core.schedules.all[0].next - time::now();
+    assert!(next > 4 * time::MINUTE && next <= 5 * time::MINUTE);
+    r.tick(4000);
+
+    // Little is left of the limit, and then a restart.
+    r.shot.lock().unwrap().limits[0].percent = 95.0;
+    r.core.schedules.all[0].next = time::now() - 1;
+    r.read();
+    assert!(!r.core.is_sending);
+    r.press(Menu::Report);
+    assert!(r.all().contains("waits for your limit to reset"));
+    let dir = r.dir.clone();
+    r.dir = PathBuf::from("not this");
+    drop(r);
+    let mut r = rig_for(App::Claude, Some(dir));
+    assert_eq!(r.core.schedules.all.len(), 1, "after a new start");
+    r.press(Menu::Report);
+    r.choose("Stop");
+    assert!(!r.all().contains("On a schedule") && r.core.schedules.all.is_empty() && r.core.bar().asks.is_empty());
+    assert!(Schedules::new(&r.core.paths, time::now()).all.is_empty());
+}
+
 #[test]
 fn own_button() {
     let mut r = rig();
@@ -443,7 +550,7 @@ fn updates() {
 fn hidden_buttons() {
     let mut r = rig();
     r.press(Menu::Settings);
-    for part in ["Logistics", "Usage", "GalleryWalk", "Continue with New", "New project", "Save point", "My overlay buttons", "Sync"] { r.act(menus::MenuAction::TurnShown(part.into())); }
+    for part in ["Logistics", "Usage", "GalleryWalk", "Continue with New", "New project", "Progress report", "Save point", "My overlay buttons", "Sync"] { r.act(menus::MenuAction::TurnShown(part.into())); }
     assert!(r.desk.faces[0].full.is_empty() && r.desk.faces[1].full.is_empty() && !r.desk.faces[2].full.is_empty(), "the dots always show");
     r.tell(Event::Shortcut(5));
     assert_eq!(r.menu(), Some(Menu::Usage), "a hidden one hangs at the dots");
@@ -476,7 +583,7 @@ fn right_click_and_the_end() {
 #[test]
 fn keys() {
     let mut r = rig();
-    assert!(r.desk.combos.len() == 10 && r.desk.combos.iter().all(Option::is_some));
+    assert!(r.desk.combos.len() == 11 && r.desk.combos.iter().all(Option::is_some));
     r.press(Menu::Mine);
     r.act(menus::MenuAction::OwnTab { is_keys: true });
     r.act(menus::MenuAction::KeyTurned(0, true));
@@ -518,10 +625,11 @@ fn antigravity_shows_only_what_works_there() {
     let mut r = rig_for(App::Antigravity, None);
     r.core.shot.app = App::Antigravity;
     let s = r.core.shown();
-    assert_eq!((s.walk, s.new, s.project, s.save, s.own, s.sync, s.usage, s.logistics), (false, false, false, true, true, true, true, true));
+    assert_eq!((s.walk, s.new, s.project || s.report, s.save, s.own, s.sync, s.usage, s.logistics), (false, false, false, true, true, true, true, true));
     r.tell(Event::Shortcut(0));
     r.tell(Event::Shortcut(1));
     r.tell(Event::Shortcut(9));
+    r.tell(Event::Shortcut(10));
     assert!(r.opened.borrow().is_empty() && r.core.says == ui::Says::default());
 }
 
