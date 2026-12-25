@@ -41,7 +41,7 @@ impl Desk for Pretend {
 struct Told(Arc<Mutex<Snapshot>>);
 impl Provider for Told { fn app(&self) -> App { App::Claude } fn read(&mut self, _: &[serde_json::Value]) -> Snapshot { self.0.lock().unwrap().clone() } }
 
-struct Rig { core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>> }
+struct Rig { core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>>, walked: Arc<Mutex<Found>> }
 impl Drop for Rig { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.dir); } }
 
 static N: AtomicU32 = AtomicU32::new(0);
@@ -61,6 +61,7 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
     let shot = Arc::new(Mutex::new(shot));
     let (opened, begun) = (Rc::new(RefCell::new(vec![])), Rc::new(RefCell::new(0)));
     let (zip, update) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(Ok(false))));
+    let walked = Arc::new(Mutex::new(Found::default()));
     let title = Rc::new(RefCell::new("Holiday plan - Claude".to_string()));
     let (o, b, z, u) = (opened.clone(), begun.clone(), zip.clone(), update.clone());
     let outside = Outside {
@@ -69,9 +70,9 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
         title: { let t = title.clone(); Box::new(move |_| t.borrow().clone()) }, is_in_front: Box::new(|_| true), is_shift: Box::new(|| false), watch: Box::new(|_| Box::new(|_| ())),
         download: Arc::new(move |_| { let z = z.lock().unwrap().clone(); if z.is_empty() { Err(Trouble::new("Couldn't reach GitHub")) } else { Ok(z) } }),
         published: Arc::new(|| Ok("1".into())), update: Arc::new(move || u.lock().unwrap().clone()), can_update: true, bad_version: 0,
-        hand_over: Box::new(move || { *b.borrow_mut() += 1; None }), stands: Box::new(|| ()), pcs: None, is_updated: false, tries: false,
+        hand_over: Box::new(move || { *b.borrow_mut() += 1; None }), stands: Box::new(|| ()), walked: { let w = walked.clone(); Arc::new(move |_| w.lock().unwrap().clone()) }, pcs: None, is_updated: false, tries: false,
     };
-    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update };
+    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update, walked };
     r.tell(Event::Start);
     r.tell(Event::Window(Some(7)));
     r.look("Holiday plan");
@@ -287,6 +288,26 @@ fn marks_on_old_ideas() {
     assert!(r.all().contains("not for me") && fs::read_to_string(r.folder.join("gallery-walk/marks.json")).unwrap().contains("\"no\""));
     r.act(menus::MenuAction::MarkIdea { number: 3, name: "Bells".into(), mark: "" });
     assert!(!r.all().contains("not for me"));
+}
+
+#[test]
+fn a_guess_before_the_walk() {
+    let mut r = rig();
+    r.press(Menu::Walk);
+    r.tell(Event::Woken);
+    assert!(!r.all().contains("About"), "nothing to go by");
+    r.press(Menu::Walk);
+    let ask = Ask { count: 50, level: "normal".into(), helpers: 0, is_ready_made: true };
+    *r.walked.lock().unwrap() = Found { walks: vec![overlay_claude::walks::Walk { ask, at: 0, ms: 6 * time::MINUTE, steps: 10, own: 50_000, own_cost: 1e6, again: 0.0, chat: 20_000 }], chat: None };
+    { let mut s = r.shot.lock().unwrap(); s.chats[0].window_cost = 4e6; }
+    r.read();
+    r.press(Menu::Walk);
+    r.until("the guess", |r| r.all().contains("About"));
+    assert!(r.all().contains("About 250k tokens, 5% of your 5-hour limit, 6 minutes"), "{}", r.all());
+    r.choose("100");
+    assert!(r.all().contains("About 275k tokens, 8% of your 5-hour limit, 9 minutes"), "{}", r.all());
+    r.choose("Deep");
+    assert!(!r.all().contains("About"), "no walk with helpers yet");
 }
 
 #[test]

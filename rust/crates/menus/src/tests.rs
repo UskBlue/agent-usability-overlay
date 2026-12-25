@@ -130,6 +130,8 @@ fn gallery_walk() {
     assert!(!s.choices.is_remembering);
     s.act(A::Typed(Slot::WalkExtra, "only small ones".into()), &f);
     assert_eq!(press(Menu::Walk, &mut s, &f, "Start GalleryWalk"), [E::Save, E::Walk]);
+    f.guess = "About 2.0M tokens".into();
+    assert!(has(Menu::Walk, &s, &f, "About 2.0M tokens"));
     f.here.as_mut().unwrap().can_take_prompts = false;
     assert!(has(Menu::Walk, &s, &f, "Opens a new chat, then press Enter there") && has(Menu::Walk, &s, &f, "only small ones"));
 }

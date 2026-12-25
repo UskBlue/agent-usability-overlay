@@ -1,5 +1,5 @@
 //! Prints what the reader makes of a set of folders, and how long it takes: dump <home> <local> <roaming> <data folder>.
-//! With "all" behind that, also names, files and what other PCs would get.
+//! With "all" behind that, also names, files and what other PCs would get. With "walks", only what earlier GalleryWalks took.
 use overlay_claude::{answer, ClaudeReader};
 use overlay_model::Provider;
 use std::time::Instant;
@@ -20,6 +20,12 @@ fn cpu() -> f64 { 0.0 }
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let [home, local, roaming, data, more @ ..] = &a[..] else { eprintln!("dump <home> <local> <roaming> <data folder> [all]"); std::process::exit(2) };
+    if more.iter().any(|m| m == "walks") {
+        let (t, mut w) = (Instant::now(), overlay_claude::walks::Walks::default());
+        for w in w.find(home.as_ref(), None, overlay_model::time::now()).walks { println!("{w:?}"); }
+        println!("{:?}, and again {:?}", t.elapsed(), { let t = Instant::now(); w.find(home.as_ref(), None, overlay_model::time::now()); t.elapsed() });
+        return;
+    }
     let mut reader = ClaudeReader::new(home, local, roaming, data);
     let (c, t) = (cpu(), Instant::now());
     let mut shot = reader.read(&[]);

@@ -3,6 +3,7 @@ mod disk;
 mod loose;
 mod place;
 mod tally;
+pub mod walks;
 
 use disk::{dirs, files, Listed};
 use loose::{number, plain, string};

@@ -34,6 +34,7 @@ The `ui` field for keys takes the presses itself and asks `Host::combo` which ar
 | Here | Other crates |
 |---|---|
 | `Choices`, `OwnButton`, `Keys` | `actions::Choices` has the same names. `is_auto_sync` / `touched_auto_sync`: `is_auto_sync()`, `set_auto_sync`. `keys.taken`, `keys.typing` come from `platform` |
+| `Facts::guess` | `claude::walks`: what walks like it took, for the number, level and helpers chosen now |
 | `Effect::MarkIdea`, `Facts::has_picks` | `actions`: `gallery::mark`; whether picks wait for a chat, see "Send my picks" in ACTIONS.md |
 | `Facts::past`, `saves`, `Here::has_agents`, `has_claude` | `actions`: `ask::past`, `SavePoint::list`, the two files in the folder |
 | `link`, `left_out`, `Part`, `Choice` | `sync`: `url_for`, `left_out`, `Part`, `menu::Choice`. `parse_link`, `is_home` here do what theirs do |

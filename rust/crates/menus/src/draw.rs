@@ -76,6 +76,7 @@ fn walk(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
         }
     }
     all.push(go("Start GalleryWalk", A::StartWalk));
+    if !facts.guess.is_empty() { all.push(centered(&facts.guess, theme)); }
     all.push(centered(match &facts.here { Some(h) if h.can_take_prompts => format!("Sends to: {}", h.title), _ => "Opens a new chat, then press Enter there".into() }, theme));
     menu(column(all), 360.0, theme)
 }
