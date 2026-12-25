@@ -246,6 +246,8 @@ pub struct Facts {
     pub caps: Caps,
     pub here: Option<Here>,
     pub past: Vec<Idea>,
+    /// Picks from a gallery that the chat did not take yet.
+    pub has_picks: bool,
     pub saves: Vec<SavePoint>,
     /// The clock on the wall now, as in SavePoint.
     pub local_now: Ms,

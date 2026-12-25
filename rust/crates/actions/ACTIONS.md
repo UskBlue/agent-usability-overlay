@@ -29,11 +29,21 @@ In the project's `gallery-walk` folder:
 | `<same>/ideas.json` | Claude | The ideas, best first. Its form is told at the top of the page. A page alone also works, with the ideas in its empty script |
 | `<same>/link.txt`, `built.txt` | Claude | The artifact's link; the numbers of ideas that are built |
 | `<same>/walk.md` | overlay | The words, when the walk starts in a new chat |
+| `<same>/picks.md` | overlay | The last picks that came from the page |
 | `ideas.jsonl` | both | Every idea there ever was, one a line. `collect` adds those of new walks and never changes a line |
 | `old-ideas.txt` | overlay | Only the names of the newest 600, with + or -: what Claude reads in place of the full list |
 | `marks.json` | overlay | What the person thought of old ideas: picked, built, not for me |
 
 All of it can come with someone else's project: it is read with limits, and links out of the folder are not followed.
+
+## Send my picks
+A page can't reach the overlay, only the clipboard. So its button copies `GalleryWalk picks <code>`, a line end and JSON, and `picks` is what may come of that:
+
+- When a walk began: `Walks::add(code, id, folder, chat)`, with the code that `prepare` put in the page. It comes from `net::Pcs::new_code()`.
+- `desk.watch_copies(walks.is_open(now))`: only then is `Event::Copied` told. `desk.peek(START, MOST)` gives nothing that doesn't begin so.
+- `Walks::take(text, now)`: `Nothing` stays untouched and untold. `Picks` only with the code of a walk of the last 7 days, once for each press, in exactly the form of the page, with numbers that are in the walk.
+- `picks.keep(&walk)` makes the words anew from what was read, keeps them as `picks.md` and sets the marks. Copy them, so the code is off the clipboard and they can be pasted. Then send them to `walk.chat` as `Kind::Walk`; when that is "", to the chat that `began` with it.
+- No chat took them: "Paste your picks", and `Facts::has_picks` shows "Send my picks" in the menu.
 
 ## Continue with New menu
 `choices::{SIZES, ACTIONS}` for `detail`, `agents`, `action`; `menu::{detail_hint, agents_hint, action_hint}`; `menu::agents_there(folder)` stands in place of the AGENTS.md sizes when it is `Some`.

@@ -38,6 +38,7 @@ pub enum MenuAction {
     Pick(Pick, String),
     Remember,
     StartWalk,
+    SendPicks,
     OpenPage { page: String, folder: String },
     StartNew,
     StartProject,
@@ -88,6 +89,8 @@ pub enum Effect {
     PartsChanged,
     /// Close the menu and send the walk.
     Walk,
+    /// Close the menu and send the picks that are waiting.
+    SendPicks,
     /// Close the menu and continue in a new chat.
     New,
     /// Close the menu and start a new project.
@@ -277,6 +280,7 @@ impl MenuState {
             }
             A::Remember => { c.is_remembering = !c.is_remembering; self.done(&mut out); }
             A::StartWalk => out.extend([E::Save, E::Walk]),
+            A::SendPicks => out.push(E::SendPicks),
             A::StartNew => out.extend([E::Save, E::New]),
             A::StartProject => out.extend([E::Save, E::Project]),
             A::OpenPage { page, folder } => out.push(E::OpenPage { page, folder }),
