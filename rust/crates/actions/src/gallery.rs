@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::{collections::{HashMap, HashSet}, fs, io::{self, ErrorKind, Write}, path::{Path, PathBuf}, time::Duration};
 
 /// The page, with places for the settings and the ideas. Claude reads it before it publishes it, so it stays small and plain.
-pub const PAGE: &str = include_str!("gallery.html");
+pub const PAGE: &str = include_str!("../../../../files/gallery.html");
 const SETTINGS: &str = r#"<script type="application/json" id="settings">"#;
 const IN_PAGE: &str = r#"<script type="application/json" id="ideas">"#;
 const MARK: &str = "<!-- GalleryWalk page, made by the Agent Usability Overlay.";
@@ -219,19 +219,25 @@ pub fn walk(c: &Choices, ready: &Ready) -> String {
 }
 
 /// Where Claude gets the page when it can't read this PC, as in a project. The one of this very version: an older overlay may not know what a newer page sends.
-pub fn address(version: u32) -> String { format!("{}/v{version}/rust/crates/actions/src/gallery.html", overlay_model::HOME.replace("https://github.com/", "https://raw.githubusercontent.com/")) }
+/// A version that is only made to try is not on GitHub under its number: build it with OVERLAY_PAGE_AT set to a commit that is there.
+pub fn address(version: u32) -> String {
+    let at = option_env!("OVERLAY_PAGE_AT").map_or_else(|| format!("v{version}"), String::from);
+    format!("{}/{at}/files/gallery.html", overlay_model::HOME.replace("https://github.com/", "https://raw.githubusercontent.com/"))
+}
 
-/// The words that start a walk in the main chat of a project. One line, as the person sees it being written: the rest is in the note of the page.
-pub fn line(c: &Choices, id: &str, code: &str, version: u32) -> String {
-    let mut s = format!("GalleryWalk: brainstorm at least {} unique ideas for this project, ranked best first, and make me one private artifact of them. The page is ready-made: get {} and do what the note at its top says for a project, with code {code}, walk {id}, first 1 and look {}. If you can't get it, make a simple page yourself.", c.count, address(version), look(c));
-    s += &format!(" {}", ask::level(c).trim_start_matches("- "));
-    s += &if c.picked.is_empty() { " Style: surprise me, in many directions.".to_string() } else { format!(" Style, spread evenly: {}.", c.picked.join(", ")) };
-    if c.is_short { s += " Short first: only a name, one line and the drawing. The full story comes later, for what I pick."; }
-    if c.is_plain { s += " No big words."; }
-    if c.has_colors { s += " Use the project's own main colors."; }
-    if c.is_remembering { s += " Don't repeat ideas from earlier galleries of this project."; }
-    if !c.walk_extra.trim().is_empty() { s += &format!(" Also: {}", c.walk_extra.trim()); }
-    one_line(&format!("{s} Then give me the link and your five favorites, and build none until I have picked."))
+/// What starts a walk in the main chat of a project. There is no way in but the chat box, so the person sees it: only what they chose, and where the
+/// rest is told, which is the note at the top of the page.
+pub fn line(c: &Choices, code: &str, version: u32) -> String {
+    let mut s = format!("GalleryWalk, {} ideas", c.count);
+    if !c.picked.is_empty() { s += &format!(": {}", c.picked.join(", ")); }
+    s += ".";
+    if c.level != "Normal" { s += &format!(" {}.", c.level); }
+    let help = c.help();
+    if help.count != "0" { s += &format!(" {} helpers{}.", help.count, if help.model == "Same" { String::new() } else { format!(" on {}", help.model) }); }
+    for (is_on, words) in [(c.is_short, "Short first."), (c.is_plain, "No big words."), (c.has_colors, "Project colors."), (!c.is_remembering, "Repeats are fine.")] { if is_on { s += &format!(" {words}"); } }
+    if look(c) != "Wall" { s += &format!(" Look: {}.", look(c)); }
+    if !c.walk_extra.trim().is_empty() { s += &format!(" Also: {}", c.walk_extra.trim()); if !s.ends_with(['.', '!', '?']) { s += "."; } }
+    one_line(&format!("{s} Follow the note at the top of {} (code {code})", address(version)))
 }
 
 #[cfg(test)]
@@ -246,17 +252,17 @@ mod tests {
     fn a_walk_in_a_project() {
         let mut c = c();
         c.picked.clear();
-        let id = new_id();
-        assert!(is_id(&id), "{id}");
-        assert_eq!(address(29), "https://raw.githubusercontent.com/UskBlue/agent-usability-overlay/v29/rust/crates/actions/src/gallery.html");
-        assert!(Path::new(env!("CARGO_MANIFEST_DIR")).ends_with("rust/crates/actions"), "or the address is wrong");
-        let s = line(&c, &id, "SECRET", 29);
-        assert!(s.starts_with("GalleryWalk: ") && s.contains(&format!("with code SECRET, walk {id}, first 1 and look Wall.")) && s.contains("surprise me") && !s.contains("this chat"), "{s}");
-        assert!(s.len() < 1000, "the person sees it being written: {}", s.len());
-        c.look = "Slide show".into(); c.picked = vec!["Layout".into(), "Motion".into()]; c.walk_extra = "in\n Dutch".into(); c.is_short = true;
-        let s = line(&c, &id, "SECRET", 29);
-        assert!(s.contains("look Slides.") && s.contains("spread evenly: Layout, Motion.") && s.contains("Also: in Dutch Then") && !s.contains('\n'), "{s}");
-        assert!(PAGE.contains("In a Claude project, where the message gives a code, a walk, first and look"), "what the line counts on");
+        let page = "https://raw.githubusercontent.com/UskBlue/agent-usability-overlay/v29/files/gallery.html";
+        assert!(is_id(&new_id()) && address(29) == page);
+        assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../files/gallery.html").is_file(), "or the address is wrong");
+        assert_eq!(line(&c, "SECRET", 29), format!("GalleryWalk, 50 ideas. Follow the note at the top of {page} (code SECRET)"));
+        (c.look, c.picked, c.walk_extra) = ("Slide show".into(), vec!["Layout".into(), "Motion".into()], "in\n Dutch".into());
+        (c.is_short, c.is_plain, c.has_colors, c.is_remembering, c.level) = (true, true, true, false, "Deep".into());
+        *c.help_mut() = Help { count: "2".into(), model: "Haiku".into() };
+        assert_eq!(line(&c, "SECRET", 29), format!("GalleryWalk, 50 ideas: Layout, Motion. Deep. 2 helpers on Haiku. Short first. No big words. Project colors. Repeats are fine. Look: Slides. Also: in Dutch. Follow the note at the top of {page} (code SECRET)"));
+        // Each of these words is told about in the note.
+        let note = PAGE.split("-->").next().unwrap();
+        for w in ["In a Claude project", "Short first:", "No big words:", "Project colors:", "Repeats are fine:", "Quick:", "Deep:", "helpers", "Wall, Minimal or Slides", "Picks come as a line too"] { assert!(note.contains(w), "{w}"); }
     }
 
     #[test]
@@ -269,7 +275,7 @@ mod tests {
         let set: Value = serde_json::from_str(inside(&page, SETTINGS).unwrap()).unwrap();
         assert_eq!((str(&set, "code"), str(&set, "walk"), str(&set, "look"), set["first"].as_i64(), set["keep"].as_bool()), ("SECRET", r.id.as_str(), "Slides", Some(1), Some(true)));
         assert!(is_ours(&page) && page.len() < PAGE.len() + 200 && inside(&page, IN_PAGE) == Some(""));
-        assert!(PAGE.len() < 26_000, "Claude reads all of it each time: {}", PAGE.len());
+        assert!(PAGE.len() < 28_000, "Claude reads all of it each time: {}", PAGE.len());
         assert_eq!(PAGE.matches(SETTINGS).count(), 1);
         for bad in ["", "../x", "2026-12-25-A3f1", "2026-12-25-a3f", "2026-12-25-a3f1x"] { assert!(!is_id(bad), "{bad}"); }
         assert!(prepare(d.join("gone").to_str().unwrap(), &c, "x").is_err() && !d.join("gone").exists());
