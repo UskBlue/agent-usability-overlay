@@ -109,6 +109,15 @@ fn gallery_walk() {
     assert!(has(Menu::Walk, &s, &f, "Looks at your project first.") && has(Menu::Walk, &s, &f, "Sends to: Holiday plan"));
     press(Menu::Walk, &mut s, &f, "Deep");
     assert!(has(Menu::Walk, &s, &f, "4 helpers brainstorm. Uses the most of your limit."));
+    assert!(!has(Menu::Walk, &s, &f, "Helpers on Deep"));
+    assert_eq!(press(Menu::Walk, &mut s, &f, "Advanced settings"), [E::Redraw]);
+    press(Menu::Walk, &mut s, &f, "Haiku");
+    assert!(has(Menu::Walk, &s, &f, "4 Haiku helpers brainstorm. Uses more of your limit.") && s.choices.help[1].model == "Same");
+    press(Menu::Walk, &mut s, &f, "None");
+    assert!(!has(Menu::Walk, &s, &f, "Haiku") && has(Menu::Walk, &s, &f, "Helpers on Deep"));
+    assert_eq!(press(Menu::Walk, &mut s, &f, "Slide show"), [E::Save, E::Redraw]);
+    for extra in ["Short first", "No big words", "Project colors", "Short first"] { press(Menu::Walk, &mut s, &f, extra); }
+    assert_eq!((s.choices.look.as_str(), s.choices.is_short, s.choices.is_plain, s.choices.has_colors), ("Slide show", false, true, true));
     press(Menu::Walk, &mut s, &f, "Visual");
     press(Menu::Walk, &mut s, &f, "Motion");
     assert_eq!(s.choices.picked, ["Function", "Motion"]);

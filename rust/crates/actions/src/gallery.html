@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<!-- GalleryWalk page, made by the Agent Usability Overlay. It is complete: leave it as it is, and write ideas.json beside it.
+
+ideas.json: {"title":"Two to four words","groups":["Topic","Topic"],"ideas":[IDEA,IDEA],"colors":["#hex"]}
+IDEA, best first: ["Name","What it does.","What to know first.",group,job,tokens,"drawing"]
+  group: place in "groups", from 0. job: 1 small, 2 medium, 3 big. tokens it takes to build: 1 few, 2 some, 3 many.
+  The page gives the numbers, tabs, places and buttons. Plain text only, no HTML.
+drawing, 320 wide and 160 high: "COLOR|shape|shape", the first being the background. 3 to 8 shapes that show the idea.
+  b x y w h COLOR round   box        c x y r COLOR   circle        t x y size COLOR words   words, x is their middle
+  l COLOR width M0 0h9    line, an SVG path        p COLOR M0 0h9v9z   filled SVG path
+  COLOR: K ink, W white, G grey, B blue, Y yellow, R red, P pink, T teal, or 1 to 5 from "colors".
+Only when asked for: "colors" (wall, card, accent, two more), "details":{"12":"longer text"} by the idea's number,
+  "more":[{"like":12,"ideas":[IDEA]}] for later ideas. Add to the end of "more"; never move ideas, as their numbers would change.
+No second file possible? Put the same JSON in the empty script with id "ideas" below, each < in it as \u003c. -->
+<html lang="en"><head><meta charset="utf-8"><title>GalleryWalk</title>
+<meta name="claude:search" content="A gallery of ideas. Tabs hold the ideas by topic, ranked best first. Each card can be picked, sent back for more detail, turned down or given a note. There is a slide show, a build order and a round of this one or that one.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gabarito:wght@700;800&family=Figtree:wght@400;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--wall:light-dark(#efb535,#2c2309);--ink:light-dark(#1c1608,#fbf3dc);--card:light-dark(#fffdf7,#3d3214);--text:var(--ink);--soft:light-dark(#5c522f,#d3c69b);--main:light-dark(#1f4cc4,#a9c0ff);--on:light-dark(#fff,#10204f);--edge:light-dark(#a9770c,#120e02)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--wall);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
+header,main{max-width:1240px;margin:auto;padding-inline:max(16px,3vw)}
+h1,h2,h3{font-family:Gabarito,system-ui,sans-serif;line-height:1.1;margin:0;text-wrap:balance;overflow-wrap:anywhere}
+h1{font-size:clamp(32px,5vw,48px);font-weight:800}h2{font-size:26px}h3{font-size:23px}
+header{padding-top:clamp(20px,3vw,40px)}p{margin:8px 0 0;overflow-wrap:anywhere}
+button,select,input,textarea{font:600 16px Figtree,system-ui,sans-serif;color:inherit;min-height:44px;border:2px solid;border-radius:8px;background:transparent;padding:8px 14px}
+button{cursor:pointer}button:disabled{opacity:.45;cursor:default}select,input,textarea,option{background:var(--card);color:var(--text)}
+:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+button[aria-pressed=true],.main{background:var(--main);border-color:var(--main);color:var(--on)}
+.tabs{display:flex;gap:6px 22px;flex-wrap:wrap;margin-top:20px;border-bottom:2px solid}
+.tabs button{border:0;border-bottom:5px solid transparent;border-radius:0;padding:8px 0}
+.tabs button[aria-selected=true]{border-color:currentColor;font-weight:700}
+.tools,.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:16px 0 22px}
+.tools label{display:flex;align-items:center;gap:8px;font-weight:600}#find{width:180px}
+#wall{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr));gap:26px 22px;padding-bottom:130px}
+article,.box{background:var(--card);color:var(--text);border-radius:4px;box-shadow:0 7px 0 var(--edge);display:flex;flex-direction:column;padding:14px}
+article.no{opacity:.6}article.yes{outline:4px solid var(--main)}article.ask{outline:4px dashed var(--main)}
+svg{display:block;width:100%;height:auto;border-radius:2px}
+.lab{display:flex;justify-content:space-between;gap:10px;margin:12px 0 6px;font-size:14px;font-weight:600;color:var(--soft)}
+.know,.size{font-size:15px;color:var(--soft)}.size{display:flex;gap:4px 16px;flex-wrap:wrap;margin-top:8px;font-weight:600}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:14px}.acts button{flex:1 1 auto;padding-inline:10px}
+.acts+.acts{padding-top:4px;margin:0}.acts+.acts button{border-color:transparent;text-decoration:underline;font-size:15px}
+article input,.box input{width:100%;margin-top:8px;font-weight:400}
+.wide{grid-column:1/-1}.box{margin-bottom:22px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.pile{flex-direction:row;align-items:center;gap:14px;flex-wrap:wrap}.pile .two{width:130px;position:relative;height:84px;flex:none}.two svg{position:absolute;width:96px;border:3px solid var(--card)}.two svg+svg{left:32px;top:26px;transform:rotate(5deg)}.pile div:last-child{flex:1 1 200px}
+.order{display:flex;gap:10px;align-items:center;border-top:1px solid var(--soft);padding:8px 0;flex-wrap:wrap}.order b{flex:1 1 160px}
+#bar{position:fixed;inset:auto 0 0;background:var(--ink);color:var(--wall);padding:10px max(16px,3vw) max(10px,env(safe-area-inset-bottom));display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#bar span{flex:1 1 150px;font-weight:600}#bar .main{background:var(--wall);border-color:var(--wall);color:var(--ink)}
+dialog{border:0;border-radius:6px;background:var(--card);color:var(--text);width:min(640px,calc(100vw - 24px));padding:18px}dialog textarea{width:100%;height:240px;margin-top:12px;font-weight:400}
+#mixes{margin-top:18px}.Slides #wall{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 4px 16px;margin-bottom:110px}
+.Slides #wall article{flex:0 0 100%;scroll-snap-align:center;padding:clamp(14px,3vw,30px)}.Slides article svg{max-height:46vh}.Slides h3{font-size:clamp(28px,5vw,40px)}.Slides article p{font-size:18px;max-width:65ch}
+.Minimal{--wall:light-dark(#fff,#161616);--ink:light-dark(#161616,#f2f2f2);--card:var(--wall);--soft:light-dark(#5a5a5a,#b5b5b5);--edge:transparent}
+.Minimal #wall{gap:0 40px}.Minimal article{box-shadow:none;border-top:1px solid var(--soft);border-radius:0;padding:16px 4px}.Minimal article>svg{display:none}.Minimal .lab{margin-top:0}.Minimal h3{font-size:20px}
+@media(max-width:520px){.pair{gap:10px}.pair .know,.pair .size{display:none}.pair article{padding:8px}.pair h3{font-size:18px}
+ .tabs{flex-wrap:nowrap;overflow-x:auto}.tabs button{flex:none}.tools label{flex:1 1 40%;flex-wrap:wrap;gap:2px 8px}.tools select,#find{width:100%}.tools button{flex:1 1 auto}#bar span,.order b{flex-basis:100%}#bar button{flex:1}}
+</style></head><body>
+<header><h1 id="title">Loading the ideas</h1><p id="start"></p>
+<div class="tabs" role="tablist" id="tabs"></div>
+<div class="tools" id="tools"><label for="sort">Sort by <select id="sort"><option value="rank">Best first</option><option value="small">Smallest job</option><option value="large">Largest job</option><option value="tok">Fewest tokens</option><option value="mine">My own top list</option></select></label>
+<label for="look">Look <select id="look"><option>Wall</option><option>Minimal</option><option value="Slides">Slide show</option></select></label>
+<input id="find" type="search" placeholder="Search ideas" aria-label="Search ideas"><button id="walk"></button><button id="five">Pick the top 5</button><button id="prev">Back</button><button id="next">Next</button></div></header>
+<main><div id="mixes"></div><div id="wall"></div></main>
+<div id="bar"><span id="count" role="status"></span><button id="undo">Undo</button><button id="send" class="main">Send my picks</button></div>
+<dialog id="out" aria-label="Your picks"><h2>Copy this into the chat</h2><textarea id="text" readonly></textarea><div class="row"><button id="shut">Close</button></div></dialog>
+<script type="application/json" id="settings">{"code":"","walk":"","first":1,"look":"Wall"}</script>
+<script type="application/json" id="ideas"></script>
+<script type="module">
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,m=>`&#${m.charCodeAt()};`),cut=(s,n)=>typeof s=='string'?s.trim().slice(0,n):'';
+const SET=JSON.parse($('settings').textContent),KEY='gallerywalk-'+SET.walk,JOB=['','Small job','Medium job','Big job'],TOK=['','Few tokens','Some tokens','Many tokens'];
+const C={K:'#1c1608',W:'#fff',G:'#cfc8b8',B:'#2456d6',Y:'#ffc83d',R:'#e4512f',P:'#f7c6d0',T:'#0f8b8d'};
+let I=[],TABS=[],S={yes:[],ask:[],no:[],note:{},order:[],mix:[],won:{},met:[],tab:0,sort:'rank',look:SET.look},past=[],q='',open=0,mixing=0,sure=0,pair=[],told='',timer;
+
+// ---- Reading the ideas: everything in them is checked and escaped ----
+const num=(x,a,b)=>Number.isFinite(+x)?Math.max(a,Math.min(b,+x)):a;
+function shape(s){
+ const w=s.trim().split(/\s+/),[k,a,b,c,d,e,f]=w,n=x=>num(x,-400,800),path=i=>{const p=w.slice(i).join(' ');return /^[MmLlHhVvCcSsQqTtAaZz\d\s,.+-]*$/.test(p)?p:''};
+ if(k=='b')return `<rect x="${n(a)}" y="${n(b)}" width="${num(c,0,800)}" height="${num(d,0,800)}" fill="${C[e]||C.G}" rx="${num(f??4,0,80)}"/>`;
+ if(k=='c')return `<circle cx="${n(a)}" cy="${n(b)}" r="${num(c,0,400)}" fill="${C[d]||C.G}"/>`;
+ if(k=='t')return `<text x="${n(a)}" y="${n(b)}" font-size="${num(c,8,90)}" fill="${C[d]||C.K}" font-weight="700" text-anchor="middle">${esc(w.slice(5).join(' '))}</text>`;
+ if(k=='l')return `<path d="${path(3)}" fill="none" stroke="${C[a]||C.K}" stroke-width="${num(b,1,40)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+ return k=='p'?`<path d="${path(2)}" fill="${C[a]||C.K}"/>`:'';
+}
+const pic=i=>{const [bg,...d]=i.art.split('|');return `<svg viewBox="0 0 320 160" aria-hidden="true"><rect width="320" height="160" fill="${C[bg.trim()]||C.Y}"/>${d.slice(0,30).map(shape).join('')}</svg>`};
+const light=h=>{const [r,g,b]=[1,3,5].map(i=>parseInt(h.substr(i,2),16)/255).map(v=>v<=.04?v/12.92:((v+.055)/1.055)**2.4);return .2126*r+.7152*g+.0722*b};
+function paint(all){
+ const c=(Array.isArray(all)?all:[]).slice(0,5).filter(x=>/^#[\da-f]{6}$/i.test(x));c.forEach((x,i)=>C[i+1]=x);
+ if(c.length<3)return;
+ const on=h=>light(h)>.18?'#111111':'#ffffff',dim=(h,p)=>'#'+[1,3,5].map(i=>Math.round(parseInt(h.substr(i,2),16)*p+16*(1-p)).toString(16).padStart(2,'0')).join('');
+ const put=(k,a,b)=>document.documentElement.style.setProperty(k,`light-dark(${a},${b})`),soft=h=>on(h)=='#111111'?'#111111cc':'#ffffffcc';
+ const [w,k,m]=c,W=dim(w,.1),D=dim(k,.2);
+ put('--wall',w,W);put('--ink',on(w),on(W));put('--card',k,D);put('--text',on(k),on(D));put('--soft',soft(k),soft(D));put('--edge','#0000004d','#00000080');
+ const far=Math.abs(light(m)-light(D))>.2?m:'#ffffff';put('--main',m,far);put('--on',on(m),on(far));
+}
+function read(d){
+ let n=SET.first,bad=0;const G=(Array.isArray(d.groups)?d.groups:[]).slice(0,8).map(g=>cut(g,30)||'Other');
+ const add=(rows,tab)=>(Array.isArray(rows)?rows:[]).forEach(r=>{const no=n++;if(!Array.isArray(r)||!cut(r[0],9)){bad++;return}
+  I.push({n:no,rank:I.length,name:cut(r[0],80),what:cut(r[1],600),know:cut(r[2],400),g:tab??num(r[3],0,G.length-1),job:Math.round(num(r[4],1,3)),tok:Math.round(num(r[5],1,3)),art:cut(r[6],3000),more:cut(d.details?.[no],4000)})});
+ paint(d.colors);add(d.ideas);
+ TABS=[{name:'All',has:()=>true},...G.map((name,k)=>({name,has:i=>i.g===k}))];
+ (Array.isArray(d.more)?d.more:[]).slice(0,20).forEach((m,k)=>{add(m?.ideas,'more'+k);TABS.push({name:'Like '+(I.find(i=>i.n==m?.like)?.name||'before'),has:i=>i.g==='more'+k})});
+ TABS=TABS.filter((t,k)=>!k||I.some(t.has));TABS.push({name:'Build order',is:'order'},{name:'This or that',is:'duel'});
+ document.title=cut(d.title,80)||'GalleryWalk';$('title').textContent=document.title;
+ $('start').textContent=`${I.length} ideas, best first. Pick what you like, then press Send my picks.${bad?` ${bad} could not be shown.`:''}`;
+}
+
+// ---- What the person chose ----
+const of=n=>I.find(i=>i.n==n),keep=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch{}};
+const save=()=>{past.push(JSON.stringify(S));if(past.length>50)past.shift()};
+const mark=n=>['yes','ask','no'].find(k=>S[k].includes(n));
+function set(n,to){save();const was=mark(n);for(const k of ['yes','ask','no'])S[k]=S[k].filter(x=>x!=n);if(was!=to)S[to].push(n);go()}
+const score=n=>{const [w,l]=S.won[n]||[0,0];return (w+1)/(w+l+2)},rounds=n=>(S.won[n]||[0,0]).reduce((a,b)=>a+b);
+const mine=()=>I.filter(i=>rounds(i.n)&&mark(i.n)!='no').sort((a,b)=>score(b.n)-score(a.n)||a.rank-b.rank);
+// Picks in the person's own order, then new ones with the small jobs first.
+const order=()=>[...S.order.filter(n=>S.yes.includes(n)),...S.yes.filter(n=>!S.order.includes(n)).sort((a,b)=>of(a).job-of(b).job||of(a).rank-of(b).rank)].map(of);
+// What fits in one go: four small jobs, two medium ones, or one big one.
+const goes=()=>{let go=1,left=4;return order().map(i=>{const size=[0,1,2,4][i.job];if(size>left){go++;left=4}left-=size;return go})};
+
+// ---- Drawing the page ----
+const nth=n=>n+(n%100>10&&n%100<14?'th':['th','st','nd','rd'][n%10]||'th'),tab=()=>TABS[S.tab]||TABS[0];
+const place=i=>{const a=I.filter(tab().has||(()=>true));return `${nth(a.indexOf(i)+1)} of ${a.length}`};
+const body=i=>`${pic(i)}<div class="lab"><b>${place(i)}</b><span>Idea ${i.n}</span></div><h3>${esc(i.name)}</h3><p>${esc(i.what)}</p>${i.more?`<p>${esc(i.more)}</p>`:''}${i.know?`<p class="know"><b>Know first:</b> ${esc(i.know)}</p>`:''}<div class="size"><span>${JOB[i.job]}</span><span>${TOK[i.tok]}</span></div>`;
+const but=(id,words,on)=>`<button id="${id}"${on==null?'':` aria-pressed="${on}"`}>${words}</button>`;
+const note=(id,v,what)=>`<input id="${id}" maxlength="300" aria-label="${esc(what)}" placeholder="Your note" value="${esc(v||'')}">`;
+function card(i){const m=mark(i.n);return `<article class="${m||''}">${body(i)}<div class="acts">${but('yes-'+i.n,m=='yes'?'Picked':'Pick',m=='yes')}${but('ask-'+i.n,'Explain more',m=='ask')}${but('no-'+i.n,'Not for me',m=='no')}</div><div class="acts">${but('open-'+i.n,'Note')}${but('mix-'+i.n,mixing==i.n?'Now choose the other':mixing?'Mix with this':'Mix')}${but('more-'+i.n,sure==i.n?'Sure? Uses tokens':'More like this')}</div>${S.note[i.n]||open==i.n?note('note-'+i.n,S.note[i.n],'Note on '+i.name):''}</article>`}
+function list(){
+ let a=I.filter(i=>tab().has?.(i)&&(!q||(i.name+' '+i.what+' '+i.know).toLowerCase().includes(q)));
+ const by={small:(a,b)=>a.job-b.job,large:(a,b)=>b.job-a.job,tok:(a,b)=>a.tok-b.tok,mine:(a,b)=>!!rounds(b.n)-!!rounds(a.n)||score(b.n)-score(a.n)}[S.sort];
+ return by?a.sort((x,y)=>by(x,y)||x.rank-y.rank):a;
+}
+function drawOrder(){
+ const all=order(),g=goes();
+ return `<section class="box wide"><h2>Build ideas in this order</h2><p>${all.length?'Small jobs come first. Move them as you like. Each go is about as much as fits in one piece of work.':'Pick some ideas first. They line up here.'}</p>${all.map((i,k)=>`${g[k]!=g[k-1]?`<h3 style="margin:18px 0 8px">Go ${g[k]}</h3>`:''}<div class="order"><b>${k+1}. ${esc(i.name)}</b><span>${JOB[i.job]}</span>${but('up-'+i.n,'Up')}${but('down-'+i.n,'Down')}</div>`).join('')}${all.length?`<div class="row">${but('sensible','Small jobs first again')}</div>`:''}</section>`;
+}
+function drawDuel(){
+ const free=I.filter(i=>mark(i.n)!='no'),seen=(a,b)=>S.met.includes([a.n,b.n].sort((x,y)=>x-y).join());
+ if(!pair.length||pair.some(i=>!free.includes(i))){
+  pair=[];
+  for(const a of [...free].sort((a,b)=>rounds(a.n)-rounds(b.n)||a.rank-b.rank)){const b=free.filter(b=>b!=a&&!seen(a,b)).sort((x,y)=>Math.abs(score(x.n)-score(a.n))-Math.abs(score(y.n)-score(a.n))||x.rank-y.rank)[0];if(b){pair=[a,b];break}}
+ }
+ const top=mine().slice(0,10);
+ return `<section class="wide"><h2>${pair.length?'Which one is better?':'You have compared them all'}</h2><p>This uses no tokens. Stop when you like.</p><div class="pair" style="margin:16px 0 26px">${pair.map(i=>`<article>${body(i)}<div class="acts">${but('win-'+i.n,'This one')}</div></article>`).join('')}</div>${top.length?`<div class="box"><h2>Your top list so far</h2>${top.map((i,k)=>`<div class="order"><b>${k+1}. ${esc(i.name)}</b></div>`).join('')}<div class="row">${but('topfive','Pick my top 5')}</div></div>`:''}</section>`;
+}
+function draw(){
+ const at=document.activeElement?.id,x=$('wall').scrollLeft,t=tab(),all=list();
+ document.body.className=t.is?(S.look=='Slides'?'Wall':S.look):S.look;
+ $('tabs').innerHTML=TABS.map((x,k)=>`<button role="tab" id="tab-${k}" tabindex="${k==S.tab?0:-1}" aria-selected="${k==S.tab}">${esc(x.name)} ${x.is=='order'?`(${S.yes.length})`:x.has?`(${I.filter(x.has).length})`:''}</button>`).join('');
+ const on=$('tab-'+S.tab);$('tabs').scrollLeft=on.offsetLeft-$('tabs').offsetLeft-40;
+ $('sort').value=S.sort;$('look').value=S.look;$('walk').textContent=S.look=='Slides'?'Back to the wall':'Walk through them';
+ $('tools').hidden=!!t.is;$('tools').style.display=t.is?'none':'';$('prev').hidden=$('next').hidden=S.look!='Slides';
+ $('mixes').innerHTML=t.is=='duel'||S.look=='Slides'&&!t.is?'':S.mix.map((m,k)=>`<div class="box pile"><div class="two">${pic(of(m.a))}${pic(of(m.b))}</div><div><b>Mix: ${esc(of(m.a).name)} + ${esc(of(m.b).name)}</b>${note('mixnote-'+k,m.note,'Note on this mix')}</div>${but('unmix-'+k,'Take apart')}</div>`).join('');
+ $('wall').innerHTML=t.is=='order'?drawOrder():t.is?drawDuel():all.map(card).join('')||'<p class="wide">No idea here has those words. Try another word or the All tab.</p>';
+ $('wall').scrollLeft=x;$('undo').disabled=!past.length;
+ const n=[[S.yes.length,'picked'],[S.ask.length,'to explain'],[S.no.length,'not for you'],[S.mix.length,'mixed']].filter(x=>x[0]).map(x=>x.join(' ')).join(', ');
+ $('count').textContent=told||(mixing?`Mixing "${of(mixing).name}": choose the other one`:n||'Nothing picked yet');
+ if(at&&document.activeElement?.id!=at)$(at)?.focus({preventScroll:true});
+}
+const go=()=>{keep();draw()},say=w=>{told=w;clearTimeout(timer);timer=setTimeout(()=>{told='';draw()},9000);draw()};
+const slide=d=>{const w=$('wall'),[a,b]=w.children,wide=b?b.offsetLeft-a.offsetLeft:1;w.scrollTo({left:(Math.round(w.scrollLeft/wide)+d)*wide,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})};
+
+// ---- Sending: the overlay on the PC notices this text by its code and passes it on to the chat ----
+async function send(more){
+ const row=(i,k)=>({n:i.n,name:i.name,...(S.note[i.n]?.trim()&&{note:S.note[i.n].trim()}),...(k&&{go:k})}),g=goes(),rows=k=>S[k].map(n=>row(of(n)));
+ const noted=I.filter(i=>S.note[i.n]?.trim()&&!mark(i.n)).map(i=>row(i));
+ const all={id:Date.now().toString(36)+Math.random().toString(36).slice(2,10),title:document.title,more:more?[row(of(more))]:[],build:order().map((i,k)=>row(i,g[k])),explain:rows('ask'),no:rows('no'),notes:noted,mix:S.mix.map(m=>({a:row(of(m.a)),b:row(of(m.b)),note:m.note||''})),top:mine().slice(0,10).map(i=>i.n)};
+ if(!more&&!all.build.length&&!all.explain.length&&!all.no.length&&!noted.length&&!all.mix.length)return say('Pick an idea first');
+ const words=`GalleryWalk picks ${SET.code}\n${JSON.stringify(all)}`;
+ try{await navigator.clipboard.writeText(words);say(SET.code?'Sent. The overlay says "Picks sent" when they are in the chat. If not, paste them there.':'Copied. Paste it into the chat.')}
+ catch{$('text').value=words;$('out').showModal();$('text').select()}
+}
+
+// ---- Clicks and keys ----
+const ACT={
+ yes:n=>{set(n,'yes');if(S.look=='Slides'&&mark(n))slide(1)},no:n=>{set(n,'no');if(S.look=='Slides'&&mark(n))slide(1)},ask:n=>set(n,'ask'),
+ open:n=>{open=open==n?0:n;draw();$('note-'+n)?.focus()},
+ mix:n=>{if(!mixing||mixing==n)mixing=mixing?0:n;else{save();S.mix.push({a:mixing,b:n,note:''});mixing=0;keep();draw();$('mixes').scrollIntoView({block:'center'});$('mixnote-'+(S.mix.length-1))?.focus();return}draw()},
+ unmix:k=>{save();S.mix.splice(k,1);go()},
+ more:n=>{if(sure==n){sure=0;send(n)}else{sure=n;draw()}},
+ up:n=>move(n,-1),down:n=>move(n,1),sensible:()=>{save();S.order=[];go()},
+ win:n=>{const l=pair.find(i=>i.n!=n).n;save();for(const [x,k] of [[n,0],[l,1]]){S.won[x]=S.won[x]||[0,0];S.won[x][k]++}S.met.push([n,l].sort((x,y)=>x-y).join());pair=[];go()},
+ topfive:()=>pick(mine()),tab:k=>{S.tab=k;$('wall').scrollLeft=0;go()}
+};
+function move(n,d){save();const o=order().map(i=>i.n),k=o.indexOf(n);if(o[k+d]!=null)[o[k],o[k+d]]=[o[k+d],o[k]];S.order=o;go()}
+function pick(from){save();for(const {n} of from.slice(0,5)){S.ask=S.ask.filter(x=>x!=n);S.no=S.no.filter(x=>x!=n);if(!S.yes.includes(n))S.yes.push(n)}go()}
+document.addEventListener('click',e=>{const [k,n]=(e.target.closest('button')?.id||'').split('-');if(ACT[k])ACT[k](+n)});
+document.addEventListener('input',e=>{const [k,n]=e.target.id.split('-');if(k=='note'){S.note[n]=e.target.value;keep()}if(k=='mixnote'){S.mix[n].note=e.target.value;keep()}});
+$('tabs').onkeydown=e=>{const d={ArrowRight:1,ArrowLeft:-1}[e.key];if(d){ACT.tab((S.tab+d+TABS.length)%TABS.length);$('tab-'+S.tab).focus()}};
+document.addEventListener('keydown',e=>{const d={ArrowRight:1,ArrowLeft:-1}[e.key];if(d&&document.body.className=='Slides'&&!e.target.closest('input,select,textarea,.tabs')){e.preventDefault();slide(d)}});
+$('sort').onchange=e=>{S.sort=e.target.value;go()};$('look').onchange=e=>{S.look=e.target.value;go()};
+$('find').oninput=e=>{q=e.target.value.trim().toLowerCase();draw()};
+$('walk').onclick=()=>{S.look=S.look=='Slides'?'Wall':'Slides';go();if(S.look=='Slides')$('next').focus()};
+$('five').onclick=()=>pick(I.filter(tab().has));$('prev').onclick=()=>slide(-1);$('next').onclick=()=>slide(1);
+$('undo').onclick=()=>{S={...JSON.parse(past.pop()),tab:S.tab,look:S.look,sort:S.sort};go()};
+$('send').onclick=()=>send();$('shut').onclick=()=>$('out').close();
+
+// ---- The start ----
+try{
+ const own=$('ideas').textContent.trim();
+ read(own?JSON.parse(own):await fetch('ideas.json').then(r=>{if(!r.ok)throw Error(r.status);return r.json()}));
+ try{S={...S,...JSON.parse(localStorage.getItem(KEY)||'{}')}}catch{}
+ const is=n=>!!of(n);for(const k of ['yes','ask','no','order'])S[k]=S[k].filter(is);S.mix=S.mix.filter(m=>is(m.a)&&is(m.b));
+ if(!TABS[S.tab])S.tab=0;if(!['Wall','Minimal','Slides'].includes(S.look))S.look='Wall';
+ draw();
+}catch(e){$('title').textContent='The ideas did not load';$('start').textContent='ideas.json is missing or has a mistake in it. Ask Claude to look at it. ('+e.message+')'}
+</script></body></html>

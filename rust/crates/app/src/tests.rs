@@ -102,6 +102,8 @@ impl Rig {
         for what in [Mouse::Move { x, y }, Mouse::Down { x, y, button, at }, Mouse::Up { x, y, button, at }] { self.tell(Event::Mouse { on, what }); }
     }
     fn press(&mut self, menu: Menu) { let (row, id) = ui::row_of(menu, self.core.shown()); let id = if matches!(menu, Menu::Mine | Menu::Settings | Menu::Logistics | Menu::Usage) { id } else { ui::Id([("bar walk", "bar walk arrow"), ("bar new", "bar new arrow"), ("bar project", "bar project arrow"), ("bar save", "bar save arrow"), ("bar sync", "bar sync arrow")].iter().find(|p| p.0 == id.0).map_or(id.0, |p| p.1), 0) }; self.click(row_part(row), id, Button::Left); }
+    /// The folder of the only walk.
+    fn walk(&self) -> std::path::PathBuf { let all: Vec<_> = fs::read_dir(self.folder.join("gallery-walk")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect(); assert_eq!(all.len(), 1); all[0].clone() }
     fn menu(&self) -> Option<Menu> { self.core.sheet.as_ref().and_then(|s| s.menu) }
     fn all(&self) -> String { let s = self.core.sheet.as_ref().expect("no menu is open"); match &s.body { Body::Menu(d) => words(d.view.tree()), Body::List(d) => words(d.view.tree()), Body::Bar(d) => words(d.view.tree()) } }
     /// What the element with these words in the open menu does.
@@ -176,7 +178,8 @@ fn walk_and_new_chat() {
     let mut r = rig();
     r.click(Part::Middle, "bar walk", Button::Left);
     assert_eq!(r.core.says.walk, "Press Enter there");
-    assert!(r.folder.join("gallery-walk/next-walk.md").is_file());
+    let walk = r.walk();
+    assert!(fs::read_to_string(walk.join("walk.md")).unwrap().contains("ready-made") && walk.join("index.html").is_file());
     r.tell(Event::Shortcut(1));
     assert_eq!(r.core.says.new, "Writing note...");
     r.until("the note", |r| r.core.says.new == "Press Enter there");
@@ -462,7 +465,7 @@ fn words_still_being_typed_count() {
     r.act(menus::MenuAction::Typed(menus::Slot::NewExtra, "in Dutch".into()));
     r.act(menus::MenuAction::Typed(menus::Slot::WalkExtra, "only birds".into()));
     r.tell(Event::Shortcut(0));
-    assert!(fs::read_to_string(r.folder.join("gallery-walk/next-walk.md")).unwrap().contains("only birds"));
+    assert!(fs::read_to_string(r.walk().join("walk.md")).unwrap().contains("only birds"));
     r.tell(Event::Shortcut(1));
     r.until("the note", |r| r.core.says.new == "Press Enter there");
     assert!(fs::read_to_string(r.folder.join("HANDOFF.md")).unwrap().contains("in Dutch"));

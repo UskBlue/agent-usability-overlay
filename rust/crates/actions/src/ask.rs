@@ -11,7 +11,11 @@ pub const HANDOFF: &str = "HANDOFF.md";
 const LONGEST_IDEA: usize = 2_097_152;
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Idea { pub walk: String, pub name: String, pub what: String, pub page: String, pub number: i32 }
+pub struct Idea {
+    pub walk: String, pub name: String, pub what: String, pub page: String, pub number: i32,
+    /// The walk's folder, for those the overlay collected; and what the person thought of it: gallery::PICKED, BUILT, NO or "".
+    pub from: String, pub mark: String,
+}
 
 pub fn has(folder: &str, name: &str) -> bool { Path::new(folder).join(name).is_file() }
 
@@ -52,20 +56,41 @@ pub fn save(folder: &str, note: &str) -> io::Result<()> {
     paths::write(&file, note.as_bytes())
 }
 
-pub fn walk(c: &Choices) -> String {
-    let mut s = format!("GalleryWalk: brainstorm at least {} unique ideas for what we are working on in this chat, and show them as a gallery I can walk through and pick from.\n\n", c.count);
-    s += match c.level.as_str() {
-        "Quick" => "- Level: quick. Come up with them yourself, without helpers, and keep each idea short.\n",
-        "Deep" => "- Level: deep. Start 4 helper agents that each brainstorm in a different direction, then keep the best and merge the ones that are too alike.\n",
-        _ => "- Level: normal. Come up with them yourself, look at the project first, and drop ideas that are too alike.\n",
-    };
-    s += match c.picked.len() {
-        0 => "- Style: random. I don't know what I feel like, so surprise me: choose the directions yourself, as different from each other as you can, and let me filter the gallery by them.\n",
+/// How thorough, and who helps.
+pub(crate) fn level(c: &Choices) -> String {
+    let help = c.help();
+    let is_alone = help.count == "0";
+    let mut s = match c.level.as_str() {
+        "Quick" => "- Level: quick. Keep each idea short.",
+        "Deep" => "- Level: deep. Look at the project first, and go in many different directions.",
+        _ => "- Level: normal. Look at the project first, and drop ideas that are too alike.",
+    }.to_string();
+    if is_alone { s += " Come up with them yourself, without helpers.\n"; } else {
+        s += &format!(" Start {} helper agents{} that each brainstorm in a different direction and give back only names with one line each. Then you keep the best, merge the ones that are too alike, and rank them.\n",
+            help.count, if help.model == "Same" { String::new() } else { format!(" on the smaller model {}", help.model) });
+    }
+    s
+}
+/// What the ideas are about.
+pub(crate) fn styles(c: &Choices) -> String {
+    let mut s = match c.picked.len() {
+        0 => "- Style: random. I don't know what I feel like, so surprise me: choose the directions yourself, as different from each other as you can.\n",
         1 => "- Style: every idea is about this:\n",
-        _ => "- Style: every idea is about one of these, spread evenly, and the gallery can be filtered by them:\n",
-    };
+        _ => "- Style: every idea is about one of these, spread evenly:\n",
+    }.to_string();
     for (style, words) in crate::choices::STYLES { if c.picked.iter().any(|p| p == style) { s += &format!("  - {style}: {words}\n"); } }
-    s += &format!("- The gallery is one web page. Each idea is a numbered card with its own small drawing, a short name, what it does in a plain sentence or two, how big the job is, and what to know first. Add filters, a pick button on every card and a \"Copy my picks\" button. Make it a private artifact if you can, or else an HTML file in the {IDEAS} folder.\n");
+    s
+}
+
+/// A walk whose page Claude makes itself: for when the ready-made one could not be put in place. See `gallery::walk` for the usual one.
+pub fn walk(c: &Choices) -> String {
+    let mut s = format!("GalleryWalk: brainstorm at least {} unique ideas for what we are working on in this chat. Make one private artifact of them and give me its link; only when artifacts are not available, an HTML file in the {IDEAS} folder.\n\n", c.count);
+    s += &level(c);
+    s += &styles(c);
+    s += "- The gallery is one web page. Each idea is a numbered card with its own small drawing, a short name, what it does in a plain sentence or two, how big the job is, and what to know first. Add tabs by topic with the best idea first, a pick button on every card and a \"Copy my picks\" button.\n";
+    if c.is_short { s += "- Short first: write only the name, one short line and the drawing. The full story comes later, only for ideas I pick.\n"; }
+    if c.is_plain { s += "- No big words: write every card for someone who does not write code.\n"; }
+    if c.has_colors { s += "- Project colors: use the project's own main colors.\n"; }
     if c.is_remembering {
         s += &format!("- Remember ideas: {IDEAS}/ideas.jsonl in this chat's folder lists the ideas from earlier walks. If it is there, read it first, do not repeat or reword any of them, and carry on its numbering. Afterwards add one line for each new idea, and leave the old lines alone: {{\"walk\":\"<date> <short title>\",\"n\":1,\"name\":\"<name>\",\"what\":\"<one sentence>\",\"page\":\"<link or path of the gallery>\"}}\n");
     }
@@ -77,12 +102,14 @@ pub fn walk(c: &Choices) -> String {
 pub fn past(folder: &str) -> Vec<Idea> {
     if folder.is_empty() { return Vec::new(); }
     let Ok(text) = read_text(&Path::new(folder).join(IDEAS).join("ideas.jsonl")) else { return Vec::new() };
-    text.lines().filter(|l| l.len() <= LONGEST_IDEA).filter_map(|line| {
+    let mut all: Vec<Idea> = text.lines().filter(|l| l.len() <= LONGEST_IDEA).filter_map(|line| {
         let row: Value = serde_json::from_str(line).or_else(|_| serde_json::from_str(&mended(line))).ok()?;
         let of = |key: &str| str(&row, key).to_string();
         let n = row.get("n").and_then(Value::as_f64).unwrap_or(0.0);
-        Some(Idea { walk: of("walk"), name: of("name"), what: of("what"), page: of("page"), number: if n.abs() < i32::MAX as f64 { n as i32 } else { 0 } }).filter(|i| !i.name.is_empty())
-    }).collect()
+        Some(Idea { walk: of("walk"), name: of("name"), what: of("what"), page: of("page"), number: if n.abs() < i32::MAX as f64 { n as i32 } else { 0 }, from: of("from"), mark: String::new() }).filter(|i| !i.name.is_empty())
+    }).collect();
+    crate::gallery::complete(folder, &mut all);
+    all
 }
 
 /// JSON may hold half an emoji, as \ud83d, which is no text here: a mark stands for it.

@@ -5,6 +5,7 @@ pub mod ask;
 pub mod caps;
 pub mod choices;
 pub mod courier;
+pub mod gallery;
 pub mod keys;
 pub mod local;
 pub mod menu;
