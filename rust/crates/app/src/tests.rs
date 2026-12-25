@@ -41,7 +41,7 @@ impl Desk for Pretend {
 struct Told(Arc<Mutex<Snapshot>>);
 impl Provider for Told { fn app(&self) -> App { App::Claude } fn read(&mut self, _: &[serde_json::Value]) -> Snapshot { self.0.lock().unwrap().clone() } }
 
-struct Rig { /** How the next line to a project's main chat ends, and those sent. */ asked: Arc<Mutex<(overlay_titlebar::chat::Asked, Vec<(u64, String)>)>>, core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>>, /** How the next new project ends, and those that were asked for. */ made: Arc<Mutex<(overlay_titlebar::project::Made, Vec<(u64, overlay_titlebar::project::NewProject)>)>> }
+struct Rig { /** How the next line to a project's main chat ends, and those sent. */ asked: Arc<Mutex<(overlay_titlebar::chat::Asked, Vec<(u64, String)>)>>, core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>>, /** How the next new project ends, and those that were asked for. */ made: Arc<Mutex<(overlay_titlebar::project::Made, Vec<(u64, overlay_titlebar::project::NewProject)>)>>, walked: Arc<Mutex<Found>> }
 impl Drop for Rig { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.dir); } }
 
 static N: AtomicU32 = AtomicU32::new(0);
@@ -61,6 +61,7 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
     let shot = Arc::new(Mutex::new(shot));
     let (opened, begun) = (Rc::new(RefCell::new(vec![])), Rc::new(RefCell::new(0)));
     let (zip, update) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(Ok(false))));
+    let walked = Arc::new(Mutex::new(Found::default()));
     let title = Rc::new(RefCell::new("Holiday plan - Claude".to_string()));
     let (o, b, z, u) = (opened.clone(), begun.clone(), zip.clone(), update.clone());
     let made = Arc::new(Mutex::new((overlay_titlebar::project::Made::Started, vec![])));
@@ -75,9 +76,9 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
         title: { let t = title.clone(); Box::new(move |_| t.borrow().clone()) }, is_in_front: Box::new(|_| true), is_shift: Box::new(|| false), watch: Box::new(|_| Box::new(|_| ())),
         download: Arc::new(move |_| { let z = z.lock().unwrap().clone(); if z.is_empty() { Err(Trouble::new("Couldn't reach GitHub")) } else { Ok(z) } }),
         published: Arc::new(|| Ok("1".into())), update: Arc::new(move || u.lock().unwrap().clone()), can_update: true, bad_version: 0,
-        hand_over: Box::new(move || { *b.borrow_mut() += 1; None }), stands: Box::new(|| ()), pcs: None, is_updated: false, tries: false,
+        hand_over: Box::new(move || { *b.borrow_mut() += 1; None }), stands: Box::new(|| ()), walked: { let w = walked.clone(); Arc::new(move |_| w.lock().unwrap().clone()) }, pcs: None, is_updated: false, tries: false,
     };
-    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update, made, asked };
+    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update, made, walked, asked };
     r.tell(Event::Start);
     r.tell(Event::Window(Some(7)));
     r.look("Holiday plan");
@@ -293,6 +294,26 @@ fn marks_on_old_ideas() {
     assert!(r.all().contains("not for me") && fs::read_to_string(r.folder.join("gallery-walk/marks.json")).unwrap().contains("\"no\""));
     r.act(menus::MenuAction::MarkIdea { number: 3, name: "Bells".into(), mark: "" });
     assert!(!r.all().contains("not for me"));
+}
+
+#[test]
+fn a_guess_before_the_walk() {
+    let mut r = rig();
+    r.press(Menu::Walk);
+    r.tell(Event::Woken);
+    assert!(!r.all().contains("About"), "nothing to go by");
+    r.press(Menu::Walk);
+    let ask = Ask { count: 50, level: "normal".into(), helpers: 0, is_ready_made: true };
+    *r.walked.lock().unwrap() = Found { walks: vec![overlay_claude::walks::Walk { ask, at: 0, ms: 6 * time::MINUTE, steps: 10, own: 50_000, own_cost: 1e6, again: 0.0, chat: 20_000 }], chat: None };
+    { let mut s = r.shot.lock().unwrap(); s.chats[0].window_cost = 4e6; }
+    r.read();
+    r.press(Menu::Walk);
+    r.until("the guess", |r| r.all().contains("About"));
+    assert!(r.all().contains("About 250k tokens, 5% of your 5-hour limit, 6 minutes"), "{}", r.all());
+    r.choose("100");
+    assert!(r.all().contains("About 275k tokens, 8% of your 5-hour limit, 9 minutes"), "{}", r.all());
+    r.choose("Deep");
+    assert!(!r.all().contains("About"), "no walk with helpers yet");
 }
 
 #[test]
@@ -849,6 +870,73 @@ fn a_menu_that_was_dragged_off_works() {
     hit(&mut r, new, p);
     r.until("the note", |r| r.core.says.new == "Press Enter there");
     assert!(r.core.is_torn(Menu::New));
+}
+
+#[test]
+fn a_gallery_walk_menu_that_was_dragged_off_works() {
+    use menus::{MenuAction as A, Pick};
+    let mut r = rig();
+    fs::create_dir(r.folder.join("gallery-walk")).unwrap();
+    fs::write(r.folder.join("gallery-walk/ideas.jsonl"), ["Bells", "Tea"].iter().enumerate().map(|(i, n)| format!("{{\"walk\":\"Monday\",\"n\":{},\"name\":\"{n}\",\"what\":\"About {n}\"}}\n", i + 1)).collect::<String>()).unwrap();
+    r.chats(|c| c.can_take_prompts = true);
+    r.read();
+    r.press(Menu::Walk);
+    let on = drag_off(&mut r);
+    let id = id_of(Menu::Walk) + TORN;
+    let tap = |r: &mut Rig, a: A| { let p = spot(r, Menu::Walk, &a); hit(r, on, p); };
+
+    // The guess comes while it is off its button, and again for what is chosen.
+    let ask = Ask { count: 50, level: "normal".into(), helpers: 0, is_ready_made: true };
+    *r.walked.lock().unwrap() = Found { walks: vec![overlay_claude::walks::Walk { ask, at: 0, ms: 6 * time::MINUTE, steps: 10, own: 50_000, own_cost: 1e6, again: 0.0, chat: 20_000 }], chat: None };
+    r.core.walked_for.1 = 0;
+    r.read();
+    r.until("the guess", |r| says(r, Menu::Walk, "About 250k tokens"));
+    tap(&mut r, A::Count("100".into()));
+    assert!(says(&r, Menu::Walk, "About 275k tokens"));
+
+    // Looks, extras and advanced settings.
+    tap(&mut r, A::Pick(Pick::Look, "Minimal".into()));
+    tap(&mut r, A::Pick(Pick::Extra, "No big words".into()));
+    tap(&mut r, A::Advanced);
+    tap(&mut r, A::Pick(Pick::Helpers, "2".into()));
+    tap(&mut r, A::Pick(Pick::Model, "Haiku".into()));
+    assert!(says(&r, Menu::Walk, "2 Haiku helpers brainstorm"));
+    let kept = actions::Choices::new(&r.core.paths.choices());
+    assert_eq!((kept.look.as_str(), kept.is_plain, kept.help[1].count.as_str(), kept.help[1].model.as_str()), ("Minimal", true, "2", "Haiku"));
+    tap(&mut r, A::Pick(Pick::Helpers, "0".into()));
+
+    // The box, and its words in the walk.
+    let p = field(&r, Menu::Walk, "walk-extra");
+    hit(&mut r, on, p);
+    r.tell(Event::Text { menu: id, text: "only birds".into() });
+    tap(&mut r, A::StartWalk);
+    assert!(r.core.is_torn(Menu::Walk));
+    assert!(fs::read_to_string(r.dir.join("home/.claude/usage-button/request.json")).unwrap().contains("only birds"));
+    mod_answers(&mut r, true);
+    r.tick(4000);
+
+    // Picks that wait show there, and go once they are sent.
+    let code = page_settings(&r)["code"].as_str().unwrap().to_string();
+    picked(&mut r, &code, "abcdefgh1");
+    mod_answers(&mut r, false);
+    assert!(says(&r, Menu::Walk, "Send my picks"));
+    tap(&mut r, A::SendPicks);
+    mod_answers(&mut r, true);
+    assert!(r.core.says.walk == "Picks sent" && !says(&r, Menu::Walk, "Send my picks"));
+
+    // Old ideas: the search stays while other menus open and the chats are read, and marks show.
+    tap(&mut r, A::WalkTab { is_past: true });
+    let p = field(&r, Menu::Walk, "past-find");
+    hit(&mut r, on, p);
+    r.tell(Event::Text { menu: id, text: "tea".into() });
+    assert!(says(&r, Menu::Walk, "2  Tea") && !says(&r, Menu::Walk, "Bells"));
+    r.press(Menu::Sync);
+    r.read();
+    assert!(!says(&r, Menu::Walk, "Bells"));
+    tap(&mut r, A::OpenIdea { number: 2, name: "Tea".into() });
+    assert!(says(&r, Menu::Walk, "About Tea") && !says(&r, Menu::Walk, "Bells"));
+    tap(&mut r, A::MarkIdea { number: 2, name: "Tea".into(), mark: "built" });
+    assert!(says(&r, Menu::Walk, "built") && fs::read_to_string(r.folder.join("gallery-walk/marks.json")).unwrap().contains("built"));
 }
 
 #[test]

@@ -2,8 +2,9 @@
 use overlay_actions::{menu::Page, Paths};
 use overlay_model::{App, Provider, Trouble};
 use overlay_net::{Link, Pcs};
+use overlay_claude::walks::{Found, Walks};
 use overlay_titlebar::{chat::Asked, project::{Made, NewProject}, Look};
-use std::{path::Path, sync::Arc};
+use std::{path::{Path, PathBuf}, sync::{Arc, Mutex}};
 
 pub type Read<T> = Arc<dyn Fn() -> Result<T, Trouble> + Send + Sync>;
 pub type Download = Arc<dyn Fn(&overlay_sync::Repo) -> Result<Vec<u8>, Trouble> + Send + Sync>;
@@ -43,6 +44,8 @@ pub struct Outside {
     /// Told after 20 seconds: this version works.
     pub stands: Box<dyn Fn()>,
     pub pcs: Option<(Arc<Pcs>, Arc<Link>)>,
+    /// What earlier walks took, and how long this saved chat is. Slow.
+    pub walked: Arc<dyn Fn(Option<PathBuf>) -> Found + Send + Sync>,
     /// Right after an update.
     pub is_updated: bool,
     /// Opens each menu by itself, one after the other.
@@ -56,6 +59,7 @@ pub const BAD: &str = "bad-version.txt";
 pub fn real(app: App, paths: Paths) -> Outside {
     use overlay_net::{get::system, repo::Repo, update};
     let folder = paths.data.clone();
+    let (walks, home) = (Mutex::new(Walks::default()), paths.home.clone());
     let reader: Box<dyn Provider> = match app {
         App::Claude => Box::new(overlay_claude::ClaudeReader::new(&paths.home, &paths.app_data, std::env::var_os("APPDATA").unwrap_or_default(), &folder)),
         App::Antigravity => Box::new(overlay_antigravity::AntigravityReader::default().remember_in(folder.join("antigravity-limits.json"))),
@@ -71,7 +75,7 @@ pub fn real(app: App, paths: Paths) -> Outside {
         download: Arc::new(|r| Repo { owner: r.owner.clone(), name: r.name.clone(), branch: r.branch.clone() }.download(&system())),
         published: Arc::new(|| update::read_published(&system())),
         update: Arc::new(move || update::run_if_newer(&to, &system())),
-        can_update: !update::KEYS.is_empty(), bad_version, hand_over: Box::new(|| Some("Didn't work")), stands: Box::new(|| ()), pcs, is_updated: false, tries: false,
+        can_update: !update::KEYS.is_empty(), bad_version, hand_over: Box::new(|| Some("Didn't work")), stands: Box::new(|| ()), walked: Arc::new(move |open| walks.lock().map(|mut w| w.find(&home, open.as_deref(), overlay_model::time::now())).unwrap_or_default()), pcs, is_updated: false, tries: false,
     }
 }
 

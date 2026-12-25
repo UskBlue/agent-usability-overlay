@@ -200,6 +200,7 @@ impl Tally {
         self.put(Reply { id: hash(&*id), at, tokens: (fresh + saved + again + wrote) as i64, sent: (fresh + saved + again) as i64, cost, model });
     }
 
+    pub fn price(&self, r: &Reply) -> Price { self.models[r.model as usize].1 }
     fn model(&mut self, name: &str) -> u32 {
         let at = self.models.iter().position(|m| m.0 == name).unwrap_or_else(|| { self.models.push((name.into(), Price::of(name))); self.models.len() - 1 });
         at as u32
