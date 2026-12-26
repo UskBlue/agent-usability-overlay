@@ -3,7 +3,7 @@ use overlay_model::Provider;
 fn main() {
     let home = std::env::args().nth(1).expect("a folder with antigravity/brain in it, but no daemon folder");
     assert!(!std::path::Path::new(&home).join("antigravity/daemon").exists(), "this must not reach the real server");
-    let mut reader = overlay_antigravity::AntigravityReader::new(home);
+    let mut reader = overlay_antigravity::AntigravityReader::new(home, "").with_key();
     for _ in 0..3 {
         let start = std::time::Instant::now();
         let shot = reader.read(&[]);

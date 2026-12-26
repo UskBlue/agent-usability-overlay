@@ -10,7 +10,7 @@ pub type Read<T> = Arc<dyn Fn() -> Result<T, Trouble> + Send + Sync>;
 pub type Download = Arc<dyn Fn(&overlay_sync::Repo) -> Result<Vec<u8>, Trouble> + Send + Sync>;
 /// What the title bar's reader is told: which window, or that something may have changed.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Watching { At(Option<u64>), Soon }
+pub enum Watching { At(App, Option<u64>), Soon }
 /// Fills in the app's own form for a new project, in this window. Takes a while.
 pub type MakeProject = Arc<dyn Fn(u64, &NewProject) -> Made + Send + Sync>;
 /// Sends a line to the main chat of the project that this window shows; with an id, only when it is that project. Gives the project's id too. Takes a while.
@@ -18,9 +18,11 @@ pub type AskProject = Arc<dyn Fn(u64, &str, Option<&str>) -> (Asked, String) + S
 pub type StartWatch = Box<dyn FnOnce(Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)>>;
 
 pub struct Outside {
-    pub app: App,
+    /// The apps it can sit on, each with what reads its chats, in the order of the platform's targets. It begins with the first.
+    pub readers: Vec<(App, Box<dyn Provider>)>,
     pub paths: Paths,
-    pub reader: Box<dyn Provider>,
+    /// Puts the overlay's plugin in Antigravity, or takes it away. Only when the person asks for it.
+    pub plugin: Arc<dyn Fn(bool) -> Result<(), Trouble> + Send + Sync>,
     /// Opens a link, or shows a file in its folder. False when that failed.
     pub open: Box<dyn Fn(&Page) -> bool>,
     pub title: Box<dyn Fn(u64) -> String>,
@@ -56,22 +58,24 @@ pub struct Outside {
 pub const BAD: &str = "bad-version.txt";
 
 /// The real things, for the overlay that runs.
-pub fn real(app: App, paths: Paths) -> Outside {
+pub fn real(apps: &[App], paths: Paths) -> Outside {
     use overlay_net::{get::system, repo::Repo, update};
     let folder = paths.data.clone();
     let (walks, home) = (Mutex::new(Walks::default()), paths.home.clone());
-    let reader: Box<dyn Provider> = match app {
+    let reader = |app| -> Box<dyn Provider> { match app {
         App::Claude => Box::new(overlay_claude::ClaudeReader::new(&paths.home, &paths.app_data, std::env::var_os("APPDATA").unwrap_or_default(), &folder)),
-        App::Antigravity => Box::new(overlay_antigravity::AntigravityReader::default().remember_in(folder.join("antigravity-limits.json"))),
-    };
-    let pcs = (app == App::Claude).then(|| {
+        // Without the app's key, so without limits: see docs/ANTIGRAVITY.md.
+        App::Antigravity => Box::new(overlay_antigravity::AntigravityReader::new(overlay_antigravity::default_home(), folder.join(overlay_setup::files::NOTES))),
+    } };
+    let readers = apps.iter().map(|app| (*app, reader(*app))).collect();
+    let pcs = apps.contains(&App::Claude).then(|| {
         let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "This PC".into());
         (Arc::new(Pcs::new(folder.join("pcs.json"), &name)), Link::new(overlay_net::Net::from_tailscale, Link::PORT, folder.join(overlay_setup::files::LINKING_OFF)))
     });
     let bad_version = std::fs::read_to_string(folder.join(BAD)).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
     let to = folder.clone();
     Outside {
-        app, paths, reader, open: Box::new(open), title: Box::new(title), is_in_front: Box::new(is_in_front), is_shift: Box::new(is_shift), watch: Box::new(move |on_look| watch(app, on_look)), make_project: Arc::new(make_project), ask_project: Arc::new(ask_project),
+        readers, paths, plugin: Arc::new(|_| Err(Trouble::new(overlay_actions::DIDNT_WORK))), open: Box::new(open), title: Box::new(title), is_in_front: Box::new(is_in_front), is_shift: Box::new(is_shift), watch: Box::new(watch), make_project: Arc::new(make_project), ask_project: Arc::new(ask_project),
         download: Arc::new(|r| Repo { owner: r.owner.clone(), name: r.name.clone(), branch: r.branch.clone() }.download(&system())),
         published: Arc::new(|| update::read_published(&system())),
         update: Arc::new(move || update::run_if_newer(&to, &system())),
@@ -90,16 +94,16 @@ fn ask_project(window: u64, line: &str, only: Option<&str>) -> (Asked, String) {
 fn ask_project(_: u64, _: &str, _: Option<&str>) -> (Asked, String) { (Asked::Elsewhere, String::new()) }
 
 #[cfg(windows)]
-fn watch(app: App, on_look: Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)> {
+fn watch(on_look: Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)> {
     use overlay_titlebar::*;
     let Ok(watch) = Watch::start(|| Uia::new().ok(), on_look) else { return Box::new(|_| ()) };
     Box::new(move |w| match w {
-        Watching::At(id) => watch.set_target(id.map(|id| Target { window: id as isize, app: TargetApp::of(app) })),
+        Watching::At(app, id) => watch.set_target(id.map(|id| Target { window: id as isize, app: TargetApp::of(app) })),
         Watching::Soon => watch.soon(),
     })
 }
 #[cfg(not(windows))]
-fn watch(_: App, _: Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)> { Box::new(|_| ()) }
+fn watch(_: Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)> { Box::new(|_| ()) }
 
 /// Links of claude.ai and the Claude app, and the page for ideas about the overlay. No other, whoever asks.
 pub(crate) fn may_open(link: &str) -> bool { link.starts_with("https://claude.ai/") || link.starts_with("claude://") || link == overlay_model::ISSUES }

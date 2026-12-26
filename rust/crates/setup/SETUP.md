@@ -71,7 +71,7 @@ Windows does not write down when Antigravity starts. Looked at on this PC (Windo
 - Security-Mitigations/KernelMode has events that name `Antigravity.exe` around its start, but as a side effect. At 1 of 6 logged starts of Claude the same event was missing, so it can't be relied on.
 - "Process Creation" in the Security log is off, and turning it on needs an administrator. So does a lasting WMI subscription.
 
-So, only for who asks with `--antigravity`: a link in the Startup folder runs `ClaudeUsage.exe --wait Antigravity`. It shows nothing, looks at the list of programs every 5 seconds, and starts the overlay with `--with Antigravity`. This is one small program that always runs, which the overlay for Claude does not need. Its memory is not measured yet, as the app is not there yet. Whoever wants none of that can start the overlay from the Start menu.
+So, only for who asks with `--antigravity`, or clicks "Connect Antigravity" in the Usage menu: a link in the Startup folder runs `ClaudeUsage.exe --wait Antigravity`. It shows nothing, looks at the list of programs every 5 seconds, and starts the overlay with `--with Antigravity`. This is one small program that always runs, which the overlay for Claude does not need. Its memory is not measured yet, as the app is not there yet. Whoever wants none of that can start the overlay from the Start menu.
 
 ## Releases
 

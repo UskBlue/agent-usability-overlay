@@ -19,13 +19,17 @@ pub const BEFORE: &str = "before-rust";
 
 /// Choices, own buttons and hidden parts; links of projects; My PCs and their code; limits; history.
 pub const SETTINGS: [&str; 6] = ["choices.json", "caps.json", "sync.json", "pcs.json", "limits.json", "history.json"];
+/// The folder with a small note of each Antigravity chat, from the overlay's plugin there.
+pub const NOTES: &str = "antigravity-chats";
+/// What it keeps for Antigravity.
+pub const ANTIGRAVITY: [&str; 3] = ["antigravity-caps.json", "antigravity-stops.json", "antigravity-limits.json"];
 /// What the C# version consists of.
 pub const PROGRAM: [&str; 10] = [EXE, "ClaudeUsage.exe.config", "app.manifest", "build.ps1", "ClaudeUsage.cs", "Buttons.cs", "Look.cs", "Extras.cs", "Update.cs", "Pcs.cs"];
 
 /// Every file in the app folder that Install put there, or the overlay wrote.
 pub fn all() -> Vec<String> {
     let mut names: Vec<String> = PROGRAM.iter().chain(&[OLD, FRESH, LINKING_OFF, LAST_ERROR, STARTS]).map(|n| n.to_string()).collect();
-    for s in SETTINGS { names.extend([s.to_string(), format!("{s}.old"), format!("{s}.new")]); }
+    for s in SETTINGS.iter().chain(&ANTIGRAVITY) { names.extend([s.to_string(), format!("{s}.old"), format!("{s}.new")]); }
     names
 }
 

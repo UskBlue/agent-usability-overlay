@@ -140,7 +140,9 @@ pub enum Event {
     Timer(TimerId),
     /// Another thread called `Waker::wake`, once or more.
     Woken,
-    /// The app under the overlay has ended. Told again every 3 seconds until `Desk::quit`, or until it is back.
+    /// The overlay goes to another of its apps: its place in `Options::targets`. Its window comes right after. Not told of the first one at the start.
+    App(usize),
+    /// All the apps the overlay sits on have ended. Told again every 3 seconds until `Desk::quit`, or until it is back.
     AppEnded,
 }
 
@@ -207,11 +209,12 @@ impl Waker {
 }
 
 pub struct Options {
-    pub target: Target,
+    /// It sits on whichever of these is in front; on the first one until then.
+    pub targets: Vec<Target>,
     /// When to begin to look whether the app has ended; the overlay may be started a little before it.
     pub grace: Duration,
 }
-impl Options { pub fn new(target: Target) -> Self { Options { target, grace: Duration::from_secs(20) } } }
+impl Options { pub fn new(targets: impl Into<Vec<Target>>) -> Self { Options { targets: targets.into(), grace: Duration::from_secs(20) } } }
 
 #[derive(Default)]
 pub(crate) struct Timers(Vec<(Instant, TimerId)>);

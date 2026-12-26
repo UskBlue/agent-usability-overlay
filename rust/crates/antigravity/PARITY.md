@@ -1,5 +1,7 @@
 # What the overlay can show for Antigravity
 
+**The server is off**, as it needs the app's key: see [docs/ANTIGRAVITY.md](../../../docs/ANTIGRAVITY.md). Without it, hooks tell of each chat, its folder and its helpers, and whether it works (`src/notes.rs`); no limits, percents or titles, and only chats used since the plugin is there. The table tells what `with_key` gives. The hooks were **never tried in the real app** yet.
+
 Seen on version 2.43.1. "Server" is the app's local one, which only answers while the app runs.
 
 | Feature of the Claude overlay | Antigravity | How, or why not |
@@ -25,7 +27,7 @@ Seen on version 2.43.1. "Server" is the app's local one, which only answers whil
 | Chat's saved file, link | File yes, link not known | `app_id` is the conversation's id |
 | Prompts and own buttons in a chat | Built, **never tried** | `send_message`; off until `allow_prompts` is set |
 | New chat | Built, **never tried** | `new_conversation`, by the documented call |
-| Stop at a max | Built, **never tried in the app** | `hook_files`: a plugin with a `PreInvocation` hook. Nothing puts it in place yet |
+| Stop at a max | Built, **never tried in the app** | `hook_files`: a plugin with a `PreInvocation` hook, put in place by `connect` |
 | Other PCs | Not here | The `others` lists are ignored, as `Provider` allows. The net crate can send this snapshot |
 
 Assumptions, each in one place: `input_tokens` has the cached ones in it (`INPUT_HAS_CACHED`), and the weights (`WEIGHT_*`), both in `src/transcript.rs`.

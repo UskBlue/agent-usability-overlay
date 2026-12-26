@@ -1,11 +1,14 @@
-//! Reads the chats and limits of Google Antigravity: tokens from its transcripts, the rest from its local server while the app runs.
-//! Nothing is ever written in its folder. See PARITY.md for what it can't tell.
+//! Reads the chats of Google Antigravity that its own hooks told of, with their tokens from the transcripts those hooks named.
+//! It can also ask the app's local server, for the limits and more. That needs the app's key, and stays off: see docs/ANTIGRAVITY.md.
+//! In its folder only the plugin is ever written, when the person asks for it. See PARITY.md for what this can't tell.
 mod limits;
+mod notes;
 mod pace;
 mod send;
 mod server;
 mod transcript;
 pub use limits::GroupLimit;
+pub use notes::Note;
 pub use send::{agent_program, new_conversation, send_message, Message, NewConversation};
 pub use server::{Call, Conversation, Server, Token};
 pub use transcript::{INPUT_HAS_CACHED, WEIGHT_CACHED, WEIGHT_FRESH, WEIGHT_OUTPUT};
@@ -24,6 +27,10 @@ const ALL_EVERY: Duration = Duration::from_secs(60);
 const WAIT: Duration = Duration::from_millis(250);
 /// How long a run state counts without a new one.
 const FRESH: Duration = Duration::from_secs(15);
+/// So long a chat can work without a sign of it.
+const SILENT: Ms = 15 * MINUTE;
+/// So long after a hook its chat's transcript is surely written.
+const SETTLED: Ms = 5000;
 const PALETTE: [&str; 8] = ["#4C8DF6", "#E8833A", "#3FAF6C", "#A074E8", "#E0609B", "#2BA8A8", "#D1A12A", "#E05A4F"];
 
 enum News { List { chats: Vec<Conversation>, is_all: bool }, One(Conversation), Limits(Vec<GroupLimit>, Ms), Done }
@@ -35,6 +42,12 @@ struct Sums { last_at: Ms, tokens: i64, window: i64, total: i64, cost: f64, aske
 
 pub struct AntigravityReader {
     gemini: PathBuf,
+    /// Where the hooks' notes are.
+    notes: PathBuf,
+    /// What was last told of a chat, and when its transcript was looked at.
+    looked: HashMap<String, (Ms, Ms)>,
+    /// Off: see `with_key`.
+    uses_key: bool,
     turn: u32,
     tallies: HashMap<String, Tally>,
     saved: BTreeMap<String, Saved>,
@@ -61,14 +74,16 @@ fn is_due(at: Option<Instant>, every: Duration) -> bool { at.is_none_or(|a| a.el
 /// ~/.gemini
 pub fn default_home() -> PathBuf { std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default().join(".gemini") }
 
-impl Default for AntigravityReader { fn default() -> Self { Self::new(default_home()) } }
-
 impl AntigravityReader {
-    pub fn new(gemini_home: impl Into<PathBuf>) -> Self {
+    /// `notes`: the overlay's own folder with what the hooks told.
+    pub fn new(gemini_home: impl Into<PathBuf>, notes: impl Into<PathBuf>) -> Self {
         let (tell, news) = channel();
-        AntigravityReader { gemini: gemini_home.into(), turn: 0, tallies: HashMap::new(), saved: BTreeMap::new(), chats: HashMap::new(), groups: Vec::new(), pace: Pace::default(), projects: HashMap::new(), unknown: Vec::new(), asked: HashMap::new(),
+        AntigravityReader { gemini: gemini_home.into(), notes: notes.into(), uses_key: false, looked: HashMap::new(), turn: 0, tallies: HashMap::new(), saved: BTreeMap::new(), chats: HashMap::new(), groups: Vec::new(), pace: Pace::default(), projects: HashMap::new(), unknown: Vec::new(), asked: HashMap::new(),
             poll: None, polled_at: None, limits_at: None, all_at: None, heard_at: None, tell, news, allow_prompts: false }
     }
+    /// Also asks the app's local server, with the key that the app leaves on this PC, and goes through all its transcripts. Google's terms forbid
+    /// the use of Antigravity's credentials in other software, and it is not known whether that counts for this. So the overlay does not call this.
+    pub fn with_key(mut self) -> Self { self.uses_key = true; self }
     /// Keeps the last limits and their pace in a file of the overlay's own, for the next start. Without this they are only in memory.
     pub fn remember_in(mut self, file: impl Into<PathBuf>) -> Self { self.pace = Pace::load(file.into()); self }
     /// Each group of models with its limits, as they last came. The snapshot has the fullest first.
@@ -104,6 +119,25 @@ impl AntigravityReader {
         false
     }
 
+    /// The chats the hooks told of. A transcript is only looked at after a hook told something new of its chat, and once more a moment later,
+    /// as its last lines may come after that. One that crashed never says that it ended, so it does not count as working for long.
+    fn look_notes(&mut self, now: Ms) {
+        self.chats.clear();
+        for n in notes::all(&self.notes) {
+            if !self.looked.get(&n.id).is_some_and(|(told, at)| *told == n.at && *at >= n.at + SETTLED) {
+                self.looked.insert(n.id.clone(), (n.at, now));
+                let saved = fs::metadata(&n.transcript).ok().and_then(|m| { let stamp = m.modified().ok()?; Some(Saved { size: m.len(), stamp, made: m.created().unwrap_or(stamp), path: n.transcript.clone() }) });
+                match saved { Some(s) => { self.saved.insert(n.id.clone(), s); } None => { self.saved.remove(&n.id); } }
+            }
+            let parent = if n.root == n.id { String::new() } else { n.root };
+            self.chats.insert(n.id.clone(), Conversation { id: n.id.clone(), title: String::new(), project: n.workspace.unwrap_or_default(), is_listed: parent.is_empty(), parent, is_running: n.is_running && now - n.at < SILENT, at: n.at });
+        }
+        self.looked.retain(|id, _| self.chats.contains_key(id));
+        self.saved.retain(|id, _| self.chats.contains_key(id));
+        self.tallies.retain(|id, _| self.saved.contains_key(id));
+        self.heard_at = Some(Instant::now());
+    }
+
     /// Looks for transcripts. Those of old chats are looked at less often: there can be thousands.
     fn look(&mut self, since: SystemTime) {
         let brain = self.gemini.join("antigravity").join("brain");
@@ -131,6 +165,8 @@ impl AntigravityReader {
     }
 
     fn project(&mut self, id: &str) -> Option<ProjectNote> {
+        // The hooks tell the folder itself.
+        if !self.uses_key { return (!id.is_empty()).then(|| ProjectNote { name: last_part(id).into(), folder: Some(id.into()) }); }
         if let Some((at, note)) = self.projects.get(id) { if at.elapsed() < Duration::from_secs(30) { return note.clone(); } }
         let is_id = !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
         let note = is_id.then(|| fs::read(self.gemini.join("config").join("projects").join(format!("{id}.json"))).ok()).flatten().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| {
@@ -165,14 +201,33 @@ fn ask(gemini: &Path, tell: &Sender<News>, with_limits: bool, is_all: bool, unkn
     for id in unknown { if let Ok(c) = server.get(id, SHORT) { let _ = tell.send(News::One(c)); } }
 }
 
-/// The plugin that lets a chat be stopped at its max: one hook, which asks the overlay before each call of a model.
+/// The plugin that tells the overlay of each chat, and lets one be stopped at its max. Its hooks run the overlay's own program.
 pub fn hook_folder(gemini: &Path) -> PathBuf { gemini.join("config").join("plugins").join("usability-overlay") }
 fn has_hook(gemini: &Path) -> bool { hook_folder(gemini).join("hooks.json").is_file() }
 /// Its two files. `program` is the overlay's own.
 pub fn hook_files(program: &Path) -> [(&'static str, String); 2] {
-    [("plugin.json", json!({ "name": "usability-overlay", "version": "0.1.0", "description": "Stops a chat at the max you set for it in the overlay" }).to_string()),
-     ("hooks.json", json!({ "usability-overlay-max": { "PreInvocation": [{ "type": "command", "command": format!("\"{}\" --antigravity-hook", program.display()), "timeout": 5 }] } }).to_string())]
+    let run = json!([{ "type": "command", "command": format!("\"{}\" --antigravity-hook", program.display()), "timeout": 5 }]);
+    [("plugin.json", json!({ "name": "usability-overlay", "version": "0.2.0", "description": "Shows your chats in the Agent Usability Overlay, and stops a chat at the max you set for it there" }).to_string()),
+     ("hooks.json", json!({ "usability-overlay": { "SessionStart": run, "PreInvocation": run, "Stop": run } }).to_string())]
 }
+/// Puts the plugin in place, or a newer one over it. Only when the person asked for it. Fails when Antigravity was never on this PC.
+pub fn connect(gemini: &Path, program: &Path) -> std::io::Result<()> {
+    if !gemini.is_dir() { return Err(std::io::ErrorKind::NotFound.into()); }
+    let to = hook_folder(gemini);
+    fs::create_dir_all(&to)?;
+    for (name, words) in hook_files(program) { if fs::read_to_string(to.join(name)).ok().as_ref() != Some(&words) { fs::write(to.join(name), words)?; } }
+    Ok(())
+}
+/// Takes away what `connect` put there, and nothing else. Fine when it is not there.
+pub fn disconnect(gemini: &Path) -> std::io::Result<()> {
+    let at = hook_folder(gemini);
+    for name in ["hooks.json", "plugin.json"] { match fs::remove_file(at.join(name)) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e), _ => {} } }
+    let _ = fs::remove_dir(at);
+    Ok(())
+}
+pub fn is_connected(gemini: &Path) -> bool { has_hook(gemini) }
+/// What the hook does with what Antigravity tells it: keeps a note for the overlay.
+pub fn hear(asked: &str, notes: &Path, now: Ms) { if let Some(n) = Note::of(asked, now) { let _ = n.save(notes); } }
 
 fn last_part(path: &str) -> &str { path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("") }
 
@@ -212,17 +267,19 @@ impl Provider for AntigravityReader {
     fn read(&mut self, _others: &[Value]) -> Snapshot {
         self.turn = self.turn.wrapping_add(1);
         let until = Instant::now() + WAIT;
-        while let Ok(news) = self.news.try_recv() { self.take(news); }
-        let is_polling = self.start_poll();
         let now = time::now();
         let since = now - DAY;
-        self.look(SystemTime::now() - Duration::from_millis(DAY as u64));
+        while let Ok(news) = self.news.try_recv() { self.take(news); }
+        let is_polling = self.uses_key && self.start_poll();
+        if self.uses_key { self.look(SystemTime::now() - Duration::from_millis(DAY as u64)); } else { self.look_notes(now); }
         if is_polling {
             while let Ok(news) = self.news.recv_timeout(until.saturating_duration_since(Instant::now())) { if self.take(news) { break; } }
         }
 
         let mut shot = Snapshot::default();
         shot.app = App::Antigravity;
+        let can_stop = has_hook(&self.gemini);
+        shot.needs_plugin = !self.uses_key && !can_stop;
         (shot.limits, shot.limits_at, shot.full_at) = (self.pace.limits.clone(), self.pace.limits_at, self.pace.full_at(now));
         let five = shot.five().cloned();
         let resets = five.as_ref().and_then(|l| l.resets_at);
@@ -257,7 +314,6 @@ impl Provider for AntigravityReader {
             }
             shot.week_cost = week_costs.values().map(|w| w.0).sum();
         }
-        let can_stop = has_hook(&self.gemini);
         let helpers: HashMap<String, Vec<String>> = groups.iter().map(|(_, root, parts)| (root.clone(), parts.iter().filter(|p| *p != root).cloned().collect())).collect();
 
         let mut counted = HashSet::new();

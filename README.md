@@ -27,7 +27,7 @@ A small overlay in the title bar of the Claude app on Windows: see your usage pe
 
 The menu of every button can be moved: drag it by the small handle at its top and it stays open where you drop it, until you press its cross or its button. You can have several open at once. The overlay moves aside when Claude shows its own icons in the title bar.
 
-This project was called Claude Usability Overlay before. Old links still lead here. The overlay is written in Rust. Support for Google Antigravity is only partly tried, and it does not run on Linux yet.
+This project was called Claude Usability Overlay before. Old links still lead here. The overlay is written in Rust. It also sits on Google Antigravity, which is new and only partly tried: see [what it may read there](docs/ANTIGRAVITY.md). It does not run on Linux yet.
 
 ## Install
 
@@ -44,7 +44,7 @@ Install does not need administrator rights.
 
 **To build it yourself,** install [Rust](https://rustup.rs), press **Code** and **Download ZIP** on this page, extract it, and double-click **Install** there. That takes a few minutes.
 
-The overlay starts when the Claude app starts and closes when it closes. Nothing runs while Claude is closed. Install adds a small Windows task for that, called "Claude Usability Overlay". Closing only the window can leave Claude itself running beside the clock. The overlay is then hidden, and closes once you quit Claude there.
+The overlay starts when the Claude app starts and closes when it closes. Nothing runs while Claude is closed, unless you connected Antigravity. With both apps open there is still one overlay: it goes to the one you click on, and closes with the last of the two. Install adds a small Windows task for that, called "Claude Usability Overlay". Closing only the window can leave Claude itself running beside the clock. The overlay is then hidden, and closes once you quit Claude there.
 
 To remove everything, double-click **Uninstall**. Your save points are kept.
 

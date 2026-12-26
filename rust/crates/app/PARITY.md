@@ -139,7 +139,7 @@ Files without a folder are in `src`.
 | Closes with the app: two looks, not before 20 seconds, not while files are written | same, not on a real window | `platform` `look_whether_it_ended`; `core.rs` `on` |
 | Close the overlay waits for work | same | `core.rs` `quit` |
 | Logging off waits only while files are written | same, not on a real window | `core.rs` `show`; `setup/src/life.rs` `holds_up` |
-| Only one overlay runs, a second waits 5 seconds | same, also next to the C# version. So one for Claude or for Antigravity, not both | `main.rs`; `setup/src/life.rs` `only_one` |
+| Only one overlay runs, a second waits 5 seconds | same, also next to the C# version. That one goes to whichever app is in front: `platform` `Event::App`, `core.rs` `go_to` | `main.rs`; `setup/src/life.rs` `only_one` |
 | A mistake is written to `last-error.txt`; the 20th in a minute ends it | same; the file has the words and the place, not the whole way there | `main.rs` |
 | A mistake in slow work: "Didn't work" | same | `core.rs` `work` |
 | `--try`: all menus one after the other | same | `core.rs` `try_menu` |
@@ -155,7 +155,7 @@ Files without a folder are in `src`.
 | A max for a chat or a project, in percent of the 5-hour limit or in tokens | in the Usage menu, "Set a max": a slider that counts once it is let go, and a field that counts with Enter or "Set". Antigravity: of the weekly limit when there is no 5-hour one | `ui/src/maxes.rs`; `model/src/cap.rs`; `actions/src/caps.rs` |
 | Stops the chat at its max: its turn, helpers, tools, new prompts | the mod does it, from version 1.2.0. Passes with made-up chats; **never tried in a real chat**. Chats have to be opened again after the mod is updated | `files/mod/usage-button-feed/hooks/stop.ts` |
 | Goes on by itself after the reset, or once the max is raised | Claude only, when a turn was cut off, up to 6 hours late. Same | `stop.ts` |
-| The same in Antigravity | a hook of its plugin system ends the turn before the next call of the model. The command answers in about 30 ms; **never tried in the app, and nothing installs the plugin yet**. It does not go on by itself | `main.rs` `--antigravity-hook`; `antigravity/src/lib.rs` `hook_files` |
+| The same in Antigravity | a hook of its plugin system ends the turn before the next call of the model. The command answers in about 30 ms; **never tried in the app**. Without limits no max can be set there, so it stops nothing for now. It does not go on by itself | `main.rs` `--antigravity-hook`; `antigravity/src/lib.rs` `hook_files` |
 | Only while the overlay runs is the use looked at | a chat that is stopped stays so until the reset, also without the overlay | `core.rs` `look_caps` |
 | Typing in a menu that was torn off | it takes the keyboard while its field is used, and gives it back with Esc; on a real window only the asking for it was tried | `platform/src/windows/mod.rs` `type_torn` |
 | Chats of other PCs | are not stopped, and a max does not count them | `model/src/cap.rs` |
@@ -163,7 +163,7 @@ Files without a folder are in `src`.
 
 ## Antigravity
 
-New. Hidden there on purpose: GalleryWalk, Continue with New, New project, My PCs. Own buttons copy their words, as sending was never tried. See `antigravity/PARITY.md`.
+New. Hidden there on purpose: GalleryWalk, Continue with New, New project, My PCs, and also Save point and a project's Sync, as the open chat is not known. Own buttons copy their words. The Usage menu connects it with a plugin, and disconnects it. Claude's reports, picks and maxes go on while the overlay sits on Antigravity. See `antigravity/PARITY.md`.
 
 ## The README
 

@@ -80,6 +80,6 @@ For a new look call `show_menu` again; it may have another size. If its button m
 
 ## Another app
 
-A `Target` is only data: programs, window class and measures. Add a function like `Target::antigravity` in `src/target.rs`.
+A `Target` is only data: programs, window class and measures. Add a function like `Target::antigravity` in `src/target.rs`, and give it to `Options::new` with the others. The overlay sits on the one in front (`target::choose`), and tells of each change with `Event::App`.
 
 `cargo test -p overlay-platform` runs everything on a desktop that is never shown. Nothing was written here for `Look`, so there is no handover folder.

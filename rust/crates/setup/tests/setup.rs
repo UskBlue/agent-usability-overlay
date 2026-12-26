@@ -271,9 +271,11 @@ fn removes_only_its_own() {
     let (asked, store) = (p.claude().join("usage-button"), p.claude().join("plugins/store"));
     put(&asked.join("request.json"), "x"); put(&asked.join("stops.json"), "x"); put(&store.join("usage-button-feed_1.json"), "x"); put(&store.join("other_1.json"), "x");
     put(&p.save_points().join("a.zip"), "mine"); put(&p.menu_link(), "x"); put(&p.wait_link(), "x");
+    for name in ["hooks.json", "plugin.json"] { put(&p.antigravity_plugin().join(name), "x"); }
+    put(&p.app().join("antigravity-chats/a.json"), "x"); put(&p.app().join("antigravity-caps.json"), "x");
     assert!(uninstall(&s), "{}", s.words());
     assert!(!p.target().exists() && !asked.exists() && store.join("other_1.json").is_file() && !store.join("usage-button-feed_1.json").exists());
-    assert!(!p.menu_link().exists() && !p.wait_link().exists() && s.tasks.borrow().is_empty() && s.running.borrow().is_empty());
+    assert!(!p.menu_link().exists() && !p.wait_link().exists() && !p.antigravity_plugin().exists() && s.tasks.borrow().is_empty() && s.running.borrow().is_empty());
     assert!(s.did("claude plugin uninstall usage-button-feed@usage-button") && s.did("claude plugin marketplace remove usage-button"));
     assert!(s.words().ends_with("The overlay is removed.\nYour save points are still in \"Claude save points\" in your user folder.") && p.save_points().join("a.zip").is_file());
 

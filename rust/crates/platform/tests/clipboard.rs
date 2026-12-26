@@ -15,7 +15,7 @@ fn main() {
     let mut target = Target::claude();
     target.program = "overlay-no-such-program.exe".into();
     let mut is_told = false;
-    run(Options::new(target), |_| move |event: Event, desk: &mut dyn Desk| if event == Event::Start {
+    run(Options::new([target]), |_| move |event: Event, desk: &mut dyn Desk| if event == Event::Start {
         for text in ["Continue \"Café\"\r\nsecond line \u{1F600}", "", "x"] {
             desk.copy(text).unwrap();
             assert_eq!(desk.paste().as_deref(), Some(text));

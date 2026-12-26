@@ -104,6 +104,13 @@ fn usage_words() {
     let mut s = Snapshot::default();
     s.app = App::Antigravity;
     assert!(!words(&list(&s, &Lists::default())).join("|").contains("Code"), "another app has no Code chats");
+    assert!(has(&words(&list(&s, &Lists::default())), "Disconnect Antigravity"));
+    s.needs_plugin = true;
+    let mut l = Lists::default();
+    l.plugin_words = "It is read-only".into();
+    let w = words(&list(&s, &l));
+    assert!(has(&w, "Connect Antigravity") && has(&w, "It is read-only") && !has(&w, "Disconnect Antigravity"));
+    s.needs_plugin = false;
     s.app = App::Claude;
     s.is_reading = true;
     assert!(has(&words(&list(&s, &Lists::default())), "Reading your chats..."));

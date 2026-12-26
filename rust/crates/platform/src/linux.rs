@@ -8,4 +8,4 @@ pub fn run<H: FnMut(Event, &mut dyn Desk)>(_options: Options, make: impl FnOnce(
 }
 
 #[test]
-fn says_so() { assert!(run(Options::new(crate::Target::claude()), |_| |_: Event, _: &mut dyn Desk| {}).is_err()); }
+fn says_so() { assert!(run(Options::new([crate::Target::claude()]), |_| |_: Event, _: &mut dyn Desk| {}).is_err()); }

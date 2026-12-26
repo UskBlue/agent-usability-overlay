@@ -120,8 +120,10 @@ fn went_wrong(s: &dyn System, app: &Path, is_first: bool) -> bool {
 }
 
 /// Windows writes nothing down when Antigravity starts, so a small helper starts with Windows and waits for it.
-fn wait_for_antigravity(s: &dyn System, app: &Path) -> Result<(), Trouble> {
+pub fn wait_for_antigravity(s: &dyn System, app: &Path) -> Result<(), Trouble> {
     let args = "--wait Antigravity";
     s.save_link(&s.places().wait_link(), &app.join(EXE), args)?;
     s.start(&app.join(EXE), args, app).map(drop)
 }
+/// From the next start of Windows on. A helper that runs now goes on until then.
+pub fn stop_waiting(s: &dyn System) -> std::io::Result<()> { s.delete(&s.places().wait_link()) }

@@ -5,7 +5,7 @@
 mod sys;
 mod window;
 
-use crate::{api::*, drag::Drag, keys::Combo, place::*, target::Target};
+use crate::{api::*, drag::Drag, keys::Combo, place::*, target::{choose, Target}};
 use overlay_model::Trouble;
 use std::{collections::{HashMap, VecDeque}, sync::Arc, time::{Duration, Instant}};
 use sys::{above, is_topmost, none, thread_and_pid, ticks, Owned};
@@ -17,6 +17,8 @@ pub mod testing {
     use std::sync::atomic::*;
     /// 1: not in the snap bar, 2: in it, 0: asks Windows.
     pub static SNAP: AtomicU8 = AtomicU8::new(0);
+    /// The window that counts as the one in front, 0: asks Windows.
+    pub static FRONT: AtomicIsize = AtomicIsize::new(0);
     /// How many times a menu took the keyboard, and how many times the thread woke up.
     pub static FRONTS: AtomicU32 = AtomicU32::new(0);
     pub static WAKES: AtomicU32 = AtomicU32::new(0);
@@ -41,9 +43,9 @@ struct Pending { id: MenuId, at: Anchor, by: By, is_wanted: bool }
 struct Standing { frame: Option<Rect>, dpi: u32, above: isize, is_there: bool, parts: [(Rect, bool); 3] }
 
 struct Overlay {
-    target: Target,
+    targets: Vec<Target>, /** Which of them it sits on. */ at: usize,
     app: HWND, pid: u32, scale: f64, is_shown: bool, wide: i32, told: Option<WindowId>,
-    parts: [PartWindow; 3], faces: [Face; 3], taken: Taken, layout: Layout, tip: Option<HWND>,
+    parts: [PartWindow; 3], faces: [Face; 3], /** For each app. */ taken: Vec<Taken>, layout: Layout, tip: Option<HWND>,
     torn: Vec<Torn>, menu: Option<Menu>, opening: Option<Opening>, pending: Option<Pending>, clicks: HashMap<MenuId, u32>, is_quick: bool, turned_at: Option<u32>, front_at: Option<Instant>,
     /// The window the mouse is on.
     hover: Option<(isize, Place)>,
@@ -56,6 +58,8 @@ struct Overlay {
     program: Option<Owned>, leave_at: Option<Instant>, misses: u32, grace: Instant,
 }
 
+/// The window in front. On a desktop that is not shown there is none, so there a test says which.
+fn front() -> HWND { match testing::FRONT.load(Relaxed) { 0 => unsafe { GetForegroundWindow() }, h => HWND(h as _) } }
 fn index(part: Part) -> usize { match part { Part::Right => 0, Part::Middle => 1, Part::Left => 2 } }
 
 /// Sits on the app's title bar until `Desk::quit`. `make` gets what wakes it from other threads, and gives what is told of all events.
@@ -73,7 +77,7 @@ pub fn run<H: FnMut(Event, &mut dyn Desk)>(options: Options, make: impl FnOnce(W
         let mut o = Overlay::new(options).map_err(bad)?;
         o.find();
         if !o.app.is_invalid() { o.scale = sys::dpi(o.app) as f64 / 96.0; }
-        o.out.push_back(Event::Start);
+        o.out.push_front(Event::Start);
         let mut is_rung = false;
         while !o.is_quitting {
             let mut m = MSG::default();
@@ -130,8 +134,8 @@ impl Overlay {
         let hook = |event| unsafe { SetWinEventHook(event, event, None, Some(window::on_change), 0, 0, WINEVENT_OUTOFCONTEXT) };
         let front_hooks = [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND].map(hook).into();
         Ok(Overlay {
-            target: options.target, app: none(), pid: 0, scale: 1.0, is_shown: false, wide: 0, told: None,
-            parts, faces: Default::default(), taken: Taken::default(), layout: Layout::default(), tip: None,
+            taken: vec![Taken::default(); options.targets.len()], targets: options.targets, at: 0, app: none(), pid: 0, scale: 1.0, is_shown: false, wide: 0, told: None,
+            parts, faces: Default::default(), layout: Layout::default(), tip: None,
             menu: None, torn: Vec::new(), opening: None, pending: None, clicks: HashMap::new(), is_quick: false, turned_at: None, front_at: None, hover: None, drag: Drag::default(),
             combos: Vec::new(), are_paused: false, are_on: false, keyboard: HKL::default(), keys_at: None, refused: None,
             timers: Timers::default(), out: VecDeque::new(), is_quitting: false, is_watching_copies: false,
@@ -183,7 +187,7 @@ impl Overlay {
 
     /// Finds the app's window only when it may be another one: that means going through all windows.
     fn look_for_app(&mut self) -> bool {
-        let (now, front) = (Instant::now(), unsafe { GetForegroundWindow() });
+        let (now, front) = (Instant::now(), front());
         let is_due = now >= self.find_at || self.app.is_invalid() || front != self.last_front || self.is_shown && !sys::is_there(self.app);
         self.last_front = front;
         if is_due { self.find(); }
@@ -207,7 +211,16 @@ impl Overlay {
 
     fn find(&mut self) {
         self.find_at = Instant::now() + TO_BE_SURE - Duration::from_millis(50);
-        let app = sys::find(&self.target);
+        let found: Vec<HWND> = self.targets.iter().map(sys::find).collect();
+        let front = thread_and_pid(front()).1;
+        let there: Vec<u8> = found.iter().map(|h| if h.is_invalid() { 0 } else { 1 + sys::is_there(*h) as u8 }).collect();
+        let at = choose(self.at, found.iter().position(|h| !h.is_invalid() && front != 0 && thread_and_pid(*h).1 == front), &there);
+        if at != self.at {
+            self.close_open_menu();
+            (self.at, self.layout, self.is_dirty) = (at, Layout::default(), true);
+            self.out.push_back(Event::App(at));
+        }
+        let app = found[at];
         if app != self.app { self.is_dirty = true; }
         self.app = app;
         INBOX.with(|i| i.app.set(app.0 as isize));
@@ -225,9 +238,9 @@ impl Overlay {
         if let Some(p) = sys::open(pid, PROCESS_SYNCHRONIZE) { self.program = Some(p); }
     }
 
-    /// Closes with the app. Two looks in a row, as it is away for a moment when it updates itself.
+    /// Closes with the last of the apps. Two looks in a row, as it is away for a moment when it updates itself.
     fn look_whether_it_ended(&mut self, now: Instant) {
-        if self.app.is_invalid() && self.program.is_none() { self.program = sys::find_program(&self.target); }
+        if self.app.is_invalid() && self.program.is_none() { self.program = self.targets.iter().find_map(sys::find_program); }
         if self.app.is_invalid() && self.program.is_none() {
             self.misses += 1;
             if self.misses >= 2 { self.out.push_back(Event::AppEnded); }
@@ -411,7 +424,7 @@ impl Overlay {
         self.lower();
         let wide = frame.wide();
         if wide != self.wide { self.wide = wide; self.out.push_back(Event::LookSoon); }
-        let spots = self.layout.place(&self.target, scale, wide, &self.taken, &self.faces);
+        let spots = self.layout.place(&self.targets[self.at], scale, wide, &self.taken[self.at], &self.faces);
         // Each directly over the last one, the first directly over the app, and never over other apps.
         let mut under = self.app;
         for (i, spot) in spots.into_iter().enumerate() {
@@ -465,7 +478,7 @@ impl Desk for Overlay {
         self.parts[i].is_stale = true;
         self.is_dirty = true;
     }
-    fn set_taken(&mut self, taken: Taken) { if self.taken != taken { self.taken = taken; self.is_dirty = true; } }
+    fn set_taken(&mut self, taken: Taken) { if self.taken[self.at] != taken { self.taken[self.at] = taken; self.is_dirty = true; } }
     fn set_cursor(&mut self, cursor: Cursor) { INBOX.with(|i| i.cursor.set(cursor)); }
 
     /// Each click counts at once, also quick ones. Where opening takes longer than the time between clicks, they have to wait: those only turn

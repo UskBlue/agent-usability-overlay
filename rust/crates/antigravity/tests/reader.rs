@@ -90,7 +90,7 @@ fn without_a_server() {
     let first = fs::read_to_string(home.0.join("antigravity/brain/a/.system_generated/logs/transcript.jsonl")).unwrap();
     home.chat("copy", &[]);
     fs::write(home.0.join("antigravity/brain/copy/.system_generated/logs/transcript.jsonl"), first + &reply(4, MINUTE, 7, 0, 0).to_string() + "\n").unwrap();
-    let mut reader = AntigravityReader::new(&home.0);
+    let mut reader = AntigravityReader::new(&home.0, "").with_key();
     let shot = reader.read(&[]);
     assert_eq!(shot.chats.len(), 2, "one without a reply in a day is left out");
     let a = &shot.chats[0];
@@ -98,7 +98,7 @@ fn without_a_server() {
     assert_eq!((a.percent, a.is_busy, a.project.as_deref(), a.window_cost), (None, false, None, 320.0));
     assert_eq!((shot.chats[1].tokens, shot.chats[1].total_tokens), (7, 1337));
     assert!(shot.limits.is_empty() && shot.known.len() == 2 && a.color != shot.chats[1].color && a.doing.is_empty());
-    assert!(AntigravityReader::new(home.0.join("nothing")).read(&[]).chats.is_empty());
+    assert!(AntigravityReader::new(home.0.join("nothing"), "").with_key().read(&[]).chats.is_empty());
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn with_a_server() {
     });
     home.server("hub_1.json", port);
     let file = home.0.join("limits.json");
-    let mut reader = AntigravityReader::new(&home.0).remember_in(&file);
+    let mut reader = AntigravityReader::new(&home.0, "").with_key().remember_in(&file);
     let shot = until(&mut reader, |s| !s.limits.is_empty() && !s.chats.iter().any(|c| c.id == "child"));
     assert_eq!(shot.five().unwrap().percent, 40.0);
     assert!(matches!(shot.full_at, FullAt::Lasts | FullAt::At(_)));
@@ -140,7 +140,7 @@ fn with_a_server() {
     for _ in 0..20 { reader.read(&[]); }
     assert!(asked.lock().unwrap().len() <= count + 5);
     assert!(!fs::read_to_string(&file).unwrap().contains(TOKEN));
-    assert_eq!(AntigravityReader::new(home.0.join("nothing")).remember_in(&file).read(&[]).five().unwrap().percent, 40.0, "kept for the next start");
+    assert_eq!(AntigravityReader::new(home.0.join("nothing"), "").with_key().remember_in(&file).read(&[]).five().unwrap().percent, 40.0, "kept for the next start");
 }
 
 #[test]
@@ -158,7 +158,7 @@ fn odd_servers() {
     thread::sleep(Duration::from_millis(30));
     home.server("b.json", dead);
     fs::write(home.0.join("antigravity/daemon/c.json"), "{ half").unwrap();
-    let mut reader = AntigravityReader::new(&home.0);
+    let mut reader = AntigravityReader::new(&home.0, "").with_key();
     let start = Instant::now();
     reader.read(&[]);
     assert!(start.elapsed() < Duration::from_millis(600), "{:?}", start.elapsed());
@@ -201,4 +201,60 @@ fn sending() {
     assert!(!format!("{message:?}").contains(TOKEN));
     assert_eq!(send_message(&home.0, &server, "id-1", "--help").unwrap().args()[4], " --help");
     for (id, text) in [("", "x"), ("-x", "x"), ("a b", "x"), ("id", " "), ("id", "a\0b"), ("id", &"x".repeat(30_001))] { assert!(send_message(&home.0, &server, id, text).is_err()); }
+}
+
+/// What a hook gets on its stdin.
+fn told(home: &Home, id: &str, root: &str, event: &str, folder: &str) -> String {
+    json!({ "conversationId": id, "rootConversationId": root, "workspacePaths": [folder], "transcriptPath": home.0.join("antigravity/brain").join(id).join(".system_generated/logs/transcript.jsonl"), "hookEventName": event, "modelName": "gemini-x", "lastUserInput": "x" }).to_string()
+}
+
+#[test]
+fn only_what_the_hooks_told() {
+    let home = Home::new();
+    let notes = home.0.join("notes");
+    let folder = home.0.join("Shop");
+    for (n, id) in ["a", "b", "child", "secret"].into_iter().enumerate() { home.chat(id, &[ask(MINUTE, id), reply(1, MINUTE, 100 * (n as i64 + 1), 0, 10)]); }
+    // A server that must never be asked.
+    let (port, asked) = serve(|_, _| (200, quota(0.5)));
+    home.server("hub.json", port);
+    let mut reader = AntigravityReader::new(&home.0, &notes);
+    let shot = reader.read(&[]);
+    assert!(shot.chats.is_empty() && shot.needs_plugin);
+
+    assert!(connect(&home.0.join("nothing"), Path::new("x.exe")).is_err() && !is_connected(&home.0));
+    connect(&home.0, Path::new("C:\\My apps\\o.exe")).unwrap();
+    let hooks: Value = serde_json::from_str(&fs::read_to_string(home.0.join("config/plugins/usability-overlay/hooks.json")).unwrap()).unwrap();
+    for event in ["SessionStart", "PreInvocation", "Stop"] { assert_eq!(hooks["usability-overlay"][event][0]["command"], "\"C:\\My apps\\o.exe\" --antigravity-hook"); }
+    let at = folder.to_string_lossy();
+    hear(&told(&home, "a", "a", "PreInvocation", &at), &notes, time::now());
+    hear(&told(&home, "child", "a", "Stop", &at), &notes, time::now());
+    hear(&told(&home, "b", "b", "Stop", ""), &notes, time::now());
+    hear("nonsense", &notes, time::now());
+    let shot = reader.read(&[]);
+    assert!(!shot.needs_plugin && shot.limits.is_empty());
+    assert_eq!(shot.chats.len(), 2, "a helper counts for its chat, and one that was not told of is not read");
+    let get = |id: &str| shot.chats.iter().find(|c| c.id == id).unwrap();
+    let (a, b) = (get("a"), get("b"));
+    assert_eq!((a.title.as_str(), a.tokens, a.is_busy, a.can_stop, a.project.as_deref(), a.folder.as_deref()), ("a", 420, true, true, Some("Shop"), Some(&*at)));
+    assert_eq!((b.is_busy, b.project.as_deref(), b.helpers.len(), a.helpers.len()), (false, Some(""), 0, 1));
+    hear(&told(&home, "a", "a", "Stop", &at), &notes, time::now());
+    assert!(!reader.read(&[]).chats.iter().any(|c| c.is_busy));
+    // Nothing in Antigravity's folder is looked at again until a hook tells of it.
+    hear(&told(&home, "b", "b", "Stop", ""), &notes, time::now() - MINUTE);
+    let tokens = |reader: &mut AntigravityReader| reader.read(&[]).chats.iter().find(|c| c.id == "b").unwrap().tokens;
+    assert_eq!(tokens(&mut reader), 210);
+    home.chat("b", &[ask(MINUTE, "b"), reply(1, MINUTE, 200, 0, 10), reply(2, MINUTE, 500, 0, 10)]);
+    assert_eq!(tokens(&mut reader), 210);
+    hear(&told(&home, "b", "b", "Stop", ""), &notes, time::now());
+    assert_eq!(tokens(&mut reader), 720);
+    // Said to work, and then nothing for long, as after a crash.
+    hear(&told(&home, "a", "a", "PreInvocation", &at), &notes, time::now() - 20 * MINUTE);
+    assert!(!reader.read(&[]).chats.iter().any(|c| c.is_busy));
+    assert!(asked.lock().unwrap().is_empty(), "the server was never asked");
+
+    fs::write(home.0.join("config/plugins/usability-overlay/mine.txt"), "x").unwrap();
+    disconnect(&home.0).unwrap();
+    disconnect(&home.0).unwrap();
+    assert!(!is_connected(&home.0) && home.0.join("config/plugins/usability-overlay/mine.txt").is_file());
+    assert!(reader.read(&[]).needs_plugin);
 }

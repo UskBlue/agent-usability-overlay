@@ -1,6 +1,6 @@
 //! Every button of the joined overlay, on a pretend desk with made-up chats and folders. Nothing real is read, opened or sent.
 use super::*;
-use overlay_model::{Limit, Provider};
+use overlay_model::Limit;
 use overlay_platform::{Button, Combo, Cursor, Face, Held, Key, Rect};
 use std::{cell::RefCell, collections::VecDeque, fs, io::Write, rc::Rc, sync::{atomic::{AtomicU32, Ordering::SeqCst}, Mutex}, time::Instant};
 
@@ -72,7 +72,7 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
         // The project on screen is always "p1".
         ask_project: Arc::new(move |w, line, only| { let mut a = a.lock().unwrap(); if only.is_some_and(|o| o != "p1") { return (overlay_titlebar::chat::Asked::Elsewhere, "p1".into()); } a.1.push((w, line.to_string())); (a.0, if a.0 == overlay_titlebar::chat::Asked::Elsewhere { "" } else { "p1" }.into()) }),
         make_project: Arc::new(move |w, new| { let mut m = m.lock().unwrap(); m.1.push((w, new.clone())); m.0 }),
-        app, paths: actions::Paths::below(&dir), reader: Box::new(Told(shot.clone())),
+        readers: vec![(app, Box::new(Told(shot.clone())))], plugin: Arc::new(|_| Ok(())), paths: actions::Paths::below(&dir),
         open: Box::new(move |p| { o.borrow_mut().push(match p { Page::Web(l) => l.clone(), Page::Reveal(p) => format!("reveal {}", p.display()) }); true }),
         title: { let t = title.clone(); Box::new(move |_| t.borrow().clone()) }, is_in_front: Box::new(|_| true), is_shift: Box::new(|| false), watch: Box::new(|_| Box::new(|_| ())),
         download: Arc::new(move |_| { let z = z.lock().unwrap().clone(); if z.is_empty() { Err(Trouble::new("Couldn't reach GitHub")) } else { Ok(z) } }),
@@ -83,7 +83,7 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
     r.tell(Event::Start);
     r.tell(Event::Window(Some(7)));
     r.look("Holiday plan");
-    r.until("the first read", |r| !r.core.shot.is_reading);
+    r.until("the first read", |r| !r.core.side.shot.is_reading);
     r
 }
 impl Rig {
@@ -92,7 +92,7 @@ impl Rig {
         while let Some(e) = self.desk.out.pop_front() { self.core.on(e, &mut self.desk); }
     }
     fn look(&mut self, name: &str) { *self.title.borrow_mut() = format!("{name} - Claude"); let l = Look { window: 7, title: self.title.borrow().clone(), is_read: true, wide: 1500, names: vec![name.into()], ..Default::default() }; self.core.looked(l, &mut self.desk); self.tell(Event::Woken); }
-    fn read(&mut self) { self.core.shot.is_reading = true; self.tell(Event::Timer(REFRESH)); self.until("a read", |r| !r.core.shot.is_reading); }
+    fn read(&mut self) { self.core.side.shot.is_reading = true; self.tell(Event::Timer(REFRESH)); self.until("a read", |r| !r.core.side.shot.is_reading); }
     fn until(&mut self, what: &str, done: impl Fn(&Rig) -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
         while !done(self) { assert!(Instant::now() < end, "waited too long for {what}; says {:?}", self.core.says); thread::sleep(Duration::from_millis(3)); self.tell(Event::Woken); }
@@ -693,14 +693,118 @@ fn chats_and_files() {
 #[test]
 fn antigravity_shows_only_what_works_there() {
     let mut r = rig_for(App::Antigravity, None);
-    r.core.shot.app = App::Antigravity;
+    r.core.side.shot.app = App::Antigravity;
     let s = r.core.shown();
-    assert_eq!((s.walk, s.new, s.project || s.report, s.save, s.own, s.sync, s.usage, s.logistics), (false, false, false, true, true, true, true, true));
+    assert_eq!((s.walk, s.new, s.project || s.report, s.save, s.own, s.sync, s.usage, s.logistics), (false, false, false, false, true, true, true, true));
     r.tell(Event::Shortcut(0));
     r.tell(Event::Shortcut(1));
+    r.tell(Event::Shortcut(2));
     r.tell(Event::Shortcut(9));
     r.tell(Event::Shortcut(10));
     assert!(r.opened.borrow().is_empty() && r.core.says == ui::Says::default());
+}
+
+/// Claude with one chat, and Antigravity with another.
+fn two() -> (Rig, Arc<Mutex<Snapshot>>, Arc<Mutex<Vec<bool>>>) {
+    let mut r = rig();
+    let mut shot = Snapshot::default();
+    (shot.app, shot.needs_plugin) = (App::Antigravity, true);
+    let (shot, asked) = (Arc::new(Mutex::new(shot)), Arc::new(Mutex::new(vec![])));
+    let caps = actions::Caps::new(&r.core.paths, App::Antigravity);
+    r.core.others.push(Side::new(App::Antigravity, Box::new(Told(shot.clone())), None, caps, r.core.post.clone()));
+    r.core.apps.push(App::Antigravity);
+    let a = asked.clone();
+    r.core.plugin = Arc::new(move |is_on| { a.lock().unwrap().push(is_on); if is_on { Err(Trouble::new("Not today")) } else { Ok(()) } });
+    r.tell(Event::Timer(REFRESH));
+    r.until("both are read", |r| !r.core.others[0].shot.is_reading && !r.core.side.is_reading);
+    (r, shot, asked)
+}
+fn list_words(r: &Rig, n: usize) -> String { let Body::List(d) = &r.core.torn[n].body else { panic!() }; words(d.view.tree()) }
+
+#[test]
+fn goes_along_to_the_other_app() {
+    let (mut r, agy, asked) = two();
+    r.press(Menu::Usage);
+    assert!(r.all().contains("Shop"));
+    r.tell(Event::App(1));
+    assert_eq!((r.menu(), r.desk.open, r.core.side.app, r.core.window), (None, None, App::Antigravity, None), "the menu was about the other app");
+    r.tell(Event::Window(Some(8)));
+    assert!(!r.core.shown().walk && r.core.shown().usage);
+    // A look at Claude's window that comes too late.
+    let late = Look { window: 7, title: "Holiday plan - Claude".into(), is_read: true, wide: 1500, names: vec!["Holiday plan".into()], ..Default::default() };
+    r.core.looked(late, &mut r.desk);
+    assert!(r.core.side.names.is_none());
+
+    r.press(Menu::Usage);
+    assert!(r.all().contains("Connect Antigravity") && !r.all().contains("Shop"), "{}", r.all());
+    r.core.list_action(ListAction::SetPlugin(true), &mut r.desk);
+    r.until("the answer", |r| r.all().contains("Not today"));
+    { let mut s = agy.lock().unwrap(); s.needs_plugin = false; s.chats = vec![Chat { app: App::Antigravity, id: "g".into(), title: "Fix the login".into(), project: Some("Bank".into()), folder: Some("/x".into()), tokens: 7, last_at: time::now(), ..Default::default() }]; }
+    r.read();
+    assert!(r.all().contains("Bank") && r.all().contains("Disconnect Antigravity") && !r.all().contains("Connect Antigravity |"), "{}", r.all());
+    r.core.list_action(ListAction::SetPlugin(false), &mut r.desk);
+    r.until("both asks", |_| asked.lock().unwrap().len() == 2);
+    assert_eq!(*asked.lock().unwrap(), [true, false]);
+    r.press(Menu::Usage);
+
+    // An own button: ready to paste, as it is not known which chat is open.
+    r.press(Menu::Mine);
+    r.act(menus::MenuAction::AddStarter(0));
+    r.press(Menu::Mine);
+    r.tell(Event::Shortcut(6));
+    assert_eq!((r.core.says.own.as_str(), r.desk.copied.is_empty()), ("Copied, paste it in", false));
+
+    r.tell(Event::App(0));
+    r.tell(Event::Window(Some(7)));
+    r.look("Holiday plan");
+    assert_eq!((r.core.side.app, r.core.here().map(|c| c.id.as_str())), (App::Claude, Some("abc")), "all is there at once");
+    r.press(Menu::Usage);
+    assert!(r.all().contains("Shop") && !r.all().contains("Antigravity"));
+    r.tell(Event::App(5));
+    assert_eq!(r.core.side.app, App::Claude, "one that is not there changes nothing");
+}
+
+#[test]
+fn a_torn_list_goes_along() {
+    let (mut r, ..) = two();
+    r.press(Menu::Usage);
+    let (on, w) = (Place::Menu(id_of(Menu::Usage)), r.desk.picture.w);
+    for what in [Mouse::Move { x: w / 2, y: 6 }, Mouse::Down { x: w / 2, y: 6, button: Button::Left, at: 1 }, Mouse::Move { x: w / 2 + 40, y: 30 }] { r.tell(Event::Mouse { on, what }); }
+    assert!(list_words(&r, 0).contains("Shop"));
+    r.tell(Event::App(1));
+    assert!(r.core.torn.len() == 1 && r.core.side.lists.is_usage_torn && list_words(&r, 0).contains("Connect Antigravity"));
+    r.tell(Event::Window(Some(8)));
+    r.press(Menu::Usage);
+    r.tell(Event::App(0));
+    assert!(r.core.torn.is_empty() && !r.core.side.lists.is_usage_torn, "put away there is put away here");
+}
+
+#[test]
+fn claude_is_looked_after_from_the_other_app() {
+    let (mut r, ..) = two();
+    r.chats(|c| { c.can_take_own = true; c.can_take_prompts = true; });
+    r.read();
+    r.core.start_asking(time::MINUTE, &mut r.desk);
+    let is_asked = |r: &Rig| fs::read_dir(r.dir.join("home")).is_ok() && r.core.is_sending;
+    r.core.is_sending = false;
+    r.tell(Event::App(1));
+    r.tell(Event::Window(Some(8)));
+    r.core.schedules.all.iter_mut().for_each(|s| s.next = time::now() - 1);
+    // Read only now and then, as nobody sees it.
+    let at = |r: &Rig| r.core.others.iter().find(|s| s.app == App::Claude).unwrap().read_at;
+    let before = at(&r);
+    r.tell(Event::Timer(REFRESH));
+    assert_eq!(at(&r), before);
+    r.core.others[0].read_at -= 31_000;
+    r.tell(Event::Timer(REFRESH));
+    r.until("the report is asked for", is_asked);
+    assert_eq!(r.core.says.report, "Asking...");
+}
+
+#[test]
+fn setup_knows_where_the_plugin_is() {
+    let p = overlay_setup::Places { home: "/home/me".into(), ..Default::default() };
+    assert_eq!(p.antigravity_plugin(), overlay_antigravity::hook_folder(&p.home.join(".gemini")));
 }
 
 #[test]
@@ -822,7 +926,7 @@ fn a_list_is_dragged_off_and_stays() {
         let Body::List(d) = &r.core.torn[0].body else { panic!() };
         assert!(words(d.view.tree()).contains("Another name"), "it goes on showing what is new");
         r.press(Menu::Usage);
-        assert_eq!((r.core.torn.len(), r.desk.torn.len(), r.core.lists.is_usage_torn), (1, 1, false), "its button puts it away");
+        assert_eq!((r.core.torn.len(), r.desk.torn.len(), r.core.side.lists.is_usage_torn), (1, 1, false), "its button puts it away");
         r.press(Menu::Usage);
         assert_eq!(r.menu(), Some(Menu::Usage), "and then opens it as before");
         let away = id_of(Menu::Logistics) + TORN;
@@ -1076,7 +1180,7 @@ fn a_max_stops_the_chat_until_it_is_raised() {
         assert!(r.all().contains("Set a max") && !r.all().contains("No max"));
         let Some(Body::List(d)) = r.core.sheet.as_ref().map(|s| &s.body) else { panic!() };
         let fold = d.view.tree().unwrap().click("Set a max").unwrap();
-        r.core.lists.act(fold, &r.core.shot);
+        r.core.side.lists.act(fold, &r.core.side.shot);
         r.core.redraw_sheet();
         assert!(r.all().contains("used ~20%, 400k"), "{}", r.all());
         let id = id_of(Menu::Usage);
@@ -1092,40 +1196,40 @@ fn a_max_stops_the_chat_until_it_is_raised() {
         let (from, low, high) = (knob(&r, 0, 0), knob(&r, 0, 5), knob(&r, 0, 40));
         down(&mut r, from);
         go(&mut r, Mouse::Move { x: low.0, y: low.1 });
-        assert!(r.all().contains("5%") && r.all().contains("as soon as you let go") && r.core.caps.all.is_empty() && !file.exists(), "{}", r.all());
+        assert!(r.all().contains("5%") && r.all().contains("as soon as you let go") && r.core.side.caps.all.is_empty() && !file.exists(), "{}", r.all());
         go(&mut r, Mouse::Move { x: high.0, y: high.1 });
         up(&mut r, high);
-        assert_eq!((r.core.caps.all[0].max, r.core.caps.stops.len(), file.exists(), r.menu()), (40, 0, false, Some(Menu::Usage)));
+        assert_eq!((r.core.side.caps.all[0].max, r.core.side.caps.stops.len(), file.exists(), r.menu()), (40, 0, false, Some(Menu::Usage)));
         assert!(r.all().contains("can't be stopped yet"), "nothing in this chat can stop it");
         // A click beside the knob brings it there.
         let low = knob(&r, 0, 10);
         down(&mut r, low); up(&mut r, low);
-        assert_eq!((told(&file), r.core.caps.all[0].max), (vec![("abc".into(), false)], 10));
+        assert_eq!((told(&file), r.core.side.caps.all[0].max), (vec![("abc".into(), false)], 10));
         assert!(r.all().contains("stopped until"), "{}", r.all());
         let none = knob(&r, 0, 0);
         down(&mut r, none); up(&mut r, none);
-        assert!(told(&file).is_empty() && r.core.caps.all.is_empty() && !r.all().contains("stopped until"));
+        assert!(told(&file).is_empty() && r.core.side.caps.all.is_empty() && !r.all().contains("stopped until"));
 
         // In tokens: typed for the project, and only set by Enter or the button.
         let p = at(&r, "max tokens", 1);
         let p = ((p.l + p.r) / 2, (p.t + p.b) / 2);
         down(&mut r, p); up(&mut r, p);
         for c in "300".chars() { r.tell(Event::Text { menu: id, text: c.into() }); }
-        assert!(r.core.caps.all.is_empty() && r.all().contains("Set") && r.all().contains("as soon as you set it"), "{}", r.all());
+        assert!(r.core.side.caps.all.is_empty() && r.all().contains("Set") && r.all().contains("as soon as you set it"), "{}", r.all());
         r.tell(Event::Text { menu: id, text: "kk".into() });
         r.tell(Event::Key { menu: id, key: Key::Enter, held: Held::default() });
-        assert!(r.core.caps.all.is_empty() && r.all().contains("Write it like"), "{}", r.all());
+        assert!(r.core.side.caps.all.is_empty() && r.all().contains("Write it like"), "{}", r.all());
         r.tell(Event::Key { menu: id, key: Key::Backspace, held: Held::default() });
         r.tell(Event::Key { menu: id, key: Key::Enter, held: Held::default() });
-        assert_eq!((r.core.caps.all[0].tokens, r.core.caps.all[0].is_project, told(&file)), (300_000, true, vec![("abc".into(), true)]));
+        assert_eq!((r.core.side.caps.all[0].tokens, r.core.side.caps.all[0].is_project, told(&file)), (300_000, true, vec![("abc".into(), true)]));
         assert!(r.all().contains("max 300k tokens") || r.all().contains("max of 300k tokens"), "{}", r.all());
         // Its knob taken and let go where it was leaves the tokens.
         let same = knob(&r, 1, 0);
         down(&mut r, same); up(&mut r, same);
-        assert_eq!(r.core.caps.all[0].tokens, 300_000);
+        assert_eq!(r.core.side.caps.all[0].tokens, 300_000);
         let half = knob(&r, 1, 50);
         down(&mut r, half); up(&mut r, half);
-        assert_eq!((r.core.caps.all.len(), r.core.caps.all[0].max, r.core.caps.all[0].tokens), (1, 50, 0), "one or the other");
+        assert_eq!((r.core.side.caps.all.len(), r.core.side.caps.all[0].max, r.core.side.caps.all[0].tokens), (1, 50, 0), "one or the other");
         assert!(told(&file).is_empty());
 
         // Torn off, it has the keyboard only while something is typed.
@@ -1141,7 +1245,7 @@ fn a_max_stops_the_chat_until_it_is_raised() {
         assert!(r.desk.is_typed);
         r.tell(Event::Text { menu: id + TORN, text: "2M".into() });
         r.tell(Event::Key { menu: id + TORN, key: Key::Enter, held: Held::default() });
-        assert!(!r.desk.is_typed && r.core.caps.all.iter().any(|c| c.tokens == 2_000_000 && !c.is_project));
+        assert!(!r.desk.is_typed && r.core.side.caps.all.iter().any(|c| c.tokens == 2_000_000 && !c.is_project));
     }
 }
 
@@ -1179,7 +1283,7 @@ fn cut_copy_and_paste_with_the_right_button() {
     // A list that was dragged off its button.
     r.press(Menu::Usage);
     let (fold, w) = { let Some(Body::List(d)) = r.core.sheet.as_ref().map(|s| &s.body) else { panic!() }; (d.view.tree().unwrap().click("Set a max").unwrap(), r.desk.picture.w) };
-    r.core.lists.act(fold, &r.core.shot);
+    r.core.side.lists.act(fold, &r.core.side.shot);
     r.core.redraw_sheet();
     let on = Place::Menu(id_of(Menu::Usage));
     go(&mut r, on, Mouse::Move { x: w / 2, y: 6 });
@@ -1198,5 +1302,5 @@ fn cut_copy_and_paste_with_the_right_button() {
     let at = view(&r, &|v| v.popup_word("Paste").unwrap());
     left(&mut r, on, at);
     r.tell(Event::Key { menu: id_of(Menu::Usage) + TORN, key: Key::Enter, held: Held::default() });
-    assert!(!r.desk.is_typed && r.core.caps.all.iter().any(|c| c.tokens == 2_000_000));
+    assert!(!r.desk.is_typed && r.core.side.caps.all.iter().any(|c| c.tokens == 2_000_000));
 }

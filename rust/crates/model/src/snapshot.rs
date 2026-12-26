@@ -86,6 +86,8 @@ pub struct Snapshot {
     pub week_cost: f64,
     /// Every chat the app has a record of, used lately or not. last_at is when it was last looked at.
     pub known: Vec<Chat>,
+    /// The app tells of its chats only through a plugin of the overlay, and that is not there yet.
+    pub needs_plugin: bool,
     shown: Option<Chat>,
 }
 

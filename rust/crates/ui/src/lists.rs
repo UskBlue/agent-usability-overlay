@@ -18,13 +18,15 @@ pub enum ListAction {
     TypeTokens(bool, String), SetTokens(bool),
     /// The most a chat or project may use. One without an amount takes it off.
     SetMax(Cap),
+    /// Puts the overlay's plugin in Antigravity, or takes it away.
+    SetPlugin(bool),
     /// Closes a list that was dragged off its button.
     PutAway,
 }
 
 /// What the person has folded out. Lives as long as the overlay.
 #[derive(Debug, Clone, Default)]
-pub struct Lists { pub unfolded: HashSet<String>, /** Rows more than at first. */ more_shared: usize, more_files: usize, pub caps: Vec<Cap>, pub stops: Vec<Stop>, pub(crate) sliding: Option<(bool, u8)>, /** By whether it is a project, and its id. */ pub(crate) typed: HashMap<(bool, String), String>, /** Dragged off their buttons. */ pub is_usage_torn: bool, pub is_logistics_torn: bool }
+pub struct Lists { pub unfolded: HashSet<String>, /** Rows more than at first. */ more_shared: usize, more_files: usize, pub caps: Vec<Cap>, pub stops: Vec<Stop>, pub(crate) sliding: Option<(bool, u8)>, /** By whether it is a project, and its id. */ pub(crate) typed: HashMap<(bool, String), String>, /** Dragged off their buttons. */ pub is_usage_torn: bool, pub is_logistics_torn: bool, /** Why the plugin could not be changed. */ pub plugin_words: String }
 impl Lists {
     /// Before the Logistics menu opens: it starts short.
     pub fn opened(&mut self) { self.more_shared = 0; self.more_files = 0; }
@@ -153,7 +155,15 @@ pub fn usage(shot: &Snapshot, lists: &Lists, theme: &Theme, clock: &Clock) -> El
     let is_claude = shot.app == App::Claude;
     let dim = |words: String| text(words, theme.dim, 11.0);
     let mut all = vec![];
-    if shot.limits.is_empty() { all.push(dim(if is_claude { "Limits show once a Code chat has replied" } else { "Limits show once a chat has replied" }.into())); }
+    if !is_claude { all.push(strong("Antigravity", theme.text, 13.0).margin(0.0, 0.0, 0.0, 4.0)); }
+    let trouble = (!lists.plugin_words.is_empty()).then(|| wrapped(lists.plugin_words.as_str(), AMBER).gap(8.0));
+    if shot.needs_plugin && !shot.is_reading {
+        all.push(wrapped("To show your chats here, the overlay adds a small plugin to Antigravity. It tells the overlay which chats you use and where they are saved on this PC. Nothing is sent anywhere. The overlay then also starts with Antigravity.", theme.dim));
+        all.push(go("Connect Antigravity", ListAction::SetPlugin(true)));
+        all.extend(trouble);
+        return panel(all, "Usage", lists.is_usage_torn, theme);
+    }
+    if shot.limits.is_empty() { all.push(if is_claude { dim("Limits show once a Code chat has replied".into()) } else { wrapped("Limits can't be shown: Google has no approved way yet for other apps to read them.", theme.dim) }); }
     else {
         // Claude has two; another app may have one for each kind of model.
         for (n, two) in shot.limits.chunks(2).take(if is_claude { 1 } else { 4 }).enumerate() {
@@ -167,7 +177,7 @@ pub fn usage(shot: &Snapshot, lists: &Lists, theme: &Theme, clock: &Clock) -> El
     all.push(line(theme).margin(0.0, 10.0, 0.0, 8.0));
     let mut head = vec![];
     if !shot.chats.is_empty() { columns(&mut head, ["Total", "24h", "5h", "5h limit"].map(|w| dim(w.into()))); }
-    head.push(dim(if shot.is_reading { "Reading your chats..." } else if !shot.chats.is_empty() { "Projects, tokens" } else if is_claude { "No Code chats in the last 24h" } else { "No chats in the last 24h" }.into()));
+    head.push(dim(if shot.is_reading { "Reading your chats..." } else if !shot.chats.is_empty() { "Projects, tokens" } else if is_claude { "No Code chats in the last 24h" } else { "No chats yet. They show here from your next message" }.into()));
     all.push(El::new(Kind::Dock(head)).margin(0.0, 0.0, 0.0, 3.0));
     let mut pc: Option<String> = None;
     let mut list = vec![];
@@ -187,7 +197,12 @@ pub fn usage(shot: &Snapshot, lists: &Lists, theme: &Theme, clock: &Clock) -> El
     if !shot.is_reading && !shot.limits.is_empty() { all.push(line(theme).margin(0.0, 9.0, 0.0, 5.0)); all.push(maxes(shot, lists, theme, clock)); }
     if !shot.chats.is_empty() && !shot.is_reading {
         // Claude's own usage page counts these too, so its total for a project is higher.
-        all.push(wrapped(if is_claude { "Code chats from the last 24h. Cloud chats are not included." } else { "Chats from the last 24h on this PC." }, theme.dim).gap(8.0));
+        all.push(wrapped(if is_claude { "Code chats from the last 24h. Cloud chats are not included." } else { "Chats from the last 24h on this PC, used since you connected Antigravity." }, theme.dim).gap(8.0));
+    }
+    if !is_claude && !shot.is_reading {
+        if shot.chats.is_empty() { all.push(wrapped("Nothing after a message? Close Antigravity and open it again.", theme.dim).gap(4.0)); }
+        all.push(row(vec![small("Disconnect Antigravity", BLUE, ListAction::SetPlugin(false))]).gap(6.0));
+        all.extend(trouble);
     }
     panel(all, "Usage", lists.is_usage_torn, theme)
 }

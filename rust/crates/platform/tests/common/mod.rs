@@ -28,7 +28,7 @@ pub fn main(name: &str, seconds: u32, checks: fn(&Stage)) {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--as-app") => return app(),
-        Some("--as-overlay") => return overlay(&args[1], &args[2], checks),
+        Some("--as-overlay") => return overlay(&args[1], &args[2], &args[3], checks),
         Some("--list") => return,
         _ => {}
     }
@@ -40,7 +40,7 @@ pub fn main(name: &str, seconds: u32, checks: fn(&Stage)) {
     let wide = text(&desk);
     let _desktop = unsafe { CreateDesktopW(PCWSTR(wide.as_ptr()), None, None, DESKTOP_CONTROL_FLAGS(0), 0x10000000, None).expect("no desktop") };
     let a = start(&fake.to_string_lossy(), "--as-app", &desk);
-    let o = start(&me().to_string_lossy(), &format!("--as-overlay {id} \"{}\"", said.display()), &desk);
+    let o = start(&me().to_string_lossy(), &format!("--as-overlay {id} \"{}\" {desk}", said.display()), &desk);
     let is_done = o.has_ended(seconds * 1000);
     if !is_done { o.stop(); }
     if !a.has_ended(0) { a.stop(); }
@@ -108,7 +108,7 @@ pub type Job = Box<dyn FnOnce(&mut dyn Desk) + Send>;
 /// What the pretend ui knows, and how it acts.
 #[derive(Default)]
 pub struct Ui { pub told: Vec<Event>, pub open: Option<MenuId>, pub opens: u32, pub last_turn: Option<Instant>, pub slow: Duration, pub clicks: Vec<(u32, Instant)> }
-pub struct Stage { pub app: HWND, pub parts: [HWND; 3], pub ui: Arc<Mutex<Ui>>, jobs: mpsc::Sender<Job>, waker: Waker, said: Mutex<fs::File>, pub thread: u32 }
+pub struct Stage { /** The program of a second app, and the desktop to start it on. */ pub other: (PathBuf, String), pub app: HWND, pub parts: [HWND; 3], pub ui: Arc<Mutex<Ui>>, jobs: mpsc::Sender<Job>, waker: Waker, said: Mutex<fs::File>, pub thread: u32 }
 
 pub const FULL: [i32; 3] = [260, 420, 110];
 pub const TIGHT: [i32; 3] = [170, 200, 80];
@@ -121,12 +121,14 @@ pub fn menu_picture() -> Pixels { Pixels::plain(300, 400, [40, 40, 40, 255]) }
 /// Chat at the left, and two icons left of Windows' own buttons.
 pub fn icons() -> Taken { Taken { spans: vec![Span::new(60, 120), Span::new(1274, 1306), Span::new(1318, 1350)], wide: 1500, middle: None } }
 
-fn overlay(id: &str, said: &str, checks: fn(&Stage)) {
+fn overlay(id: &str, said: &str, desk: &str, checks: fn(&Stage)) {
     let (jobs, todo) = mpsc::channel::<Job>();
     let ui = Arc::new(Mutex::new(Ui::default()));
     let mut target = Target::claude();
     target.program = app_name(id);
-    let mut options = Options::new(target);
+    let second = Target { program: app_name(&format!("{id}-two")), ..Target::antigravity() };
+    let other = (PathBuf::from(said).with_file_name(&second.program), desk.to_string());
+    let mut options = Options::new([target, second]);
     options.grace = Duration::from_secs(5);
     let (shared, said) = (ui.clone(), Mutex::new(fs::File::create(said).unwrap()));
     let thread = unsafe { GetCurrentThreadId() };
@@ -140,7 +142,7 @@ fn overlay(id: &str, said: &str, checks: fn(&Stage)) {
                 let all = top_windows();
                 let part = |title: &str| all.iter().find(|w| w.pid == mine && w.title == title).map_or(HWND::default(), |w| w.h);
                 let app = all.iter().find(|w| w.title == "Test - Claude").map_or(HWND::default(), |w| w.h);
-                let s = Stage { app, parts: [part("Claude usage"), part("Claude buttons"), part("Claude sync")], ui, jobs, waker, said, thread };
+                let s = Stage { other, app, parts: [part("Claude usage"), part("Claude buttons"), part("Claude sync")], ui, jobs, waker, said, thread };
                 s.say(is_there, "all three parts of the overlay show");
                 wait(1000); // The first looks at a new window may still differ.
                 if is_there { checks(&s); }

@@ -33,6 +33,8 @@ impl Places {
     pub fn old_links(&self) -> [PathBuf; 4] { [self.menu_link_before(), self.menu().join("Startup").join("Claude Usability Overlay for Antigravity.lnk"), self.menu().join("Usage button for Claude.lnk"), self.menu().join("Startup").join("Usage button for Claude.lnk")] }
     /// Claude Code's own folder.
     pub fn claude(&self) -> PathBuf { self.home.join(".claude") }
+    /// The overlay's plugin in Antigravity. The same folder as in overlay-antigravity.
+    pub fn antigravity_plugin(&self) -> PathBuf { self.home.join(".gemini").join("config").join("plugins").join("usability-overlay") }
     pub fn save_points(&self) -> PathBuf { self.home.join("Claude save points") }
 }
 

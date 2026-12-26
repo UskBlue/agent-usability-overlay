@@ -23,7 +23,7 @@ Done unless it says otherwise. The other menus (GalleryWalk, Continue with New, 
 - A button looks pressed while held. A click counts when it is let go on the same action.
 - A list at its end hands the wheel on to the panel around it.
 - A field is left on a click anywhere else.
-- For Antigravity "Code" is left out of three sentences, up to 8 limits show, and the note at the end is "Chats from the last 24h on this PC."
+- For Antigravity "Code" is left out of three sentences, up to 8 limits show, and the note at the end is that they are chats used since Antigravity was connected. Its Usage menu begins with the app's name, and has "Connect Antigravity" and "Disconnect Antigravity"
 
 ## Not done
 - No access for screen readers (UI Automation): the tree has the words and actions, but nobody tells them to Windows. WPF gave some of it by itself.
