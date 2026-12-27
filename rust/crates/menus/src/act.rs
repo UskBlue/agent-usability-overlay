@@ -52,8 +52,10 @@ pub enum MenuAction {
     AskReport,
     /// Asks the open chat again and again, as often as was picked.
     StartAsking,
-    /// By the chat's id.
+    /// By the chat's id, or the project's.
     StopAsking(String),
+    /// Takes the schedule of a project off the list, and does no more than that.
+    HideAsking(String),
     PutBack(String),
     MakeSave,
     SyncTab { is_pcs: bool },
@@ -99,7 +101,7 @@ impl MenuAction {
             A::Typed(slot, _) | A::Left(slot) => slot.menu(),
             A::Pick(Pick::Detail | Pick::Agents | Pick::Action, _) | A::StartNew => Menu::New,
             A::Pick(Pick::GitHub | Pick::Start, _) | A::StartProject | A::ResetPrompt => Menu::Project,
-            A::Pick(Pick::Report | Pick::Unit, _) | A::AskReport | A::StartAsking | A::StopAsking(_) => Menu::Report,
+            A::Pick(Pick::Report | Pick::Unit, _) | A::AskReport | A::StartAsking | A::StopAsking(_) | A::HideAsking(_) => Menu::Report,
             A::PutBack(_) | A::MakeSave => Menu::Saves,
             A::SyncTab { .. } | A::OpenIssues | A::Update | A::AutoSync | A::ChooseParts(_) | A::TakeAll(_) | A::SyncNow(_) | A::TurnPart(_) | A::TakeParts { .. } | A::CancelParts
                 | A::Tailscale | A::CopyCode | A::NewCode | A::Connect | A::RemovePc(_) => Menu::Sync,
@@ -135,6 +137,7 @@ pub enum Effect {
     /// Ask the open chat now, and then again each time this many milliseconds went by.
     StartAsking(overlay_model::time::Ms),
     StopAsking(String),
+    HideAsking(String),
     MakeSave,
     /// The save point's file. Check that it still belongs to the open chat.
     PutBack(String),
@@ -359,7 +362,8 @@ impl MenuState {
             A::StartProject => out.extend([E::Save, E::Project]),
             A::ResetPrompt => { c.project_prompt.clear(); self.done(&mut out); }
             A::AskReport => out.extend([E::Save, E::Report]),
-            A::StartAsking => { let every = c.every(); out.extend([E::Save, E::StartAsking(every)]); self.redraw(&mut out); }
+            A::StartAsking => { let every = c.every(facts.here.is_none()); out.extend([E::Save, E::StartAsking(every)]); self.redraw(&mut out); }
+            A::HideAsking(project) => { out.push(E::HideAsking(project)); self.redraw(&mut out); }
             A::StopAsking(chat) => { out.push(E::StopAsking(chat)); self.redraw(&mut out); }
             A::OpenPage { page, folder } => out.push(E::OpenPage { page, folder }),
             A::MakeSave => out.push(E::MakeSave),
