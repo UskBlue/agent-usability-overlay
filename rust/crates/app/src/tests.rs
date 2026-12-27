@@ -92,7 +92,8 @@ impl Rig {
         while let Some(e) = self.desk.out.pop_front() { self.core.on(e, &mut self.desk); }
     }
     fn look(&mut self, name: &str) { *self.title.borrow_mut() = format!("{name} - Claude"); let l = Look { window: 7, title: self.title.borrow().clone(), is_read: true, wide: 1500, names: vec![name.into()], ..Default::default() }; self.core.looked(l, &mut self.desk); self.tell(Event::Woken); }
-    fn read(&mut self) { self.core.side.shot.is_reading = true; self.tell(Event::Timer(REFRESH)); self.until("a read", |r| !r.core.side.shot.is_reading); }
+    /// A new read. One that is still going may have looked before the test changed something, so that one ends first.
+    fn read(&mut self) { self.until("the read before it", |r| !r.core.side.is_reading); self.core.side.shot.is_reading = true; self.tell(Event::Timer(REFRESH)); self.until("a read", |r| !r.core.side.shot.is_reading); }
     fn until(&mut self, what: &str, done: impl Fn(&Rig) -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
         while !done(self) { assert!(Instant::now() < end, "waited too long for {what}; says {:?}", self.core.says); thread::sleep(Duration::from_millis(3)); self.tell(Event::Woken); }
@@ -475,6 +476,45 @@ fn a_progress_report_in_a_project() {
         r.tick(4000);
     }
     assert!(request(&r).is_empty() && r.core.schedules.all.is_empty());
+}
+
+#[test]
+fn a_schedule_in_a_project() {
+    use overlay_titlebar::chat::Asked;
+    let mut r = rig();
+    r.look("My project");
+    let sent = |r: &Rig| std::mem::take(&mut r.asked.lock().unwrap().1);
+    let begin = |r: &mut Rig, end| { r.asked.lock().unwrap().0 = end; r.press(Menu::Report); r.choose("Ask every hour"); r.until("the answer", |r| !r.core.is_sending); r.tick(4000); };
+    // Not sure that it arrived anywhere: nothing on the list.
+    for end in [Asked::Elsewhere, Asked::Draft, Asked::Many] {
+        begin(&mut r, end);
+        assert!(r.core.schedules.projects.is_empty(), "{end:?}");
+        r.tell(Event::Key { menu: id_of(Menu::Report), key: Key::Escape, held: Held::default() });
+    }
+    sent(&r);
+    begin(&mut r, Asked::Sent);
+    assert_eq!(sent(&r), [(7, actions::reports::set_up("every hour", "Sorted", ""))], "30 minutes is too short there");
+    assert!(r.core.schedules.all.is_empty() && r.all().contains("My project") && r.all().contains("every hour, kept by Claude"), "{}", r.all());
+    assert_eq!(Schedules::new(&r.core.paths, time::now()).projects, r.core.schedules.projects, "kept");
+    // The overlay never types there by itself.
+    r.read();
+    assert!(!r.core.is_sending && sent(&r).is_empty());
+
+    // Stopping goes to that project only, and it stays on the list until Claude was told.
+    r.core.schedules.projects[0].project = "p2".into();
+    r.act(menus::MenuAction::StopAsking("p2".into()));
+    r.until("the answer", |r| !r.core.is_sending);
+    assert!(r.core.says.report == "Open that project first" && sent(&r).is_empty() && r.core.schedules.projects.len() == 1);
+    r.tick(4000);
+    r.core.schedules.projects[0].project = "p1".into();
+    for (end, left) in [(Asked::Draft, 1), (Asked::No, 1), (Asked::Sent, 0)] {
+        r.asked.lock().unwrap().0 = end;
+        r.act(menus::MenuAction::StopAsking("p1".into()));
+        r.until("the answer", |r| !r.core.is_sending);
+        assert_eq!((r.core.schedules.projects.len(), sent(&r)), (left, vec![(7, actions::reports::turn_off())]), "{end:?}");
+        r.tick(4000);
+    }
+    assert!(!r.all().contains("On a schedule"));
 }
 
 #[test]
