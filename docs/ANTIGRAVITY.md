@@ -10,6 +10,8 @@ The Antigravity app leaves a key on the PC (`csrfToken`, in `~/.gemini/antigravi
 
 ## What was decided
 
+**27 December 2026: nothing is connected until Google has answered.** Everything is ready, but **Connect Antigravity** should not be clicked before that. Until it is, the overlay reads none of Antigravity's files and does not ask its server. It only looks whether its own plugin is there, and reads the title bar of the window it sits on: where the buttons are, and the names of the open chat and project. Those stay in memory.
+
 **The key is off.** The code for it is still there and still tested, but the overlay never calls it.
 
 In its place the overlay uses hooks, which the terms name as an allowed way to add to Antigravity:
@@ -38,14 +40,19 @@ In its place the overlay uses hooks, which the terms name as an allowed way to a
 
 A question that can be sent as it is:
 
-> I use a small open-source overlay on my own PC that shows my Antigravity usage. It sends no prompts and nothing leaves the PC. Under section 6 of the Antigravity terms, on a personal plan:
-> 1. May it read my remaining quota from Antigravity's local server (RetrieveUserQuotaSummary), with the csrfToken that the app stores on my PC?
-> 2. May a plugin's hook tell it the transcriptPath, and may it read that transcript to count tokens?
-> 3. If not, is there a supported way to show my own quota in another app?
+> I'm on a personal plan. I use a small open-source overlay for Windows, a separate program on my own PC that sits on top of the Antigravity window and shows my own usage. It sends none of my Antigravity data off the PC. Is each of these allowed under section 6 of the Antigravity terms?
+> 1. **Chats:** a plugin of mine uses hooks (SessionStart, PreInvocation, Stop) to pass the conversationId, workspacePaths and transcriptPath to the overlay. The overlay then reads that transcript file to count tokens and list the files that were changed.
+> 2. **Limits:** the overlay asks Antigravity's local server on my PC for my remaining quota (RetrieveUserQuotaSummary), my chat titles and whether a chat is working, with the csrfToken that the app stores on my PC.
+> 3. **Prompts:** I click a button in the overlay, and a plugin of mine puts that one prompt, which I wrote, into the Antigravity chat I have open. Nothing is sent without my click.
+> 4. **Window:** the overlay reads Antigravity's title bar through Windows' accessibility functions, to keep clear of its buttons and to see the name of the open chat.
+>
+> For anything that isn't allowed: is there a supported way to do it?
+
+What each answer decides: 1 is the **Connect Antigravity** button, 2 is the key, 3 is not built yet, and 4 is what the overlay does as soon as it sits on Antigravity.
 
 ## To turn the key on later
 
-Only after a yes to the first question:
+Only after a yes to question 2:
 
 1. In `rust/crates/app/src/outside.rs`, `real`: add `.with_key().remember_in(folder.join("antigravity-limits.json"))` to the `AntigravityReader`.
 2. In `rust/crates/app/src/core.rs`, `caps`: show `saves` and `projects` for Antigravity too, as the open chat is then known.
