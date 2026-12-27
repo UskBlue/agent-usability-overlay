@@ -92,7 +92,8 @@ impl Rig {
         while let Some(e) = self.desk.out.pop_front() { self.core.on(e, &mut self.desk); }
     }
     fn look(&mut self, name: &str) { *self.title.borrow_mut() = format!("{name} - Claude"); let l = Look { window: 7, title: self.title.borrow().clone(), is_read: true, wide: 1500, names: vec![name.into()], ..Default::default() }; self.core.looked(l, &mut self.desk); self.tell(Event::Woken); }
-    fn read(&mut self) { self.core.side.shot.is_reading = true; self.tell(Event::Timer(REFRESH)); self.until("a read", |r| !r.core.side.shot.is_reading); }
+    /// A new read. One that is still going may have looked before the test changed something, so that one ends first.
+    fn read(&mut self) { self.until("the read before it", |r| !r.core.side.is_reading); self.core.side.shot.is_reading = true; self.tell(Event::Timer(REFRESH)); self.until("a read", |r| !r.core.side.shot.is_reading); }
     fn until(&mut self, what: &str, done: impl Fn(&Rig) -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
         while !done(self) { assert!(Instant::now() < end, "waited too long for {what}; says {:?}", self.core.says); thread::sleep(Duration::from_millis(3)); self.tell(Event::Woken); }
