@@ -52,7 +52,7 @@ fn walk(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     all.push(chips("Level", &LEVELS, &c.level, theme, Pick::Level));
     let help = c.help();
     all.push(dim(match (help.count.as_str(), c.level.as_str()) {
-        ("0", "Quick") => "Short ideas, uses the least of your limit.".to_string(),
+        ("0", "Quick") => "Short ideas, without looking around. Uses the least of your limit.".to_string(),
         ("0", "Deep") => "Looks at your project, and in many directions.".into(),
         ("0", _) => "Looks at your project first.".into(),
         (n, level) => format!("{n} {}helpers brainstorm. {}", if help.model == "Same" { String::new() } else { format!("{} ", help.model) }, if level == "Deep" && help.model == "Same" { "Uses the most of your limit." } else { "Uses more of your limit." }),
@@ -64,6 +64,7 @@ fn walk(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     all.push(pick("Style, pick as many as you like", styles.collect(), theme));
     if c.picked.is_empty() { all.push(dim(format!("Nothing picked, so {} surprises you", facts.app.name()), theme).gap(4.0)); }
     all.push(chips("Gallery look", &LOOKS, &c.look, theme, Pick::Look));
+    all.push(dim(match c.look.as_str() { "Minimal" => "No drawings or mixing. Uses the least of your limit.", "Slide show" => "One idea at a time, with drawings.", _ => "All ideas side by side, with drawings." }, theme).gap(4.0));
     let extras = [(SHORT_FIRST, c.is_short, "Only a name and one line first. Ideas you pick get the full story later. Uses less of your limit."), (PLAIN, c.is_plain, "Every card is written for someone who does not write code."), (COLORS, c.has_colors, "The gallery gets the colors of your project.")];
     all.push(pick("Extras", extras.iter().map(|(name, is_on, tip)| chip(name, *is_on, theme, A::Pick(Pick::Extra, (*name).into())).quick_tip(*tip)).collect(), theme));
     all.push(text_box(Slot::WalkExtra.name(), "Add to the prompt", &c.walk_extra, 58.0, theme, told()));

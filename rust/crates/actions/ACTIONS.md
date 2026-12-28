@@ -26,7 +26,7 @@ In the project's `gallery-walk` folder:
 
 | File | By | What |
 |---|---|---|
-| `<date>-<4 signs>/index.html` | overlay | `files/gallery.html` of this project with its settings filled in. Claude reads it, as it must before it publishes it, and leaves it as it is |
+| `<date>-<4 signs>/index.html` | overlay | `gallery::page` of the look that was picked, made from `files/gallery/source.html`, with its settings filled in. It has nothing of the other looks, and Minimal has no drawings, mixes or rounds of this or that, so it takes the fewest tokens. The other files in `files/gallery` are the same pages for a Claude project, which gets them from GitHub: make them anew after each change to the source, with `UPDATE_GALLERY=1 cargo test -p overlay-actions each_look`. Claude reads it, as it must before it publishes it, and leaves it as it is |
 | `<same>/ideas.json` | Claude | The ideas, best first. Its form is told at the top of the page. A page alone also works, with the ideas in its empty script |
 | `<same>/link.txt`, `built.txt` | Claude | The artifact's link; the numbers of ideas that are built |
 | `<same>/walk.md` | overlay | The words, when the walk starts in a new chat |

@@ -7,7 +7,7 @@ use std::{collections::HashMap, fs::File, io::{BufRead, BufReader}, path::{Path,
 
 /// What a walk was asked for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Ask { pub count: u32, /** quick, normal or deep. */ pub level: String, pub helpers: u32, /** With the ready-made page, for which Claude writes far less. */ pub is_ready_made: bool }
+pub struct Ask { pub count: u32, /** quick, normal or deep. */ pub level: String, pub helpers: u32, /** With the ready-made page, for which Claude writes far less. */ pub is_ready_made: bool, /** Without drawings, which are most of what Claude writes. */ pub is_light: bool }
 
 /// A walk that is over. `steps` are Claude's replies in it; the chat it was in is read again with each.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -31,7 +31,7 @@ fn ask_of(words: &str) -> Option<Ask> {
     let number = |after: &str| words.split(after).nth(1).map(|t| t.trim_start().bytes().take_while(u8::is_ascii_digit).take(4).fold(0, |n, b| n * 10 + (b - b'0') as u32));
     let count = number("GalleryWalk: brainstorm at least ").filter(|n| *n > 0)?;
     let level = words.split("- Level: ").nth(1)?.split('.').next()?.trim().to_string();
-    Some(Ask { count, level, helpers: number(". Start ").or_else(|| number(" Start ")).unwrap_or(0), is_ready_made: words.contains("ready-made") })
+    Some(Ask { count, level, helpers: number(". Start ").or_else(|| number(" Start ")).unwrap_or(0), is_ready_made: words.contains("ready-made"), is_light: words.contains("- Look: Minimal") })
 }
 
 fn stretches(path: &Path) -> Vec<Stretch> {
@@ -123,8 +123,9 @@ impl Found {
     /// `is_here`: it goes to the open chat, which is then read again with each reply.
     pub fn guess(&self, ask: &Ask, is_here: bool) -> Option<Guess> {
         let like = |rule: &dyn Fn(&Ask) -> bool| -> Vec<&Walk> { self.walks.iter().rev().filter(|w| w.ask.is_ready_made == ask.is_ready_made && rule(&w.ask)).take(5).collect() };
-        // The same level and helpers, or else at least both with helpers or both without.
-        let mut found = like(&|a| a.level == ask.level && a.helpers == ask.helpers);
+        // The same level, helpers and look, or else the same level and helpers, or at least both with helpers or both without.
+        let mut found = like(&|a| a.level == ask.level && a.helpers == ask.helpers && a.is_light == ask.is_light);
+        if found.is_empty() { found = like(&|a| a.level == ask.level && a.helpers == ask.helpers); }
         if found.is_empty() { found = like(&|a| (a.helpers > 0) == (ask.helpers > 0)); }
         if found.is_empty() { return None; }
         let (mut tokens, mut cost, mut minutes) = (vec![], vec![], vec![]);
@@ -166,7 +167,7 @@ mod tests {
         let mut w = Walks::default();
         let f = w.find(&home, Some(&dir.join("a.jsonl")), now);
         assert_eq!(f.walks.len(), 2, "{:?}", f.walks);
-        let ask = Ask { count: 20, level: "deep".into(), helpers: 4, is_ready_made: true };
+        let ask = Ask { count: 20, level: "deep".into(), helpers: 4, is_ready_made: true, is_light: false };
         let a = f.walks.iter().find(|w| w.ask == ask).unwrap();
         // 1200 and 1800 of its own replies, less the chat of 1000 read twice, and 150 of a helper.
         assert_eq!((a.steps, a.chat, a.own, a.ms), (2, 1000, 1150, 4 * MINUTE));
@@ -188,19 +189,26 @@ mod tests {
 
     #[test]
     fn guesses() {
-        let walk = |level: &str, helpers, count, own, is_ready_made| Walk { ask: Ask { count, level: level.into(), helpers, is_ready_made }, at: 0, ms: 4 * MINUTE, steps: 10, own, own_cost: own as f64, again: 200_000.0, chat: 1000 };
+        let walk = |level: &str, helpers, count, own, is_ready_made| Walk { ask: Ask { count, level: level.into(), helpers, is_ready_made, is_light: false }, at: 0, ms: 4 * MINUTE, steps: 10, own, own_cost: own as f64, again: 200_000.0, chat: 1000 };
         let f = Found { walks: vec![walk("normal", 0, 50, 9_000_000, false), walk("normal", 0, 50, 1000, true), walk("normal", 0, 50, 3000, true), walk("normal", 0, 50, 2000, true)], chat: Some(500) };
-        let ask = |level: &str, helpers, count| Ask { count, level: level.into(), helpers, is_ready_made: true };
+        let ask = |level: &str, helpers, count| Ask { count, level: level.into(), helpers, is_ready_made: true, is_light: false };
         assert_eq!(f.guess(&ask("normal", 0, 50), true), Some(Guess { tokens: 7000, cost: 3000.0, minutes: 4.0 }), "never from the old kind of page");
         assert_eq!(f.guess(&ask("quick", 0, 100), false), Some(Guess { tokens: 13_000, cost: 5000.0, minutes: 6.0 }));
         assert_eq!(f.guess(&ask("deep", 4, 50), true), None, "helpers were never used");
+        let mut light = walk("normal", 0, 50, 100, true);
+        light.ask.is_light = true;
+        let both = Found { walks: [f.walks.clone(), vec![light]].concat(), chat: None };
+        let of = |is_light| both.guess(&Ask { is_light, ..ask("normal", 0, 50) }, false).unwrap().tokens;
+        assert_eq!((of(true), of(false)), (10_100, 12_000), "by its own look");
+        assert_eq!(f.guess(&Ask { is_light: true, ..ask("normal", 0, 50) }, true).unwrap().tokens, 7000, "or by any look, while there is none like it");
         assert_eq!(Found::default().guess(&ask("normal", 0, 50), true), None);
     }
 
     #[test]
     fn words_of_a_walk() {
-        assert_eq!(ask_of(WORDS), Some(Ask { count: 20, level: "deep".into(), helpers: 4, is_ready_made: true }));
-        assert_eq!(ask_of("GalleryWalk: brainstorm at least 5 unique\n- Level: quick. Keep it short, without helpers.\n"), Some(Ask { count: 5, level: "quick".into(), helpers: 0, is_ready_made: false }));
+        assert_eq!(ask_of(WORDS), Some(Ask { count: 20, level: "deep".into(), helpers: 4, is_ready_made: true, is_light: false }));
+        assert_eq!(ask_of("GalleryWalk: brainstorm at least 5 unique\n- Level: quick. Keep it short, without helpers.\n"), Some(Ask { count: 5, level: "quick".into(), helpers: 0, is_ready_made: false, is_light: false }));
+        assert!(ask_of(&format!("{WORDS}\n- Look: Minimal, without drawings.")).unwrap().is_light);
         assert_eq!(ask_of("GalleryWalk: brainstorm ten more ideas"), None);
     }
 }

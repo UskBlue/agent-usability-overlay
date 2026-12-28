@@ -19,7 +19,7 @@ pub fn put_back(failed: usize) -> String { if failed == 0 { "Put back".into() } 
 // ---- GalleryWalk ----
 
 pub fn level_hint(level: &str) -> &'static str {
-    match level { "Deep" => "4 helpers brainstorm. Uses the most of your limit.", "Quick" => "Short ideas, uses the least of your limit.", _ => "Looks at your project first." }
+    match level { "Deep" => "4 helpers brainstorm. Uses the most of your limit.", "Quick" => "Short ideas, without looking around. Uses the least of your limit.", _ => "Looks at your project first." }
 }
 /// The tip of a style: its words, with a big letter first.
 pub fn style_tip(style: &str) -> String {

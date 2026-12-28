@@ -350,7 +350,7 @@ fn a_guess_before_the_walk() {
     r.tell(Event::Woken);
     assert!(!r.all().contains("About"), "nothing to go by");
     r.press(Menu::Walk);
-    let ask = Ask { count: 50, level: "normal".into(), helpers: 0, is_ready_made: true };
+    let ask = Ask { count: 50, level: "normal".into(), helpers: 0, is_ready_made: true, is_light: false };
     *r.walked.lock().unwrap() = Found { walks: vec![overlay_claude::walks::Walk { ask, at: 0, ms: 6 * time::MINUTE, steps: 10, own: 50_000, own_cost: 1e6, again: 0.0, chat: 20_000 }], chat: None };
     { let mut s = r.shot.lock().unwrap(); s.chats[0].window_cost = 4e6; }
     r.read();
@@ -1041,7 +1041,7 @@ fn a_gallery_walk_menu_that_was_dragged_off_works() {
     let tap = |r: &mut Rig, a: A| { let p = spot(r, Menu::Walk, &a); hit(r, on, p); };
 
     // The guess comes while it is off its button, and again for what is chosen.
-    let ask = Ask { count: 50, level: "normal".into(), helpers: 0, is_ready_made: true };
+    let ask = Ask { count: 50, level: "normal".into(), helpers: 0, is_ready_made: true, is_light: false };
     *r.walked.lock().unwrap() = Found { walks: vec![overlay_claude::walks::Walk { ask, at: 0, ms: 6 * time::MINUTE, steps: 10, own: 50_000, own_cost: 1e6, again: 0.0, chat: 20_000 }], chat: None };
     r.core.walked_for.1 = 0;
     r.read();
