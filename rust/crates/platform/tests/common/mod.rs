@@ -153,7 +153,8 @@ fn overlay(id: &str, said: &str, desk: &str, checks: fn(&Stage)) {
         move |event: Event, desk: &mut dyn Desk| {
             match &event {
                 Event::Start => { desk.set_taken(icons()); for (i, p) in Part::ALL.into_iter().enumerate() { desk.set_part(p, face(i)); } }
-                Event::Woken => while let Ok(job) = todo.try_recv() { job(desk); },
+                // One at a time, as each has a wake of its own: the parts are put in place after this, and the next job may only run after that.
+                Event::Woken => if let Ok(job) = todo.try_recv() { job(desk); },
                 Event::Mouse { on: Place::Part(part, _), what: Mouse::Up { x, y, button: Button::Left, at } } if button(*part).has(*x, *y) => {
                     let from = Instant::now();
                     shared.lock().unwrap().clicks.push((*at, from));
