@@ -20,7 +20,7 @@ fn busy_pill(is_busy: bool, pc: Option<&str>) -> El<()> {
     let mut s = Snapshot::default();
     s.chats.push(Chat { percent: Some(22), is_open: true, ..chat("a", "Made up") });
     s.chats.push(Chat { percent: Some(9), is_busy, pc: pc.map(Into::into), ..chat("b", "Made up too") });
-    pill(&s, &T, false)
+    pill(&s, &T, false, false)
 }
 fn lights<A>(e: &El<A>) -> usize { e.all().iter().filter(|e| matches!(e.kind, Kind::Shape(Shape::Glow { .. }))).count() }
 
@@ -44,7 +44,7 @@ fn glow() {
 #[test]
 fn pill_words() {
     let mut s = Snapshot::default();
-    let w = |s: &Snapshot| words(&pill::<()>(s, &T, false)).join("");
+    let w = |s: &Snapshot| words(&pill::<()>(s, &T, false, false)).join("");
     assert_eq!(w(&s), "Usage");
     s.chats.push(Chat { percent: Some(22), is_open: true, ..chat("a", "Made up") });
     assert_eq!(w(&s), "~22%");
@@ -60,7 +60,7 @@ fn the_ring_unwinds_once() {
     let mut s = Snapshot::default();
     s.limits.push(Limit { kind: "five_hour".into(), percent: 80.0, resets_at: Some(time::now() - 5000) });
     let mut v = View::new(1.0);
-    v.set(&t, pill::<()>(&s, &T, false), 0);
+    v.set(&t, pill::<()>(&s, &T, false, false), 0);
     let mut px = vec![0; (v.size().0 * v.size().1 * 4) as usize];
     v.draw(&t, &mut px, true, 0);
     let green = |px: &[u8]| px.chunks(4).filter(|p| p[1] > 150 && p[2] < 90).count();
@@ -70,7 +70,7 @@ fn the_ring_unwinds_once() {
     assert!(d.w() < 30, "only the ring is drawn again: {d:?}");
     let half = green(&px);
     // A click on it in the meantime does not start it anew.
-    v.set(&t, pill::<()>(&s, &T, true), 800);
+    v.set(&t, pill::<()>(&s, &T, true, false), 800);
     v.draw(&t, &mut px, false, 2700);
     assert!(full > half && half > green(&px) && green(&px) == 0, "{full} {half} {}", green(&px));
     assert_eq!((v.next(2800), v.draw(&t, &mut px, false, 2800)), (None, None), "and then it rests");
@@ -196,6 +196,28 @@ fn bar_rows() {
     assert!(b.row(Row::Right, false, &T).all().len() == 1 && b.row(Row::Middle, false, &T).all().len() == 1 && b.row(Row::Left, false, &T).click("nothing").is_none());
     b.open = Some(Menu::Settings);
     assert!(tips(&b, Row::Left).is_empty(), "no tip over an open menu");
+}
+
+#[test]
+fn icons_only() {
+    let mut b = Bar { is_icons: true, shot: sample::shot(NOW), own: vec![("Explain".into(), "\u{E82F}".into()), ("No sign".into(), String::new())], ..Default::default() };
+    let say = |b: &Bar, r: Row| words(&b.row(r, false, &T)).into_iter().filter(|w| w.chars().any(|c| c.is_ascii_alphanumeric())).collect::<Vec<_>>();
+    let tips = |b: &Bar, r: Row| b.row(r, false, &T).all().iter().filter_map(|e| e.tip.as_ref().map(|t| t.text.clone())).collect::<Vec<_>>();
+    assert_eq!(say(&b, Row::Middle), ["No sign"], "a button without an icon keeps its name, or nothing would be left of it");
+    assert_eq!((say(&b, Row::Right), say(&b, Row::Left)), (vec!["1".to_string()], vec![]), "how many chats wait stays");
+    // Every button can still be told apart by pointing at it.
+    let all = tips(&b, Row::Middle);
+    for (i, name) in ["GalleryWalk", "Continue with New. ", "Start a new project", "Progress. ", "Save point. ", "Explain", "No sign", "My overlay buttons"].into_iter().enumerate() { assert!(all[i].starts_with(name), "{name}: {all:?}"); }
+    assert_eq!(tips(&b, Row::Right), ["Logistics. 1 file changed by more than one chat", "Usage. 1 chat waits for you. Essay help"]);
+    b.says.save = "Saving...".into();
+    assert_eq!(say(&b, Row::Middle), ["Saving...", "No sign"], "how it goes still shows");
+    for c in &mut b.shot.chats { c.is_waiting = false; }
+    assert_eq!(say(&b, Row::Right), ["~22%"]);
+    b.shot = Snapshot::default();
+    assert!(say(&b, Row::Right).is_empty());
+    assert_eq!(tips(&b, Row::Right)[1], "Usage");
+    b.is_icons = false;
+    assert_eq!(say(&b, Row::Right), ["Logistics", "Usage"]);
 }
 
 /// Pressed again and again: each click does one thing, and nothing is drawn that did not change.

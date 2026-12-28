@@ -672,6 +672,26 @@ fn hidden_buttons() {
 }
 
 #[test]
+fn icons_only() {
+    let mut r = rig();
+    let wide = |r: &Rig| r.desk.faces.iter().map(|f| f.full.size.w).collect::<Vec<_>>();
+    let before = wide(&r);
+    r.press(Menu::Settings);
+    r.choose("Icons only");
+    let after = wide(&r);
+    assert!(after[0] < before[0] && after[1] < before[1] && after[2] == before[2], "{before:?} {after:?}");
+    assert!(actions::Choices::new(&r.core.paths.choices()).is_icons, "kept");
+    for menu in MENUS { r.press(menu); assert_eq!(r.menu(), Some(menu), "each button still opens its menu"); }
+    r.press(MENUS[MENUS.len() - 1]);
+    r.click(Part::Middle, "bar save", Button::Left);
+    r.until("the save", |r| r.core.says.save == "Saved");
+    assert!(r.desk.faces[1].full.size.w > after[1] && r.desk.faces[1].usual_width == Some(after[1]), "it says how it went, and the row keeps its place");
+    r.press(Menu::Settings);
+    r.choose("Icons only");
+    assert_eq!(wide(&r)[0], before[0], "the names are back");
+}
+
+#[test]
 fn right_click_and_the_end() {
     let mut r = rig();
     r.click(Part::Left, "bar dots", Button::Right);

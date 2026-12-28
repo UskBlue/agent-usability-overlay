@@ -411,6 +411,9 @@ fn settings(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     all.push(line(theme));
     if facts.caps.keys { all.push(wrapped("Hidden ones still work with their keys.", theme.dim).gap(9.0)); }
     if !c.hidden.is_empty() { all.push(go("Show all", A::ShowAll)); }
+    all.push(line(theme).gap(11.0));
+    let icons = column(vec![text("Icons only", theme.text, 12.0), dim("Point at a button to see its name", theme).gap(2.0)]);
+    all.push(clickable(ends(icons, switch(c.is_icons, theme, A::IconsOnly)), theme, "", A::IconsOnly).pad(7.0, 6.0, 7.0, 6.0).margin(-7.0, 2.0, -7.0, 0.0));
     menu(column(all), 270.0, theme)
 }
 

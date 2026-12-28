@@ -433,6 +433,19 @@ fn settings_show_and_hide() {
 }
 
 #[test]
+fn icons_only_is_a_switch() {
+    let (mut s, f) = (MenuState::default(), facts());
+    assert!(!s.choices.is_icons);
+    assert_eq!(press(Menu::Settings, &mut s, &f, "Icons only"), [E::Save, E::PartsChanged]);
+    assert!(s.choices.is_icons && s.choices.hidden.is_empty());
+    s.choices.hidden.push("Usage".into());
+    press(Menu::Settings, &mut s, &f, "Show all");
+    assert!(s.choices.is_icons, "that is for hidden buttons only");
+    press(Menu::Settings, &mut s, &f, "Icons only");
+    assert!(!s.choices.is_icons);
+}
+
+#[test]
 fn what_an_app_lacks_is_not_there() {
     let mut f = facts();
     f.app = App::Antigravity;

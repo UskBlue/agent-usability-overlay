@@ -76,6 +76,8 @@ pub enum MenuAction {
     RemovePc(u64),
     TurnShown(String),
     ShowAll,
+    /// The names on the buttons in the title bar, off or on.
+    IconsOnly,
     OwnTab { is_keys: bool },
     PressOwn(usize),
     Up(usize),
@@ -105,7 +107,7 @@ impl MenuAction {
             A::PutBack(_) | A::MakeSave => Menu::Saves,
             A::SyncTab { .. } | A::OpenIssues | A::Update | A::AutoSync | A::ChooseParts(_) | A::TakeAll(_) | A::SyncNow(_) | A::TurnPart(_) | A::TakeParts { .. } | A::CancelParts
                 | A::Tailscale | A::CopyCode | A::NewCode | A::Connect | A::RemovePc(_) => Menu::Sync,
-            A::TurnShown(_) | A::ShowAll => Menu::Settings,
+            A::TurnShown(_) | A::ShowAll | A::IconsOnly => Menu::Settings,
             A::OwnTab { .. } | A::PressOwn(_) | A::Up(_) | A::Change(_) | A::AddStarter(_) | A::MakeOwn | A::OwnIcon(_) | A::SaveOwn | A::BackOwn | A::DeleteOwn | A::KeyTurned(..) | A::KeyPressed(..) => Menu::Mine,
             A::PutAway => return None,
             _ => Menu::Walk,
@@ -441,6 +443,7 @@ impl MenuState {
                 if let Some(at) = c.hidden.iter().position(|h| *h == part) { c.hidden.remove(at); } else { c.hidden.push(part); }
                 out.extend([E::Save, E::PartsChanged]);
             }
+            A::IconsOnly => { c.is_icons = !c.is_icons; out.extend([E::Save, E::PartsChanged]); }
             A::ShowAll => { c.hidden.clear(); out.extend([E::Save, E::PartsChanged]); }
             A::OwnTab { is_keys } => { self.is_on_keys = is_keys; self.stop_picking(&mut out); self.redraw(&mut out); }
             A::PressOwn(at) => out.push(E::Press(at)),
