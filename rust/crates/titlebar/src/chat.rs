@@ -31,6 +31,8 @@ pub fn ask(h: &dyn Chats, line: &str, only: Option<&str>) -> (Asked, String) {
     let Some(id) = home.as_deref().and_then(project_of).map(String::from) else { return (Asked::Elsewhere, String::new()) };
     (if only.is_some_and(|o| o != id) { Asked::Elsewhere } else { tell(h, line, home) }, id)
 }
+/// The id of the project on screen, without doing anything there.
+pub fn project(h: &dyn Hands) -> Option<String> { h.path().as_deref().and_then(project_of).map(Into::into) }
 fn tell(h: &dyn Chats, line: &str, home: Option<String>) -> Asked {
     let is_home = || h.path() == home;
     match h.boxes() { 0 => return Asked::No, 1 => {} _ => return Asked::Many }
@@ -113,6 +115,7 @@ mod tests {
 
     #[test]
     fn it_goes_to_the_right_project_only() {
+        assert_eq!((project(&app("")).as_deref(), project(&app("chat")), project(&app("page"))), (Some("a"), None, None));
         let a = app("");
         assert_eq!((ask(&a, LINE, Some("b")), a.writes.get()), ((Asked::Elsewhere, "a".to_string()), 0));
         assert_eq!(ask(&a, LINE, Some("a")).0, Asked::Sent);

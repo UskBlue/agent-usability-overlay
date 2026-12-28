@@ -297,6 +297,13 @@ pub struct Pcs {
     pub found: Vec<String>,
 }
 
+/// A project that has a way to its main chat without typing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Linked { pub project: String, pub name: String }
+/// The project that is being given one, and how far that is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Linking { pub name: String, pub is_asked: bool, pub has_url: bool, pub has_token: bool }
+
 /// What the app knows, read anew each time a menu is drawn.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Facts {
@@ -320,6 +327,8 @@ pub struct Facts {
     /// The names of what is left out of it; None when the person was not asked yet.
     pub left_out: Option<Vec<String>>,
     pub pcs: Pcs,
+    pub linked: Vec<Linked>,
+    pub linking: Option<Linking>,
     /// GitHub has a newer version of the overlay.
     pub has_new: bool,
     /// The version that is running.

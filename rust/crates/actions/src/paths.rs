@@ -7,7 +7,7 @@ use std::{collections::HashSet, fs::{self, File, OpenOptions}, io::{self, Read, 
 pub struct Paths {
     /// The person's own folder.
     pub home: PathBuf,
-    /// Where apps keep their settings. Not used in this crate.
+    /// Where apps keep their settings.
     pub app_data: PathBuf,
     /// Where choices.json and sync.json are: beside the program on Windows, as ever.
     pub data: PathBuf,
@@ -38,6 +38,8 @@ impl Paths {
     }
     pub fn choices(&self) -> PathBuf { self.data.join("choices.json") }
     pub fn walks(&self) -> PathBuf { self.data.join("walks.json") }
+    /// The encrypted tokens. Away from the program, which can lie in a folder that save points copy.
+    pub fn quiet(&self) -> PathBuf { self.app_data.join("Agent Usability Overlay").join("quiet.json") }
     pub fn reports(&self) -> PathBuf { self.data.join("reports.json") }
     pub fn todos(&self) -> PathBuf { self.data.join("todos.json") }
     pub fn caps(&self) -> PathBuf { self.data.join("caps.json") }

@@ -459,11 +459,15 @@ fn settings(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
 
 fn mine(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     let c = &state.choices;
-    let on_keys = facts.caps.keys && (state.is_on_keys || !facts.caps.own);
+    // Only Claude has projects.
+    let on_quiet = state.is_on_quiet && facts.caps.project;
+    let on_keys = !on_quiet && facts.caps.keys && (state.is_on_keys || !facts.caps.own);
     let mut tabs = vec![];
-    if facts.caps.own { tabs.push(tab("My overlay buttons", !on_keys, theme, A::OwnTab { is_keys: false })); }
+    if facts.caps.own { tabs.push(tab("My overlay buttons", !on_keys && !on_quiet, theme, A::OwnTab { is_keys: false })); }
     if facts.caps.keys { tabs.push(tab("Keys", on_keys, theme, A::OwnTab { is_keys: true })); }
+    if facts.caps.project { tabs.push(tab("Projects", on_quiet, theme, A::QuietTab)); }
     let mut all = vec![row(tabs)];
+    if on_quiet { all.push(quiet(state, facts, theme)); return menu(column(all), 340.0, theme); }
     if on_keys { all.push(key_list(c, facts, theme)); return menu(column(all), 340.0, theme); }
     if let Some(e) = &state.editing { all.extend(edit(e, theme)); return menu(column(all), 340.0, theme); }
 
@@ -484,6 +488,41 @@ fn mine(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     if c.own.len() < MOST_OWN { all.push(go("Make an overlay button", A::MakeOwn)); }
     all.push(centered(facts.here.as_ref().map_or(format!("Open {} to use them", facts.a_chat()), |h| format!("Sends to: {}", h.title)), theme));
     menu(column(all), 340.0, theme)
+}
+
+/// Sending to a project's main chat without typing in it.
+fn quiet(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
+    let mut all = vec![
+        strong("Send quietly to a project", theme.text, 12.0),
+        wrapped("The overlay buttons reach the project's main chat without typing in it, also when it isn't on screen. Claude gets it as passed on by your overlay, not as your own message, and each send uses a bit more of your limit.", theme.dim).gap(3.0),
+    ];
+    if let Some(l) = &facts.linking {
+        let step = |n: &str, words: &str| wrapped(format!("{n}. {words}"), theme.text).gap(10.0);
+        let mark = |name: &str, is: bool| row(vec![sign(if is { "\u{E8FB}" } else { "\u{E739}" }, if is { GREEN } else { theme.dim }, 11.0), text(format!("{name}{}", if is { ", got it" } else { ", waiting for you to copy it" }), if is { theme.text } else { theme.dim }, 11.0).margin(7.0, 0.0, 0.0, 0.0)]).gap(4.0);
+        all.push(strong(format!("Setting up: {}", l.name), theme.text, 12.0).gap(11.0));
+        all.push(step("1", "Claude makes a scheduled task for it. Keep the project's main chat open for this."));
+        all.push(if l.is_asked { dim("Asked. Wait until Claude says it's there.", theme).gap(4.0) } else { go("Ask Claude to make it", A::AskTask).gap(6.0) });
+        all.push(step("2", "On Claude's page, open that task and press Edit. Press + at Trigger and pick API."));
+        all.push(small("Open the page", BLUE, A::OpenTasks).across(Align::Start).margin(-6.0, 2.0, 0.0, 0.0));
+        all.push(step("3", "Copy the Fire URL there. Then press Generate token and copy that. The overlay picks up both by itself."));
+        all.push(mark("Fire URL", l.has_url));
+        all.push(mark("Token", l.has_token));
+        all.push(line_box((Slot::Fire.name(), state.fire_turn), "If it doesn't, paste them here", "", 2000, theme, told()));
+        all.push(wrapped("Only while this is open, for 30 minutes at most, the overlay looks at what you copy, and takes only these two. Never paste the token in a chat.", theme.dim).gap(8.0));
+        if !state.quiet_words.is_empty() { all.push(wrapped(&state.quiet_words, theme.text).gap(8.0)); }
+        all.push(small("Cancel", theme.dim, A::StopLinking).across(Align::Middle).gap(7.0));
+        return column(all).gap(8.0);
+    }
+    let list: Vec<E> = facts.linked.iter().map(|l| {
+        let is_asked = state.asked == Some(Asked::Unlink(l.project.clone()));
+        let right = row(vec![small("Send a test", BLUE, A::TryLink(l.project.clone())), small(if is_asked { "Sure? Click again" } else { "Remove" }, if is_asked { RED } else { theme.dim }, A::Unlink(l.project.clone()))]);
+        ends(text(&l.name, theme.text, 12.0), right).gap(4.0)
+    }).collect();
+    if !list.is_empty() { all.push(line(theme).gap(11.0)); all.push(scroll("linked", column(list), 170.0).gap(5.0)); }
+    if !state.quiet_words.is_empty() { all.push(wrapped(&state.quiet_words, theme.text).gap(8.0)); }
+    all.push(go("Set up the project on screen", A::LinkProject));
+    all.push(wrapped("Without this, or when it fails, the buttons type in the chat as before.", theme.dim).gap(7.0));
+    column(all).gap(8.0)
 }
 
 fn edit(e: &Editing, theme: &Theme) -> Vec<E> {

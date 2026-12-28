@@ -34,6 +34,8 @@ fn menus(theme: &Theme) -> Vec<El<MenuAction>> {
         see(Menu::Mine, with(&|_| {}), &facts),
         see(Menu::Mine, with(&|s| s.choices.own = vec![own("Explain", 1, "x"), own("Test it", 2, "x")]), &facts),
         see(Menu::Mine, with(&|s| s.is_on_keys = true), &facts),
+        see(Menu::Mine, with(&|s| s.is_on_quiet = true), &facts),
+        see(Menu::Mine, with(&|s| s.is_on_quiet = true), &Facts { linking: Some(Linking { name: "Web shop".into(), is_asked: true, has_url: true, ..Default::default() }), linked: vec![Linked { project: "a".into(), name: "Quiet test".into() }], ..facts.clone() }),
         see(Menu::Mine, with(&|s| s.editing = Some(Editing { draft: own("Explain", 1, "Explain what you just did"), ..Default::default() })), &facts),
         see(Menu::Settings, with(&|s| s.choices.hidden = vec!["Logistics".into()]), &facts),
         see(Menu::Saves, with(&|_| {}), &shop),
