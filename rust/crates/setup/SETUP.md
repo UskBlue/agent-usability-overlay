@@ -31,7 +31,7 @@ Without a tick nothing is taken away: that is what Uninstall is for.
 | Path | What |
 |---|---|
 | `%USERPROFILE%\UsageButton\app\ClaudeUsage.exe` | The program. The name of the C# version, so its task, link, `Sync` and one-at-a-time rule keep working |
-| beside it | `choices.json`, `sync.json`, `pcs.json`, `limits.json`, `history.json`, `linking-off`, `last-error.txt`, `starts.txt` |
+| beside it | `choices.json`, `caps.json`, `sync.json`, `pcs.json`, `limits.json`, `history.json`, `walks.json`, `reports.json`, `todos.json`, `linking-off`, `last-error.txt`, `starts.txt` |
 | `app\before-rust` | The C# version whole, with a copy of its settings (`pcs.json` holds the code of My PCs) |
 | `%USERPROFILE%\UsageButton\mod` | The mod and its marketplace |
 

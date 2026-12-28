@@ -17,8 +17,8 @@ pub const STARTS: &str = "starts.txt";
 /// The C# version and a copy of the settings, from before this one was put in its place.
 pub const BEFORE: &str = "before-rust";
 
-/// Choices, own buttons and hidden parts; links of projects; My PCs and their code; limits; history.
-pub const SETTINGS: [&str; 6] = ["choices.json", "caps.json", "sync.json", "pcs.json", "limits.json", "history.json"];
+/// Choices, own buttons and hidden parts; links of projects; My PCs and their code; limits; history; open gallery walks; schedules of progress reports; to-do lists.
+pub const SETTINGS: [&str; 9] = ["choices.json", "caps.json", "sync.json", "pcs.json", "limits.json", "history.json", "walks.json", "reports.json", "todos.json"];
 /// The folder with a small note of each Antigravity chat, from the overlay's plugin there.
 pub const NOTES: &str = "antigravity-chats";
 /// What it keeps for Antigravity.
