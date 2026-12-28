@@ -6,6 +6,7 @@ const isMinimal = LOOK === 'Minimal';
 const tab = name => all('.tabs button').find(b => b.textContent.startsWith(name)).click();
 const names = () => all('.order b').map(b => b.textContent);
 let copied = '';
+const leftToClaude = async () => { await el('send').onclick(); is('no order of its own', [copied.includes('"build":[{'), /"(at|go)":/.test(copied), !!el('sensible')], [true, false, false]) };
 Object.defineProperty(navigator, 'clipboard', { value: { writeText: async words => { copied = words } } });
 addEventListener('load', async () => {
   try {
@@ -31,7 +32,8 @@ addEventListener('load', async () => {
 
     if (isMinimal) {
       tab('Build order');
-      is('all that was chosen is there', names(), ['1. Third', '2. First', '3. Fifth']);
+      is('all that was chosen is there', names(), ['Third', 'First', 'Fifth']);
+      await leftToClaude();
       hit('up-e5');
       is('moved', names(), ['1. Third', '2. Fifth', '3. First']);
       type('note-3', 'said here');
@@ -40,7 +42,8 @@ addEventListener('load', async () => {
       return;
     }
     tab('Build order');
-    is('all that was chosen is there', names(), ['1. Third', '2. First', '3. Mix: Second + Fourth', '4. Fifth']);
+    is('all that was chosen is there', names(), ['Third', 'First', 'Mix: Second + Fourth', 'Fifth']);
+    await leftToClaude();
     is('its number too', all('.tabs button').find(b => b.textContent.startsWith('Build order')).textContent, 'Build order (4)');
     is('a comment on each', all('.order .say').map(b => b.value), ['', 'on the first', 'both', '']);
     is('the ends', [el('up-b3').disabled, el('down-b3').disabled, el('down-e5').disabled], [true, false, true]);
