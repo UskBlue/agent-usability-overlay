@@ -13,6 +13,7 @@ pub struct Fake {
     pub is_packaged: Cell<bool>,
     pub can_add_task: Cell<bool>,
     pub can_validate: Cell<bool>,
+    pub can_connect: Cell<bool>,
     /// Claude has a marketplace of this name already, so adding one fails.
     pub has_marketplace: Cell<bool>,
     pub running: RefCell<Vec<Program>>,
@@ -49,7 +50,7 @@ impl Fake {
     /// `root`: an empty temporary folder.
     pub fn new(root: &Path) -> Fake {
         for n in ["home", "local", "roaming"] { fs::create_dir_all(root.join(n)).unwrap(); }
-        Fake { root: root.into(), is_supported: Cell::new(true), is_packaged: Cell::new(true), can_add_task: Cell::new(true), can_validate: Cell::new(true), has_marketplace: Cell::new(false), running: Default::default(), tasks: Default::default(),
+        Fake { root: root.into(), is_supported: Cell::new(true), is_packaged: Cell::new(true), can_add_task: Cell::new(true), can_validate: Cell::new(true), can_connect: Cell::new(true), has_marketplace: Cell::new(false), running: Default::default(), tasks: Default::default(),
             next: Default::default(), ended: Default::default(), log: Default::default(), said: Default::default(), locked: Default::default(), turns: Default::default(), paused: Default::default(), ids: Cell::new(1000) }
     }
     pub fn runs(&self, path: &Path) -> u32 { self.ids.set(self.ids.get() + 1); self.running.borrow_mut().push(Program { id: self.ids.get(), path: path.into() }); self.ids.get() }
@@ -95,7 +96,8 @@ impl System for Fake {
         if let Then::Ends(code) = then { self.running.borrow_mut().retain(|p| p.id != id); self.ended.borrow_mut().insert(id, code); }
         Ok(id)
     }
-    fn run(&self, _: &Path, args: &[&str]) -> Ran {
+    fn run(&self, program: &Path, args: &[&str]) -> Ran {
+        if let ["--connect", app] = args { self.note(format!("connect {app} with {}", program.display())); return Ran { is_ok: self.can_connect.get() && program.is_file(), out: String::new() }; }
         self.note(format!("claude {}", args.join(" ")));
         let is_ok = match args { ["plugin", "validate", ..] => self.can_validate.get(), ["plugin", "marketplace", "add", ..] => !self.has_marketplace.get(), ["plugin", "marketplace", "remove", ..] => self.has_marketplace.replace(false), _ => true };
         let is_there = self.did(&format!("claude plugin install {}", crate::install::MOD));

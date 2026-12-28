@@ -50,6 +50,10 @@ A question that can be sent as it is:
 
 What each answer decides: 1 is the **Connect Antigravity** button, 2 is the key, 3 is not built yet, and 4 is what the overlay does as soon as it sits on Antigravity.
 
+## To let Install connect it
+
+Only after a yes to question 1: add `Ai::Antigravity` to `READY` in `rust/crates/setup/src/choose.rs`, and change the test `leaves_antigravity_alone_for_now` with it. It can then be ticked in the window of Install.
+
 ## To turn the key on later
 
 Only after a yes to question 2:

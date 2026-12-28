@@ -1,6 +1,6 @@
 //! Install, uninstall, going back and the rules of start and end, all on a made-up PC in a temporary folder.
 use overlay_model::time::{self, MINUTE};
-use overlay_setup::{back, dry::Dry, fake::{program, Fake, Then}, files::{self, *}, find, install, life::*, sample, system::Tone, task, uninstall, Options, System};
+use overlay_setup::{back, choose, dry::Dry, fake::{program, Fake, Then}, files::{self, *}, find, install, life::*, sample, system::Tone, task, uninstall, Ai, Options, System};
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, sync::atomic::{AtomicU32, Ordering}, time::Duration};
 
 /// An empty folder that goes away after the test. Its name has odd letters, as a user name can.
@@ -266,7 +266,7 @@ fn removes_only_its_own() {
     let (s, o) = pc(&t);
     let p = s.places();
     csharp(&s, &p.app(), true);
-    assert!(install(&s, &Options { antigravity: true, ..o.clone() }));
+    assert!(install(&s, &Options { apps: vec![Ai::Claude, Ai::Antigravity], ready: choose::ALL.into(), ..o.clone() }));
     for f in [LAST_ERROR, STARTS, OLD, FRESH, "choices.json.old", "pcs.json.new", "limits.json.new"] { put(&p.app().join(f), "x"); }
     let (asked, store) = (p.claude().join("usage-button"), p.claude().join("plugins/store"));
     put(&asked.join("request.json"), "x"); put(&asked.join("stops.json"), "x"); put(&store.join("usage-button-feed_1.json"), "x"); put(&store.join("other_1.json"), "x");
@@ -293,16 +293,56 @@ fn antigravity() {
     let t = Temp::new();
     let (s, o) = pc(&t);
     let p = s.places();
+    let o = Options { ready: vec![Ai::Claude, Ai::Antigravity], ..o };
     put(&p.local.join("Programs/antigravity/Antigravity.exe"), "x");
-    assert!(install(&s, &o) && !p.wait_link().exists() && s.words().contains("overlay-setup install --antigravity"), "only for those who ask");
+    assert!(install(&s, &o) && !p.wait_link().exists() && !s.did("connect ") && s.words().contains("run Install again and tick it"), "only for those who ask");
     fs::remove_dir_all(p.local.join("Claude-Data")).unwrap();
     assert!(!install(&s, &o), "without Claude Code only when asked for");
-    let o = Options { antigravity: true, ..o };
+    let o = Options { apps: vec![Ai::Claude, Ai::Antigravity], ..o };
     assert!(install(&s, &o) && text(&p.wait_link()).ends_with("--wait Antigravity") && s.words().contains("Windows does not write down when Antigravity starts."));
-    assert!(s.did("--wait Antigravity"));
+    assert!(s.did("--wait Antigravity") && s.did(&format!("connect Antigravity with {}", p.exe().display())) && s.words().contains("Antigravity is connected."));
     put(&s.root.join("path/claude.exe"), "x");
     s.log.borrow_mut().clear();
-    assert!(install(&s, &Options { antigravity: false, ..o }) && p.wait_link().is_file() && s.did("--wait Antigravity"), "stays on with the next install");
+    assert!(install(&s, &Options { apps: vec![Ai::Claude], ..o.clone() }) && p.wait_link().is_file() && s.did("--wait Antigravity") && !s.did("connect "), "stays on with the next install");
+
+    // Only Antigravity: Claude is left alone.
+    s.tasks.borrow_mut().clear(); s.log.borrow_mut().clear(); s.said.borrow_mut().clear();
+    let only = Options { apps: vec![Ai::Antigravity], ..o };
+    assert!(install(&s, &only) && s.did("connect ") && !s.did("claude ") && s.tasks.borrow().is_empty() && !s.words().contains("Claude"), "{}", s.words());
+    fs::remove_file(p.wait_link()).unwrap(); s.can_connect.set(false);
+    assert!(install(&s, &only) && s.words().contains("The plugin could not be added to Antigravity.") && !p.wait_link().exists());
+}
+
+/// Until Google has said yes, whatever is asked for.
+#[test]
+fn leaves_antigravity_alone_for_now() {
+    assert_eq!(choose::READY, [Ai::Claude]);
+    let t = Temp::new();
+    let (s, o) = pc(&t);
+    let p = s.places();
+    put(&p.local.join("Programs/antigravity/Antigravity.exe"), "x");
+    put(&p.home.join(".gemini/settings.json"), "mine");
+    assert!(!install(&s, &Options { apps: vec![Ai::Antigravity, Ai::ChatGpt], ..o.clone() }) && !p.target().exists() && s.words().contains("Google Antigravity: Not yet.") && s.words().contains("ChatGPT: Not yet."), "{}", s.words());
+    assert!(install(&s, &Options { apps: choose::ALL.into(), ..o }) && s.words().contains("Done."), "Claude still goes on");
+    assert!(!s.did("connect ") && !s.did("--wait") && !p.wait_link().exists() && everything(&p.home.join(".gemini")).len() == 1);
+}
+
+#[test]
+fn what_can_be_ticked() {
+    let t = Temp::new();
+    let (s, _) = pc(&t);
+    let p = s.places();
+    let look = |ready: &[Ai]| choose::rows(&p, ready).iter().map(|r| (r.ai, r.can, r.is_on)).collect::<Vec<_>>();
+    put(&p.local.join("Programs/antigravity/Antigravity.exe"), "x");
+    assert_eq!(look(choose::READY), [(Ai::Claude, true, true), (Ai::Antigravity, false, false), (Ai::ChatGpt, false, false)]);
+    assert!(choose::rows(&p, choose::READY)[1].words.contains("waiting for Google"));
+    assert_eq!(look(&choose::ALL), [(Ai::Claude, true, true), (Ai::Antigravity, true, false), (Ai::ChatGpt, false, false)]);
+    put(&p.antigravity_plugin().join("hooks.json"), "{}");
+    assert_eq!(look(&choose::ALL)[1], (Ai::Antigravity, true, true), "connected before");
+    fs::remove_dir_all(&p.local).unwrap();
+    assert!(look(&choose::ALL).iter().all(|r| !r.1 && !r.2), "nothing on this PC");
+    assert_eq!(choose::list("claude, ChatGPT,antigravity"), Some(vec![Ai::Claude, Ai::ChatGpt, Ai::Antigravity]));
+    assert_eq!((choose::list("claude,word"), choose::list("")), (None, None));
 }
 
 #[test]
@@ -332,7 +372,7 @@ fn dry_changes_nothing() {
     csharp(&s, &s.places().app(), false);
     let (all, tasks, running) = (everything(&t.0), s.tasks.borrow().clone(), s.running.borrow().clone());
     s.log.borrow_mut().clear();
-    assert!(install(&Dry(&s), &Options { antigravity: true, ..o }) && uninstall(&Dry(&s)));
+    assert!(install(&Dry(&s), &Options { apps: vec![Ai::Claude, Ai::Antigravity], ready: choose::ALL.into(), ..o }) && uninstall(&Dry(&s)));
     assert!(all == everything(&t.0) && tasks == *s.tasks.borrow() && running == *s.running.borrow());
     assert!(s.log.borrow().iter().all(|l| l.starts_with("looked for")), "{:?}", s.log.borrow());
     for what in ["would end ", "would write ", "would add the Windows task", "would run ", "would start ", "would rename "] { assert!(s.words().contains(what), "{what}"); }
