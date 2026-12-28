@@ -92,7 +92,8 @@ impl Rig {
         while let Some(e) = self.desk.out.pop_front() { self.core.on(e, &mut self.desk); }
     }
     fn look(&mut self, name: &str) { *self.title.borrow_mut() = format!("{name} - Claude"); let l = Look { window: 7, title: self.title.borrow().clone(), is_read: true, wide: 1500, names: vec![name.into()], ..Default::default() }; self.core.looked(l, &mut self.desk); self.tell(Event::Woken); }
-    fn read(&mut self) { self.core.side.shot.is_reading = true; self.tell(Event::Timer(REFRESH)); self.until("a read", |r| !r.core.side.shot.is_reading); }
+    /// One that began before still has the old chats, so it has to be over first.
+    fn read(&mut self) { self.until("the read before", |r| !r.core.side.is_reading); self.core.side.shot.is_reading = true; self.tell(Event::Timer(REFRESH)); self.until("a read", |r| !r.core.side.shot.is_reading); }
     fn until(&mut self, what: &str, done: impl Fn(&Rig) -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
         while !done(self) { assert!(Instant::now() < end, "waited too long for {what}; says {:?}", self.core.says); thread::sleep(Duration::from_millis(3)); self.tell(Event::Woken); }
@@ -292,7 +293,39 @@ fn a_walk_in_a_project() {
     r.asked.lock().unwrap().0 = Asked::Draft;
     picked(&mut r, &code, "abcdefgh2");
     r.until("the answer", |r| !r.core.is_sending);
-    assert!(r.core.says.walk == "Paste your picks" && r.desk.copied.starts_with("GalleryWalk: my picks"));
+    assert!(r.core.says.walk == "Empty the chat box" && r.desk.copied.starts_with("GalleryWalk: my picks"));
+    // The button tells what they wait for, for as long as it lasts, and they go once nothing is in the way.
+    let again = |r: &mut Rig, end: Asked| { r.asked.lock().unwrap().0 = end; sent(r); r.tick(2000); r.until("the next try", |r| !r.core.is_sending); };
+    again(&mut r, Asked::Many);
+    assert_eq!(r.core.says.walk, "Close the other chat");
+    again(&mut r, Asked::Elsewhere);
+    assert_eq!(r.core.says.walk, "Open the project's chat");
+    r.tick(4000);
+    r.until("a try", |r| !r.core.is_sending);
+    assert_eq!(r.core.says.walk, "Open the project's chat");
+    again(&mut r, Asked::Sent);
+    assert!(r.core.says.walk == "Picks sent" && r.core.waiting.is_none() && sent(&mut r).len() == 1);
+    // Then it is over.
+    again(&mut r, Asked::Sent);
+    assert!(sent(&mut r).is_empty());
+
+    // Two presses while they wait: only the last picks go, and once.
+    r.asked.lock().unwrap().0 = Asked::Elsewhere;
+    for id in ["abcdefgh4", "abcdefgh5"] { picked(&mut r, &code, id); r.until("the answer", |r| !r.core.is_sending); }
+    again(&mut r, Asked::Sent);
+    r.tick(2000);
+    r.until("the rest", |r| !r.core.is_sending);
+    assert!(r.core.waiting.is_none() && sent(&mut r).len() == 1);
+
+    // A box that takes nothing is left alone after some tries, and the picks stay in the menu.
+    r.asked.lock().unwrap().0 = Asked::No;
+    r.tick(4000);
+    picked(&mut r, &code, "abcdefgh6");
+    r.until("the answer", |r| !r.core.is_sending);
+    for _ in 0..3 { assert_ne!(r.core.says.walk, "Paste your picks"); again(&mut r, Asked::No); }
+    assert!(r.core.says.walk == "Paste your picks" && r.core.waiting.is_some());
+    again(&mut r, Asked::No);
+    assert!(sent(&mut r).is_empty());
     r.asked.lock().unwrap().0 = Asked::Sent;
     r.press(Menu::Walk);
     r.choose("Send my picks");
@@ -304,7 +337,7 @@ fn a_walk_in_a_project() {
     r.core.walks.add_project("ABCDEFGHJKMNPQRSTUVW", "2026-12-25-a3f1", "p2", time::now());
     picked(&mut r, "ABCDEFGHJKMNPQRSTUVW", "abcdefgh3");
     r.until("no", |r| !r.core.is_sending);
-    assert!(r.core.says.walk == "Paste your picks" && r.core.waiting.is_some() && sent(&mut r).is_empty());
+    assert!(r.core.says.walk == "Open the project's chat" && r.core.waiting.is_some() && sent(&mut r).is_empty());
 }
 
 #[test]

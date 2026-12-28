@@ -169,19 +169,30 @@ impl Picks {
         all.into_iter().map(|s| (s.1, s.2)).collect()
     }
 
+    /// The person has set no order, so Claude chooses it. A page of version 28 always gives the parts.
+    fn is_free(&self) -> bool {
+        let places = || self.build.iter().chain(&self.explain).map(|p| (p.at, p.go)).chain(self.mix.iter().map(|m| (m.at, m.go)));
+        places().count() > 1 && places().all(|p| p == (0, 0))
+    }
+    fn listed(&self) -> String {
+        let (steps, is_free) = (self.steps(), self.is_free());
+        let goes = steps.iter().any(|p| p.0 > 1);
+        let (mut s, mut last) = (String::new(), 0);
+        for (i, (go, words)) in steps.iter().enumerate() {
+            if goes && *go != last { s += &format!("Part {go}:\n"); last = *go; }
+            s += &if is_free { format!("- {words}\n") } else { format!("{}. {words}\n", i + 1) };
+        }
+        s
+    }
+
     /// The words for the main chat of a project, where the person sees them being typed: only what they chose. What to do with it is told in the page's note.
     fn short(&self) -> String {
         let of = if self.title.is_empty() { String::new() } else { format!(" from \"{}\"", self.title.replace('"', "'")) };
         let mut s = match &self.more { Some(like) => format!("GalleryWalk: ten more ideas like {}{of}.\n", like.noted()), None => format!("GalleryWalk: my picks{of}.\n") };
         if self.more.is_some() { if !self.build.is_empty() { s += &format!("I picked: {}\n", list(&self.build)); } }
         else {
-            let steps = self.steps();
-            let goes = steps.iter().any(|p| p.0 > 1);
-            let mut last = 0;
-            for (i, (go, words)) in steps.iter().enumerate() {
-                if goes && *go != last { s += &format!("Part {go}:\n"); last = *go; }
-                s += &format!("{}. {words}\n", i + 1);
-            }
+            if self.is_free() { s += "Choose the best order yourself:\n"; }
+            s += &self.listed();
             if !self.notes.is_empty() { s += &format!("Comments: {}\n", self.notes.iter().map(Pick::noted).collect::<Vec<_>>().join("; ")); }
         }
         if !self.no.is_empty() { s += &format!("Not for me: {}\n", self.no.iter().map(Pick::noted).collect::<Vec<_>>().join("; ")); }
@@ -205,14 +216,10 @@ impl Picks {
         let mut s = format!("GalleryWalk: my picks. More on each idea is in {ideas}.\n");
         let steps = self.steps();
         if !steps.is_empty() {
-            if steps.len() > 1 { s += "\nDo these, in this order:\n"; } else { s += "\n"; }
-            let goes = steps.iter().any(|p| p.0 > 1);
-            let mut last = 0;
-            for (i, (go, words)) in steps.iter().enumerate() {
-                if goes && *go != last { s += &format!("Part {go}:\n"); last = *go; }
-                s += &format!("{}. {words}\n", i + 1);
-            }
-            if goes { s += "Do one part at a time: finish and test it, tell me in short, then go on with the next.\n"; }
+            s += if self.is_free() { "\nDo these, in the order you find best:\n" } else if steps.len() > 1 { "\nDo these, in this order:\n" } else { "\n" };
+            s += &self.listed();
+            if self.is_free() { s += "Finish and test each before the next.\n"; }
+            else if steps.iter().any(|p| p.0 > 1) { s += "Do one part at a time: finish and test it, tell me in short, then go on with the next.\n"; }
         }
         if !self.explain.is_empty() { s += &format!("\nTo explain one, put its longer story in \"details\" in {ideas}, by its number. {again}\n"); }
         if !self.notes.is_empty() { s += "\nComments on ideas I did not pick:\n"; for p in &self.notes { s += &format!("- {}\n", p.noted()); } }
@@ -259,6 +266,22 @@ mod tests {
         (d, r.id, w, p)
     }
     fn text(json: &str) -> String { format!("{START}{CODE}\n{json}") }
+
+    #[test]
+    fn without_an_own_order_claude_chooses() {
+        let (d, id, mut w, _) = walk("free");
+        let build = r#""title":"T","build":[{"n":1,"name":"One"},{"n":2,"name":"Two","note":"blue"}]"#;
+        let Got::Picks(k, p) = w.take(&text(&format!(r#"{{"id":"abcdefgh1",{build},"explain":[{{"n":3,"name":"Three"}}]}}"#)), 2000) else { panic!() };
+        let s = p.words(&k);
+        assert!(s.contains("\nDo these, in the order you find best:\n- Build 1, \"One\"\n- Build 2, \"Two\". My comment: blue\n- Explain 3, \"Three\" more, and don't build it yet\nFinish and test each before the next.\n") && !s.contains("this order"), "{s}");
+        w.add_project("PRJCTABCDEFGHJKMNPQR", &id, "p1", 2000);
+        let Got::Picks(k, p) = w.take(&format!("GalleryWalk picks PRJCTABCDEFGHJKMNPQR\n{{\"id\":\"abcdefgh2\",{build}}}"), 2000) else { panic!() };
+        assert_eq!(p.words(&k), "GalleryWalk: my picks from \"T\".\nChoose the best order yourself:\n- Build 1, \"One\"\n- Build 2, \"Two\". My comment: blue\n");
+        // With one thing to do there is no order.
+        let Got::Picks(k, p) = w.take(&text(r#"{"id":"abcdefgh3","title":"T","build":[{"n":1,"name":"One"}]}"#), 2000) else { panic!() };
+        assert!(p.words(&k).contains("\n1. Build 1, \"One\"\n") && !p.words(&k).contains("order"));
+        let _ = fs::remove_dir_all(d);
+    }
 
     #[test]
     fn good_picks() {

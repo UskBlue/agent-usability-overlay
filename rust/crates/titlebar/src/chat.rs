@@ -35,6 +35,8 @@ fn tell(h: &dyn Chats, line: &str, home: Option<String>) -> Asked {
     let is_home = || h.path() == home;
     match h.boxes() { 0 => return Asked::No, 1 => {} _ => return Asked::Many }
     let Some(now) = h.words(Part::Prompt) else { return Asked::No };
+    // The person pasted it there already: it is theirs to send, and must not come twice.
+    if same(&now, line) { return Asked::Left; }
     if !now.trim().is_empty() { return Asked::Draft; }
     let is_ours = || h.words(Part::Prompt).is_some_and(|w| same(&w, line));
     // Once only: what is in the box later can be the person's.
@@ -99,6 +101,14 @@ mod tests {
             assert!(a.time.get() < 15_000, "{breaks}: it gives up in time");
         }
         assert_eq!({ let a = app("draft"); ask(&a, LINE, None); a.writes.get() }, 0, "a draft is never touched");
+    }
+
+    #[test]
+    fn what_the_person_pasted_is_not_sent_again() {
+        let a = app("");
+        *a.text.borrow_mut() = format!("{LINE}\n");
+        assert_eq!((ask(&a, LINE, Some("a")).0, a.writes.get()), (Asked::Left, 0));
+        assert!(a.sent.borrow().is_empty());
     }
 
     #[test]

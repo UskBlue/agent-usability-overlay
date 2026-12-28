@@ -22,6 +22,16 @@ impl Post {
     fn send(&self, act: impl FnOnce(&mut Core, &mut dyn Desk) + Send + 'static) { if self.to.send(Box::new(act)).is_ok() { self.waker.wake(); } }
 }
 
+/// Picks for a project's main chat are tried again this often, in ms, for half an hour. Then they stay in the menu.
+const TRY_AGAIN: u64 = 2000;
+const MOST_TRIES: u32 = 900;
+const MOST_FAILS: u32 = 3;
+/// What they can wait for: another page is open, the box has something in it, or a second chat shows.
+const WAITS_FOR: [&str; 3] = ["Open the project's chat", "Empty the chat box", "Close the other chat"];
+const PASTE: &str = "Paste your picks";
+#[derive(Clone, Copy)]
+struct Tries { turn: u32, left: u32, fails: u32 }
+
 /// The buttons that say how it goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Says { Walk, New, Save, Own, Sync, Project, Report }
@@ -90,7 +100,7 @@ pub struct Core {
     window: Option<u64>,
     choices: actions::Choices, state: MenuState, sync: Arc<GitSync>, courier: Courier,
     /** What earlier walks took, and for which chat and when that was read. */ walked: Found, walked_for: (Option<PathBuf>, Ms), read_walked: Arc<dyn Fn(Option<PathBuf>) -> Found + Send + Sync>,
-    walks: Walks, /** Picks that no chat took yet: the walk they are from, and the words. */ waiting: Option<(picks::Walk, String)>, schedules: Schedules, todos: todo::Lists,
+    walks: Walks, /** Picks that no chat took yet: the walk they are from, and the words. */ waiting: Option<(picks::Walk, String)>, /** Goes up with each press, so that only the last one is still tried. */ picks_turn: u32, schedules: Schedules, todos: todo::Lists,
     says: ui::Says, turns: [u32; 7], is_sending: bool, is_quitting: bool, is_alone: bool, make_project: MakeProject, ask_project: AskProject, is_replaced: bool, has_new: bool, wants_pcs: bool,
 
     text: Text, theme: Theme, scale: f32, strips: [Strip; 3], is_bar_old: bool,
@@ -124,7 +134,7 @@ impl Core {
         let apps = o.readers.iter().map(|r| r.0).collect();
         let mut others: Vec<Side> = o.readers.into_iter().map(|(app, reader)| Side::new(app, reader, o.pcs.clone().filter(|_| app == App::Claude), actions::Caps::new(&paths, app), post.clone())).collect();
         Core {
-            side: others.remove(0), others, apps, plugin: o.plugin, torn: vec![], grab: None, courier: Courier::new(&paths), walked: Found::default(), walked_for: (None, 0), read_walked: o.walked, walks: Walks::new(&paths.walks()), waiting: None, schedules: Schedules::new(&paths, time::now()), todos: todo::Lists::new(&paths, time::now()), post, inbox, open: o.open, title: o.title, is_in_front: o.is_in_front, is_shift: o.is_shift, watch, download: o.download, published: o.published, update: o.update,
+            side: others.remove(0), others, apps, plugin: o.plugin, torn: vec![], grab: None, courier: Courier::new(&paths), walked: Found::default(), walked_for: (None, 0), read_walked: o.walked, walks: Walks::new(&paths.walks()), waiting: None, picks_turn: 0, schedules: Schedules::new(&paths, time::now()), todos: todo::Lists::new(&paths, time::now()), post, inbox, open: o.open, title: o.title, is_in_front: o.is_in_front, is_shift: o.is_shift, watch, download: o.download, published: o.published, update: o.update,
             can_update: o.can_update, bad_version: o.bad_version, hand_over: o.hand_over, stands: o.stands, pcs: o.pcs, is_updated: o.is_updated, tries: o.tries,
             window: None,
             state: MenuState { choices: to_menus(&choices), ..Default::default() }, choices, sync, paths,
@@ -716,7 +726,7 @@ impl Core {
                 Effect::Save => { from_menus(&self.state.choices, &mut self.choices); self.choices.save(); self.is_bar_old = true; }
                 Effect::Redraw | Effect::PartsChanged => { self.is_bar_old = true; self.redraw_menus(); }
                 Effect::MarkIdea { number, name, mark, folder } => { let _ = gallery::mark(&folder, &[(number as i32, name, mark)]); }
-                Effect::SendPicks => { self.close(Menu::Walk, desk); self.send_picks(0, desk); }
+                Effect::SendPicks => { self.close(Menu::Walk, desk); self.send_picks(desk); }
                 Effect::Walk => { self.close(Menu::Walk, desk); self.start_walk(desk); }
                 Effect::New => { self.close(Menu::New, desk); self.start_new(desk); }
                 Effect::Project => self.start_project(desk),
@@ -845,7 +855,7 @@ impl Core {
 
     fn start_walk(&mut self, desk: &mut dyn Desk) {
         // While it says something, a click has just been taken: a second one would start a second walk.
-        if !self.says.walk.is_empty() || self.is_sending { return; }
+        if !self.says.walk.is_empty() && !WAITS_FOR.contains(&self.says.walk.as_str()) || self.is_sending { return; }
         self.check_open();
         from_menus(&self.state.choices, &mut self.choices); // Also what is still being typed.
         let here = self.here().cloned();
@@ -907,44 +917,73 @@ impl Core {
             Got::Broken => self.say(Says::Walk, "Couldn't read the picks", true, desk),
             Got::Picks(walk, picks) => {
                 let words = picks.keep(&walk);
-                // In place of the text with the code: words that can be pasted, should the chat not take them.
-                let _ = desk.copy(&words);
                 self.waiting = Some((walk, words));
-                self.send_picks(0, desk);
+                // It also puts words that can be pasted in place of the text with the code.
+                self.send_picks(desk);
                 self.redraw_menus();
             }
         }
     }
     /// Sends the picks to the chat that the walk is from. While it can't take them they wait, and are ready to paste.
-    fn send_picks(&mut self, turn: u32, desk: &mut dyn Desk) {
-        if self.is_sending { if turn < 30 { self.after(1000, desk, move |c, d| c.send_picks(turn + 1, d)); } return; }
+    fn send_picks(&mut self, desk: &mut dyn Desk) {
+        let Some((_, words)) = &self.waiting else { return };
+        let _ = desk.copy(words);
+        // From here on an earlier wait is over, so nothing is sent twice.
+        self.picks_turn += 1;
+        self.try_picks(Tries { turn: self.picks_turn, left: MOST_TRIES, fails: 0 }, desk);
+    }
+    fn try_picks(&mut self, tries: Tries, desk: &mut dyn Desk) {
+        if tries.turn != self.picks_turn { return; }
         let Some((walk, words)) = self.waiting.clone() else { return };
-        if turn == 0 { let _ = desk.copy(&words); }
-        if !walk.project.is_empty() { self.picks_to_project(walk.project, words, desk); return; }
+        if self.is_sending { self.picks_later(tries, desk); return; }
+        if !walk.project.is_empty() { self.picks_to_project(walk.project, words, tries, desk); return; }
         let chat = self.claude().into_iter().flat_map(|s| &s.shot.chats).filter(|c| c.pc.is_none()).find(|c| if walk.chat.is_empty() { c.folder.as_deref() == Some(&walk.folder) && c.saved_at.as_deref().is_some_and(|s| picks::began(s, &walk.id)) } else { c.id == walk.chat });
         let chat = chat.map(|c| (c.id.clone(), c.can_take_prompts));
         if let Some((id, _)) = chat.as_ref().filter(|_| walk.chat.is_empty()) { self.walks.found(&walk.id, id); }
         let is_on_its_way = chat.is_some_and(|(id, can)| can && self.courier.send(&id, &words, Kind::Walk).is_ok());
-        if !is_on_its_way { self.say(Says::Walk, "Paste your picks", true, desk); return; }
+        if !is_on_its_way { self.say(Says::Walk, PASTE, true, desk); return; }
         self.say(Says::Walk, "Sending picks...", false, desk);
         self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| {
             // Others may have come in the meantime: those still wait.
             if is_sent && c.waiting.as_ref().is_some_and(|w| w.1 == words) { c.waiting = None; c.redraw_menus(); }
-            c.say(Says::Walk, if is_sent { "Picks sent" } else { "Paste your picks" }, true, d);
+            c.say(Says::Walk, if is_sent { "Picks sent" } else { PASTE }, true, d);
         }));
     }
-    /// To the main chat of the project that the walk is from, and only while that one is on screen.
-    fn picks_to_project(&mut self, project: String, words: String, desk: &mut dyn Desk) {
+    fn picks_later(&mut self, tries: Tries, desk: &mut dyn Desk) {
+        if tries.left == 0 { self.say(Says::Walk, PASTE, true, desk); return; }
+        self.after(TRY_AGAIN, desk, move |c, d| c.try_picks(Tries { left: tries.left - 1, ..tries }, d));
+    }
+    /// The button tells what the picks wait for, unless it has something else to say now.
+    fn picks_wait_for(&mut self, what: &str, tries: Tries, desk: &mut dyn Desk) {
+        let now = &self.says.walk;
+        if now != what && (now.is_empty() || now == "Sending picks..." || WAITS_FOR.contains(&now.as_str())) { self.say(Says::Walk, what, false, desk); }
+        self.picks_later(tries, desk);
+    }
+    /// To the main chat of the project that the walk is from. The person is mostly still at the gallery then, so the picks wait until that chat is on screen and can take them.
+    fn picks_to_project(&mut self, project: String, words: String, tries: Tries, desk: &mut dyn Desk) {
         let line = overlay_model::one_line(&words);
-        let Some(window) = self.window.filter(|_| self.side.app == App::Claude && line.len() <= MOST_LINE) else { self.say(Says::Walk, "Paste your picks", true, desk); return };
+        if line.len() > MOST_LINE { self.say(Says::Walk, PASTE, true, desk); return; }
+        let Some(window) = self.window.filter(|_| self.side.app == App::Claude) else { self.picks_wait_for(WAITS_FOR[0], tries, desk); return };
         self.is_sending = true;
-        self.say(Says::Walk, "Sending picks...", false, desk);
+        if tries.left == MOST_TRIES { self.say(Says::Walk, "Sending picks...", false, desk); }
         let ask = self.ask_project.clone();
         self.work(move || Ok(ask(window, &line, Some(&project)).0), move |c, d, done| {
             c.is_sending = false;
+            // Other picks came in the meantime, and are on their way themselves.
+            let is_old = tries.turn != c.picks_turn;
             // Left in the box they are in the chat's hands too: sending them again would give them twice.
             if matches!(done, Ok(Asked::Sent | Asked::Left)) && c.waiting.as_ref().is_some_and(|w| w.1 == words) { c.waiting = None; c.redraw_menus(); }
-            c.say(Says::Walk, match done { Ok(Asked::Sent) => "Picks sent", Ok(Asked::Left) => "Look in the chat box", _ => "Paste your picks" }, true, d);
+            match done {
+                Ok(Asked::Sent) => c.say(Says::Walk, "Picks sent", true, d),
+                Ok(Asked::Left) => c.say(Says::Walk, "Look in the chat box", true, d),
+                _ if is_old => {}
+                Ok(Asked::Elsewhere) => c.picks_wait_for(WAITS_FOR[0], tries, d),
+                Ok(Asked::Draft) => c.picks_wait_for(WAITS_FOR[1], tries, d),
+                Ok(Asked::Many) => c.picks_wait_for(WAITS_FOR[2], tries, d),
+                // The page can still be loading. But a box that keeps failing is not written in again and again.
+                Ok(Asked::No) if tries.fails < MOST_FAILS => c.picks_later(Tries { fails: tries.fails + 1, ..tries }, d),
+                _ => c.say(Says::Walk, PASTE, true, d),
+            }
         });
     }
     fn open_new(&mut self, on: Says, link: Result<String, Trouble>, desk: &mut dyn Desk) {

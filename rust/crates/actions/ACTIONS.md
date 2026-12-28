@@ -45,6 +45,7 @@ A page can't reach the overlay, only the clipboard. So its button copies `Galler
 - `desk.watch_copies(walks.is_open(now))`: only then is `Event::Copied` told. `desk.peek(START, MOST)` gives nothing that doesn't begin so.
 - `Walks::take(text, now)`: `Nothing` stays untouched and untold. `Picks` only with the code of a walk of the last 7 days, once for each press, in exactly the form of the page, with numbers that are in the walk.
 - `picks.keep(&walk)` makes the words anew from what was read, keeps them as `picks.md` and sets the marks. Copy them, so the code is off the clipboard and they can be pasted. Then send them to `walk.chat` as `Kind::Walk`; when that is "", to the chat that `began` with it.
+- A walk in a project: its main chat is written in only while it is on screen, alone and with an empty box, and the person is mostly still at the gallery. So the picks are tried again every 2 seconds for half an hour, and the button says what they wait for.
 - No chat took them: "Paste your picks", and `Facts::has_picks` shows "Send my picks" in the menu.
 
 ## Continue with New menu
