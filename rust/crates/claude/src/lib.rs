@@ -345,7 +345,7 @@ impl ClaudeReader {
             let (project, project_id) = place::of(app.map_or("", |a| &a.folder), Some(main));
             for f in parts.iter().flat_map(|p| &self.tallies[*p].files).filter(|f| f.at >= since) { add_file(&mut shot, &mut uses, &id, f); }
             shot.chats.push(Chat { folder: main.folder.clone(), saved_at: Some(file.path.clone()), app_id: app_id(app), last_at: sum.last_at, title: title.into(), tokens: sum.tokens, total_tokens: sum.total_tokens,
-                window_tokens: sum.window_tokens, window_cost: sum.window_cost, project: Some(project), project_id: Some(project_id), id, ..Default::default() });
+                window_tokens: sum.window_tokens, window_cost: sum.window_cost, said: main.said.clone(), project: Some(project), project_id: Some(project_id), id, ..Default::default() });
         }
 
         // A chat that is at work, or waits, before its first reply is saved.

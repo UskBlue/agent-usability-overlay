@@ -50,6 +50,13 @@ pub enum MenuAction {
     /// The usual prompt for new projects again.
     ResetPrompt,
     AskReport,
+    ReportTab { is_todo: bool },
+    /// Asks the open chat what is done, or for the whole list when `is_whole`.
+    AskTodo { is_whole: bool },
+    /// The person ticks a task off, or takes the tick away: by the chat's id and the task's number.
+    TurnTask(String, u32),
+    DropTodo(String),
+    NewOnly,
     /// Asks the open chat again and again, as often as was picked.
     StartAsking,
     /// By the chat's id, or the project's.
@@ -105,7 +112,7 @@ impl MenuAction {
             A::Typed(slot, _) | A::Left(slot) => slot.menu(),
             A::Pick(Pick::Detail | Pick::Agents | Pick::Action, _) | A::StartNew => Menu::New,
             A::Pick(Pick::GitHub | Pick::Start, _) | A::StartProject | A::ResetPrompt => Menu::Project,
-            A::Pick(Pick::Report | Pick::Unit, _) | A::AskReport | A::StartAsking | A::StopAsking(_) | A::HideAsking(_) => Menu::Report,
+            A::Pick(Pick::Report | Pick::Unit, _) | A::AskReport | A::ReportTab { .. } | A::AskTodo { .. } | A::TurnTask(..) | A::DropTodo(_) | A::NewOnly | A::StartAsking | A::StopAsking(_) | A::HideAsking(_) => Menu::Report,
             A::PutBack(_) | A::MakeSave => Menu::Saves,
             A::SyncTab { .. } | A::OpenIssues | A::Update | A::AutoSync | A::ChooseParts(_) | A::TakeAll(_) | A::SyncNow(_) | A::TurnPart(_) | A::TakeParts { .. } | A::CancelParts
                 | A::Tailscale | A::CopyCode | A::NewCode | A::Connect | A::RemovePc(_) => Menu::Sync,
@@ -138,6 +145,10 @@ pub enum Effect {
     Project,
     /// Close the menu and ask the open chat for a report.
     Report,
+    /// Ask the open chat about its to-do list. The menu stays open, to show the answer.
+    AskTodo { is_whole: bool },
+    TurnTask(String, u32),
+    DropTodo(String),
     /// Ask the open chat now, and then again each time this many milliseconds went by.
     StartAsking(overlay_model::time::Ms),
     StopAsking(String),
@@ -173,7 +184,7 @@ pub enum Effect {
 
 /// What was clicked once and needs a second click.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Asked { Save(String), Code, TakeAll }
+pub enum Asked { Save(String), Code, TakeAll, /** Taking the to-do list of this chat away. */ Todo(String) }
 
 /// A button being made or changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -195,6 +206,8 @@ pub struct MenuState {
     pub turning: Option<Menu>,
     pub is_on_past: bool,
     pub is_on_advanced: bool,
+    /// The page of the progress menu with the to-do list.
+    pub is_on_todo: bool,
     /// In the list of old ideas: what is looked for, the first word of the MARKS it shows ("" for all), and the one that is open.
     pub past_find: String,
     pub past_show: String,
@@ -251,7 +264,7 @@ impl MenuState {
         self.forget_boxes();
         match menu {
             Menu::Walk => { self.past_find.clear(); self.open_idea = None; }
-            Menu::Saves => self.asked = None,
+            Menu::Saves | Menu::Report => self.asked = None,
             Menu::Sync => { self.asked = None; self.is_on_pcs = false; }
             Menu::Mine if !self.has_draft() => self.editing = None,
             _ => {}
@@ -366,6 +379,14 @@ impl MenuState {
             A::StartProject => out.extend([E::Save, E::Project]),
             A::ResetPrompt => { c.project_prompt.clear(); self.done(&mut out); }
             A::AskReport => out.extend([E::Save, E::Report]),
+            A::ReportTab { is_todo } => { self.is_on_todo = is_todo; self.asked = None; self.redraw(&mut out); }
+            A::AskTodo { is_whole } => { self.asked = None; out.push(E::AskTodo { is_whole }); self.redraw(&mut out); }
+            A::TurnTask(chat, number) => { out.push(E::TurnTask(chat, number)); self.redraw(&mut out); }
+            A::DropTodo(chat) => {
+                if self.asked == Some(Asked::Todo(chat.clone())) { self.asked = None; out.push(E::DropTodo(chat)); } else { self.asked = Some(Asked::Todo(chat)); }
+                self.redraw(&mut out);
+            }
+            A::NewOnly => { c.is_new_only = !c.is_new_only; self.done(&mut out); }
             A::StartAsking => { let every = c.every(facts.here.is_none()); out.extend([E::Save, E::StartAsking(every)]); self.redraw(&mut out); }
             A::HideAsking(project) => { out.push(E::HideAsking(project)); self.redraw(&mut out); }
             A::StopAsking(chat) => { out.push(E::StopAsking(chat)); self.redraw(&mut out); }

@@ -623,7 +623,7 @@ fn a_schedule_in_a_project() {
     }
     sent(&r);
     begin(&mut r, Asked::Sent);
-    assert_eq!(sent(&r), [(7, actions::reports::set_up("every hour", "Sorted", ""))], "30 minutes is too short there");
+    assert_eq!(sent(&r), [(7, actions::reports::set_up("every hour", "Sorted", "", true))], "30 minutes is too short there");
     assert!(r.core.schedules.all.is_empty() && r.all().contains("My project") && r.all().contains("every hour, kept by Claude"), "{}", r.all());
     assert_eq!(Schedules::new(&r.core.paths, time::now()).projects, r.core.schedules.projects, "kept");
     // The overlay never types there by itself.
@@ -645,6 +645,49 @@ fn a_schedule_in_a_project() {
         r.tick(4000);
     }
     assert!(!r.all().contains("On a schedule"));
+}
+
+#[test]
+fn a_to_do_list_and_only_what_is_new() {
+    use overlay_model::todo::said;
+    let mut r = rig();
+    r.chats(|c| c.can_take_own = true);
+    r.read();
+    r.press(Menu::Report);
+    r.choose("To-do list");
+    r.choose("Make the list");
+    assert!(request(&r).contains("Make a to-do list") && r.core.says.report == "Sending...");
+    mod_answers(&mut r, true);
+    assert!(r.menu() == Some(Menu::Report) && r.all().contains("Claude was asked"), "{}", r.all());
+    // Claude's answer is read from the chat's file, and shows in the open menu.
+    let at = time::now();
+    r.chats(|c| { c.last_at = at; c.said = said("To-do:\n1. [ ] Door\n2. [ ] Lock").into_iter().map(|s| (at, s)).collect(); });
+    r.read();
+    assert!(r.all().contains("0 of 2 done") && r.all().contains("Door"), "{}", r.all());
+    r.tick(4000);
+    // The first one of a schedule asks only what changed.
+    r.choose("Report");
+    r.choose("Ask every 30 minutes");
+    assert!(request(&r).contains("Open: 1. Door; 2. Lock.") && !request(&r).contains("Give me a progress report"), "{}", request(&r));
+    mod_answers(&mut r, true);
+    r.tick(4000);
+    // Later Claude ticks one off at the end of its own reply: no need to ask.
+    let later = at + time::HOUR;
+    r.core.schedules.all[0].is_answering = false;
+    r.core.schedules.all[0].next = time::now() - 1;
+    r.chats(|c| { c.last_at = later; c.said.push((later, said("To-do done: 1").remove(0))); });
+    r.read();
+    assert!(!r.core.is_sending && r.core.schedules.all[0].next > time::now());
+    assert_eq!(r.core.todos.of("abc").unwrap().left(), 1);
+    // It did more, and said nothing of the list.
+    r.core.schedules.all[0].next = time::now() - 1;
+    r.chats(|c| c.last_at = later + 1);
+    r.read();
+    assert!(r.core.is_sending && request(&r).contains("Open: 2. Lock."), "{}", request(&r));
+    mod_answers(&mut r, true);
+    r.choose("To-do list (1)");
+    r.choose("Lock");
+    assert!(r.all().contains("2 of 2 done"));
 }
 
 #[test]

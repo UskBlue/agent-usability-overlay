@@ -39,6 +39,7 @@ impl Paths {
     pub fn choices(&self) -> PathBuf { self.data.join("choices.json") }
     pub fn walks(&self) -> PathBuf { self.data.join("walks.json") }
     pub fn reports(&self) -> PathBuf { self.data.join("reports.json") }
+    pub fn todos(&self) -> PathBuf { self.data.join("todos.json") }
     pub fn caps(&self) -> PathBuf { self.data.join("caps.json") }
     pub fn sync(&self) -> PathBuf { self.data.join("sync.json") }
 
