@@ -1250,6 +1250,16 @@ fn setup_knows_where_the_plugin_is() {
     assert_eq!(p.antigravity_plugin(), overlay_antigravity::hook_folder(&p.home.join(".gemini")));
 }
 
+/// Install takes along, and Uninstall removes, only the files that are on its list.
+#[test]
+fn setup_knows_every_file_of_the_overlay() {
+    let r = rig();
+    let p = &r.core.paths;
+    for file in [p.choices(), p.walks(), p.reports(), p.todos(), p.caps(), p.sync()] {
+        assert!(file.parent() == Some(&p.data) && overlay_setup::files::SETTINGS.iter().any(|s| file.ends_with(s)), "{}", file.display());
+    }
+}
+
 #[test]
 fn rests_when_nothing_happens() {
     let mut r = rig();
