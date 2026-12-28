@@ -41,7 +41,9 @@ impl Desk for Pretend {
 struct Told(Arc<Mutex<Snapshot>>);
 impl Provider for Told { fn app(&self) -> App { App::Claude } fn read(&mut self, _: &[serde_json::Value]) -> Snapshot { self.0.lock().unwrap().clone() } }
 
-struct Rig { /** How the next line to a project's main chat ends, and those sent. */ asked: Arc<Mutex<(overlay_titlebar::chat::Asked, Vec<(u64, String)>)>>, core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>>, /** How the next new project ends, and those that were asked for. */ made: Arc<Mutex<(overlay_titlebar::project::Made, Vec<(u64, overlay_titlebar::project::NewProject)>)>>, walked: Arc<Mutex<Found>> }
+/// What went quietly (task, token as it was kept, words), and how the next one ends.
+type Quietly = Arc<Mutex<(net::fire::Fired, Vec<(String, String)>)>>;
+struct Rig { quietly: Quietly, /** The project on screen, for those that only look. */ project: Arc<Mutex<Option<String>>>, /** How the next line to a project's main chat ends, and those sent. */ asked: Arc<Mutex<(overlay_titlebar::chat::Asked, Vec<(u64, String)>)>>, core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>>, /** How the next new project ends, and those that were asked for. */ made: Arc<Mutex<(overlay_titlebar::project::Made, Vec<(u64, overlay_titlebar::project::NewProject)>)>>, walked: Arc<Mutex<Found>> }
 impl Drop for Rig { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.dir); } }
 
 static N: AtomicU32 = AtomicU32::new(0);
@@ -68,7 +70,13 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
     let m = made.clone();
     let asked = Arc::new(Mutex::new((overlay_titlebar::chat::Asked::Sent, vec![])));
     let a = asked.clone();
+    let quietly: Quietly = Arc::new(Mutex::new((net::fire::Fired::Sent, vec![])));
+    let project = Arc::new(Mutex::new(Some("p1".to_string())));
+    let (q, p) = (quietly.clone(), project.clone());
+    let turned: fn(&[u8]) -> Option<Vec<u8>> = |b| Some(b.iter().map(|b| b ^ 0x5A).collect());
     let outside = Outside {
+        fire: Arc::new(move |task, token, words| { assert_eq!(token.bare(), TOKEN.as_bytes()); let mut q = q.lock().unwrap(); q.1.push((task.into(), words.into())); q.0 }),
+        project_here: Arc::new(move |_| p.lock().unwrap().clone()), vault: Vault { seal: turned, open: turned },
         // The project on screen is always "p1".
         ask_project: Arc::new(move |w, line, only| { let mut a = a.lock().unwrap(); if only.is_some_and(|o| o != "p1") { return (overlay_titlebar::chat::Asked::Elsewhere, "p1".into()); } a.1.push((w, line.to_string())); (a.0, if a.0 == overlay_titlebar::chat::Asked::Elsewhere { "" } else { "p1" }.into()) }),
         make_project: Arc::new(move |w, new| { let mut m = m.lock().unwrap(); m.1.push((w, new.clone())); m.0 }),
@@ -79,7 +87,7 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
         published: Arc::new(|| Ok("1".into())), update: Arc::new(move || u.lock().unwrap().clone()), can_update: true, bad_version: 0,
         hand_over: Box::new(move || { *b.borrow_mut() += 1; None }), stands: Box::new(|| ()), walked: { let w = walked.clone(); Arc::new(move |_| w.lock().unwrap().clone()) }, pcs: None, is_updated: false, tries: false,
     };
-    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update, made, walked, asked };
+    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update, made, walked, asked, quietly, project };
     r.tell(Event::Start);
     r.tell(Event::Window(Some(7)));
     r.look("Holiday plan");
@@ -305,6 +313,137 @@ fn a_walk_in_a_project() {
     picked(&mut r, "ABCDEFGHJKMNPQRSTUVW", "abcdefgh3");
     r.until("no", |r| !r.core.is_sending);
     assert!(r.core.says.walk == "Paste your picks" && r.core.waiting.is_some() && sent(&mut r).is_empty());
+}
+
+const TOKEN: &str = "sk-ant-oat01-made-up-for-a-test-only-0000";
+fn fire_url(n: u32) -> String { format!("https://api.anthropic.com/v1/claude_code/routines/trig_01MADEUPFORTEST{n}/fire") }
+fn copies(r: &mut Rig, text: &str) { r.desk.pasteboard = Some(text.into()); r.tell(Event::Copied); }
+fn quiet_menu(r: &mut Rig) { r.press(Menu::Mine); r.choose("Projects"); }
+/// Links the project on screen, as a person does it.
+fn link(r: &mut Rig, n: u32) {
+    quiet_menu(r);
+    r.choose("Set up the project on screen");
+    r.until("the project", |r| r.core.setup.is_some());
+    copies(r, &fire_url(n));
+    copies(r, TOKEN);
+    assert!(r.core.setup.is_none(), "{}", r.core.state.quiet_words);
+}
+
+#[test]
+fn a_project_is_linked_by_copying() {
+    use overlay_titlebar::chat::Asked;
+    let mut r = rig();
+    r.look("My project");
+    copies(&mut r, TOKEN);
+    assert!(!r.desk.is_watching && r.core.quiet.all().is_empty(), "nothing is looked at before");
+    quiet_menu(&mut r);
+    r.choose("Set up the project on screen");
+    r.until("the project", |r| r.core.setup.is_some());
+    assert!(r.desk.is_watching && r.all().contains("Setting up: My project"));
+
+    r.asked.lock().unwrap().0 = Asked::Draft;
+    r.choose("Ask Claude to make it");
+    r.until("no", |r| !r.core.is_sending);
+    assert!(r.all().contains("something in the chat box") && r.all().contains("Ask Claude to make it"));
+    r.asked.lock().unwrap().0 = Asked::Sent;
+    r.choose("Ask Claude to make it");
+    r.until("yes", |r| !r.core.is_sending);
+    let line = r.asked.lock().unwrap().1.pop().unwrap().1;
+    assert!(line.contains("Make one scheduled task") || line.contains("make one scheduled task") && !line.contains('\n'));
+    assert!(r.all().contains("Asked. Wait"));
+    r.choose("Open the page");
+    assert_eq!(r.opened.borrow().last().unwrap(), "https://claude.ai/code/routines");
+
+    // Only those two, in any order, and the token goes from the clipboard at once.
+    r.desk.copied = "mine".into();
+    copies(&mut r, "my password");
+    assert!(r.desk.copied == "mine" && r.all().contains("Token, waiting"));
+    copies(&mut r, TOKEN);
+    assert!(r.desk.copied.is_empty() && r.all().contains("Token, got it") && r.all().contains("Fire URL, waiting") && r.core.says.own == "Now the Fire URL");
+    copies(&mut r, &fire_url(1));
+    assert!(r.core.setup.is_none() && !r.desk.is_watching && r.core.says.own == "Project linked" && r.all().contains("My project is linked"));
+    let kept = fs::read_to_string(r.core.paths.quiet()).unwrap();
+    assert!(kept.contains("trig_01MADEUPFORTEST1") && !kept.contains(TOKEN));
+
+    r.choose("Send a test");
+    r.until("the test", |r| !r.core.is_sending);
+    assert_eq!(r.quietly.lock().unwrap().1, [("trig_01MADEUPFORTEST1".to_string(), actions::quiet::TRY.to_string())]);
+    assert!(r.all().contains("Claude took it"));
+
+    // The task of one project is never used for another.
+    *r.project.lock().unwrap() = Some("p2".into());
+    r.look("Another");
+    r.choose("Set up the project on screen");
+    r.until("the project", |r| r.core.setup.is_some());
+    copies(&mut r, &fire_url(1));
+    assert!(r.all().contains("That Fire URL is of the task of My project") && r.core.setup.as_ref().unwrap().task.is_none());
+    // Pasted in the box, both at once.
+    r.act(menus::MenuAction::Typed(menus::Slot::Fire, format!("{}\n{TOKEN}", fire_url(2))));
+    assert!(r.core.setup.is_none() && !r.all().contains(TOKEN));
+    assert_eq!(r.core.quiet.of("p2").map(|l| l.task.as_str()), Some("trig_01MADEUPFORTEST2"));
+    r.act(menus::MenuAction::Unlink("p2".into()));
+    r.choose("Sure? Click again");
+    assert!(r.core.quiet.of("p2").is_none() && r.core.quiet.of("p1").is_some());
+}
+
+#[test]
+fn a_setup_ends_by_itself() {
+    let mut r = rig();
+    quiet_menu(&mut r);
+    r.choose("Set up the project on screen");
+    assert!(r.all().contains("main chat first") && r.core.setup.is_none(), "a Code chat is on screen");
+    r.look("My project");
+    for ends in ["Cancel", ""] {
+        r.choose("Set up the project on screen");
+        r.until("the project", |r| r.core.setup.is_some());
+        copies(&mut r, TOKEN);
+        if ends.is_empty() { r.tick(SETUP_FOR as u64); } else { r.choose(ends); }
+        assert!(r.core.setup.is_none() && !r.desk.is_watching);
+    }
+    copies(&mut r, &fire_url(1));
+    assert!(r.core.quiet.all().is_empty());
+}
+
+#[test]
+fn a_linked_project_gets_words_quietly() {
+    use net::fire::Fired;
+    let mut r = rig();
+    r.look("My project");
+    link(&mut r, 1);
+    r.tell(Event::Key { menu: id_of(Menu::Mine), key: platform::Key::Escape, held: Default::default() });
+    let done = |r: &mut Rig| { r.until("the answer", |r| !r.core.is_sending); let all = (std::mem::take(&mut r.quietly.lock().unwrap().1), std::mem::take(&mut r.asked.lock().unwrap().1)); r.tick(5000); (all.0.len(), all.1.len(), all.0.first().map(|q| q.1.clone()).unwrap_or_default()) };
+    let ends = [(Fired::Sent, 0, "Sent to Claude"), (Fired::Unsure, 0, "Maybe sent, look there"), (Fired::NotNow, 1, "Sent to Claude"), (Fired::Refused, 1, "Sent to Claude")];
+    for (end, typed, says) in ends {
+        r.quietly.lock().unwrap().0 = end;
+        r.click(Part::Middle, "bar report", Button::Left);
+        r.until("the answer", |r| !r.core.is_sending);
+        assert_eq!(r.core.says.report, says, "{end:?}");
+        let (quiet, line, words) = done(&mut r);
+        assert_eq!((quiet, line), (1, typed), "{end:?}: typed only when it surely did not go");
+        assert!(!words.is_empty() && r.core.says.report.is_empty());
+    }
+    assert!(r.core.state.quiet_words.starts_with("Claude no longer takes the token for My project"));
+
+    r.quietly.lock().unwrap().0 = Fired::Sent;
+    r.click(Part::Middle, "bar walk", Button::Left);
+    let (quiet, line, words) = done(&mut r);
+    assert!((quiet, line) == (1, 0) && words.starts_with("GalleryWalk, 50 ideas") && r.desk.is_watching, "its picks are waited for");
+
+    // The person's own buttons, with their lines as they are; and never typed.
+    r.core.send_own("one\ntwo".into(), Says::Own, &mut r.desk);
+    assert_eq!(done(&mut r), (1, 0, "one\ntwo".into()));
+    r.quietly.lock().unwrap().0 = Fired::NotNow;
+    r.core.send_own("one\ntwo".into(), Says::Own, &mut r.desk);
+    r.until("the answer", |r| !r.core.is_sending);
+    assert_eq!(r.core.says.own, "Didn't go, try again");
+    assert_eq!(done(&mut r).1, 0);
+
+    // Another project, that was not linked.
+    *r.project.lock().unwrap() = Some("p2".into());
+    r.core.send_own("x".into(), Says::Own, &mut r.desk);
+    r.until("the answer", |r| !r.core.is_sending);
+    assert_eq!(r.core.says.own, "Open a Code chat first");
+    assert_eq!(done(&mut r).0, 0);
 }
 
 #[test]
