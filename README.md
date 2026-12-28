@@ -18,12 +18,14 @@ A small overlay in the title bar of the Claude app on Windows: see your usage pe
 | **GalleryWalk** | Asks Claude for a gallery of ideas about what you are working on. Choose how many, how thorough and which styles, or pick no style and be surprised. The overlay brings the gallery page in the look you pick, so Claude only writes the ideas. The Minimal look has no drawings and no mixing, and uses the least of your limit. In it you sort them, pick, mix two, ask for more detail, turn ideas down, comment on any idea, and drag all you chose into the order it should be done in. **Send my picks** puts them right in the chat. It also works in the main chat of a Claude project. Past ideas has every old idea, with a search and marks for picked, built and not for me; the next walk leans on those. After your first walk, the menu also guesses what the next one will take. |
 | **Continue with New** | Writes a `HANDOFF.md` from the open chat and opens a new chat that reads it. It can also have `AGENTS.md` and `CLAUDE.md` set up. |
 | **New project** | Makes a new project in the Claude app and starts its first chat. Your rules go into the project's context as "Project rules.md", and Claude is asked to save them as its instructions: each task in its own named thread, and each feature tested. Under the arrow you can give it a name, say what you want to make and whether it goes on GitHub, and change the prompt itself. **Reset** brings the default prompt back. It can also go to the open chat, or be copied. |
-| **Progress** | Asks the open chat for a progress report in plain words. Under the arrow, choose a ready-made structure, such as a checklist, a table or only what needs you. It can also ask again by itself, every so many minutes, hours or days. In the main chat of a Claude project it asks once, with one short line, and not while something is typed there. |
-| **Save point** | Saves a copy of the open chat's project. Put it back with a click if something goes wrong. |
-| **+** | Your own overlay buttons: a name, an icon and a prompt. The keyboard shortcuts are here too. |
+| **Progress** | Asks the open chat for a progress report in plain words. Under the arrow, choose a ready-made structure, such as a checklist, a table or only what needs you. It can also ask again by itself, every so many minutes, hours or days. The **To-do list** page keeps what has to be done in a chat: Claude writes the list once, and after that only names what is done. With **Tell only what's new** on, a schedule asks only that and not for a whole report. In the main chat of a Claude project it writes one short line, and not while something is typed there. For a schedule there, that line asks Claude to keep the schedule itself, so after that only the reports show. |
+| **Save point** | Saves a copy of the open chat's project. Put it back with a click if something goes wrong. The last 8 are kept. The newest is a whole zip, and older ones keep only what was different, so please don't delete single files in "Claude save points": older save points need the newer ones. |
+| **+** | Your own overlay buttons: a name, an icon and a prompt. The keyboard shortcuts are here too, and under **Projects** you can let the overlay buttons reach a Claude project's main chat without typing in it. |
 | **Sync** | Gets the latest version of the overlay with one click. A red dot means there is one. You can also paste the link of another public GitHub project under the arrow, to get its newest files into the open chat's folder. |
-| **Three dots** | Settings, next to Sync. Choose which overlay buttons show in the title bar. |
+| **Three dots** | Settings, next to Sync. Choose which overlay buttons show in the title bar. **Icons only** takes the names off them, for a short and calm title bar. Point at a button to see its name. |
 | **My PCs** | Under the Sync arrow. Shows the chats and tokens from all your PCs in one list. |
+
+Drag the buttons in the title bar to put them in any order, also from one group to another. Only the three dots stay where they are. **Back to the first order** is in the settings.
 
 The menu of every button can be moved: drag it by the small handle at its top and it stays open where you drop it, until you press its cross or its button. You can have several open at once. The overlay moves aside when Claude shows its own icons in the title bar.
 
@@ -36,7 +38,8 @@ You need 64-bit Windows 10 or 11 and the Claude desktop app, with at least one c
 1. Download [agent-usability-overlay.zip](https://github.com/UskBlue/agent-usability-overlay/releases/latest/download/agent-usability-overlay.zip).
 2. Right-click the zip and choose **Extract All**.
 3. Open the new folder, and the folder inside it, and double-click **Install**.
-4. Start a **new** Code chat. Your limits show after its first reply.
+4. Tick the AI apps you use and press **Install**. For now only Claude can be ticked: Antigravity waits for [an answer from Google](docs/ANTIGRAVITY.md), and there is no add-on for ChatGPT yet.
+5. Start a **new** Code chat. Your limits show after its first reply.
 
 Windows may warn about an unknown publisher, because the project is not signed. The code is all here to read first. If you trust it, choose **Run**, or **More info** and then **Run anyway**.
 
@@ -46,7 +49,7 @@ Install does not need administrator rights.
 
 The overlay starts when the Claude app starts and closes when it closes. Nothing runs while Claude is closed, unless you connected Antigravity. With both apps open there is still one overlay: it goes to the one you click on, and closes with the last of the two. Install adds a small Windows task for that, called "Claude Usability Overlay". Closing only the window can leave Claude itself running beside the clock. The overlay is then hidden, and closes once you quit Claude there.
 
-To remove everything, double-click **Uninstall**. Your save points are kept.
+To remove everything, double-click **Uninstall**. Your save points are kept. The newest of each project is a normal zip that you can open without the overlay.
 
 **Do you have version 25 or older?** Those can't get this one with Sync. Open the Start menu, type `cmd`, press Enter, and paste this line once. It installs the newest version over the one you have and keeps your settings. After that, Sync works.
 
@@ -107,11 +110,15 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 - Files made by a command can be missing in Logistics.
 - GalleryWalk, New project, Progress and your own overlay buttons send a prompt, so they use your limit like any other prompt. New project fills in Claude's own form for you, so you see its Projects page for a moment, and the mouse pointer jumps to the form to drop the file in it.
 - A schedule for progress reports asks the chat it was started for, also when another one is on screen. It skips a turn when that chat did nothing new, and waits while over 90% of your 5-hour limit is used or the chat is closed. Stop it under the arrow. The blue dot shows when the open chat has one.
+- The to-do list is read from the chat's own file on this PC, so it works in Code chats and not in the main chat of a Claude project. Claude is asked to end a reply with a short line, such as "To-do done: 2", when it finished something. That takes a few words. Pressing **Ask what's done** makes Claude read the whole chat again, like any prompt, so a schedule skips it when Claude's last reply told already. The lists are kept in `todos.json` beside the overlay's other settings.
+- In a Claude project, Claude makes a scheduled task named "Progress report" for it. It runs once an hour at most, also while your PC is off, and does not look at your 5-hour limit first. To stop it, open that project's main chat and press **Stop** under the arrow, or turn the task off in Claude. **Hide** only takes it off the overlay's list.
 - GalleryWalk keeps its pages and ideas in the `gallery-walk` folder of your project. Your list of old ideas is `ideas.jsonl` there. In a Claude project's main chat, Claude can't read your PC: there it gets the page from this GitHub project, no list is kept, and the overlay types one line in the chat box and presses Send for you.
+- Sending quietly to a project's main chat works through a scheduled task of yours in Claude, which you set up once for each project. Only you can make its token, on Claude's page: copy it while the setup is open and the overlay does the rest. Claude gets those words as passed on by your overlay, not as your own message, so it can still ask you before something that can't be undone. Each send uses a bit more of your limit than typing does, and Claude allows about 30 an hour. Without a setup, or when it surely didn't go, the overlay types in the chat as before.
 - An update to the Claude app can break some of this until the project catches up.
 
 ## Privacy
 
+- The token for sending quietly to a project is encrypted by Windows and stays on this PC: it is not in Sync, save points or logs, and goes only to Anthropic. The overlay looks for it on the clipboard only while you set it up, and then clears it. If you use Windows' clipboard history, take it out there too. Remove in the overlay forgets the token; to end it for good, take the API trigger off the task on Claude's page.
 - It reads the chat files Claude Code and the Claude app save on your PC, to count tokens, show names, list files and write `HANDOFF.md`.
 - `HANDOFF.md` and the `continue-notes` folder hold parts of your chat, word for word, in your project folder. Look through them before you share the project or put it on GitHub.
 - It uses the Windows feature made for screen readers to find the icons and the chat name at the top of the Claude window.

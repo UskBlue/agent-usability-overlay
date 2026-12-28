@@ -12,10 +12,13 @@ pub mod menu;
 pub mod newer;
 pub mod paths;
 pub mod picks;
+pub mod quiet;
 pub mod reports;
 pub mod savepoint;
 pub mod settings;
 pub mod sha1;
+mod shrink;
+pub mod todo;
 
 pub use caps::Caps;
 pub use choices::{Choices, OwnButton};

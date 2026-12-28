@@ -29,9 +29,13 @@ fn menus(theme: &Theme) -> Vec<El<MenuAction>> {
         see(Menu::Report, with(&|s| { s.choices.report = "Checklist".into(); s.choices.often = "2".into(); s.choices.unit = "Hours".into(); }), &Facts { local_now: 20_000 * 86_400_000 + 50_000_000, asks: vec![
             Asks { chat: "a".into(), title: "Holiday plan".into(), every: 1_800_000, next: 20_000 * 86_400_000 + 51_000_000, is_here: true, ..Default::default() },
             Asks { chat: "b".into(), title: "A web shop with quite a long name that has to be cut".into(), every: 86_400_000, waits: "waits for your limit to reset".into(), ..Default::default() }], ..facts.clone() }),
+        see(Menu::Report, with(&|s| s.is_on_todo = true), &facts),
+        see(Menu::Report, with(&|s| s.is_on_todo = true), &Facts { todo: Some(Todo { chat: "a".into(), is_coming: false, tasks: ["Pick the dates", "Book the flights and check what the bags cost on the way back too", "Find a hotel near the beach", "Ask the neighbors to feed the cat"].iter().zip(1..).map(|(n, i)| Task { number: i, name: (*n).into(), is_done: i == 1 || i == 3 }).collect() }), ..facts.clone() }),
         see(Menu::Mine, with(&|_| {}), &facts),
         see(Menu::Mine, with(&|s| s.choices.own = vec![own("Explain", 1, "x"), own("Test it", 2, "x")]), &facts),
         see(Menu::Mine, with(&|s| s.is_on_keys = true), &facts),
+        see(Menu::Mine, with(&|s| s.is_on_quiet = true), &facts),
+        see(Menu::Mine, with(&|s| s.is_on_quiet = true), &Facts { linking: Some(Linking { name: "Web shop".into(), is_asked: true, has_url: true, ..Default::default() }), linked: vec![Linked { project: "a".into(), name: "Quiet test".into() }], ..facts.clone() }),
         see(Menu::Mine, with(&|s| s.editing = Some(Editing { draft: own("Explain", 1, "Explain what you just did"), ..Default::default() })), &facts),
         see(Menu::Settings, with(&|s| s.choices.hidden = vec!["Logistics".into()]), &facts),
         see(Menu::Saves, with(&|_| {}), &shop),

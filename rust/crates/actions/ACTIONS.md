@@ -11,12 +11,13 @@ The buttons act on the chat on screen: `chats` with `is_open` and no `pc`. None 
 | GalleryWalk | Nothing while it says something or a prompt is being sent. `gallery::prepare(folder, &choices, code)` puts the page in the project's folder, and `gallery::walk(&choices, &ready)` gives the words; if it fails, `ask::walk(&choices)`, for a page that Claude makes itself. If `chat.can_take_prompts`: `courier.send(&chat.id, &text, Kind::Walk)`, say "Sending...", then a `Wait`: `look()` once a second until `Some(is_sent)`; "Sent to Claude". If it can't, `send` fails, or `Some(false)`: `menu::walk_in_new(chat, &text, id)` gives a link to open; "Press Enter there", or `DIDNT_WORK` |
 | Continue with New | "Writing note...", slow `menu::continue_with_new(chat, &choices, &snapshot.files)` gives a link to open; "Press Enter there" or `DIDNT_WORK` (with `OPEN_A_CHAT` as it is) |
 | New project | Nothing while it says something or a prompt is being sent. The prompt is `ask::project_start(&choices)`: the person's own or `overlay_model::PROJECT_PROMPT`, and always what was picked and to save it all as the project's instructions. By `choices.start`: "New project" opens `project::PROJECTS_PAGE` and lets `project::make` of the titlebar crate fill in the app's form, with the rules (`ask::project`) as a file in its Context and `ask::project_line` as the first message. Could the file not be added, the whole prompt is the first message. "Making it...", then "Project started"; when it did not get that far the prompt is copied, "Copied, paste it there" (there is a project) or "Copied, make it there" (none was seen). "Open chat" sends it as an own button does. "Copy" copies it. Once there is a project, or it was handed over, empty `choices.idea` and `choices.project_name` and save |
-| Progress report | Sends `reports::words(template, extra)` as an own button does. With no chat of this PC on screen, `chat::ask` of the titlebar crate types `reports::line` in the main chat of the project that shows. A schedule: `Schedules::start`, `look` after each read, then `due` gives the chat to ask, one at a time, and `asked` tells how it went. It never copies |
+| To-do list | `todo::first` asks for the whole list once, `todo::check` for what changed. Claude answers in lines that `overlay_model::todo::said` reads; the claude crate finds them in the chat's file (`Chat::said`), and `Lists::look` takes them in after each read. A whole list counts only after `Lists::asked`. A schedule with `is_new_only` sends `Lists::words`, and passes over a chat for which `is_up_to_date` holds. |
+| Progress report | Sends `reports::words(template, extra)` as an own button does. With no chat of this PC on screen, `chat::ask` of the titlebar crate types `reports::line` in the main chat of the project that shows. A schedule: `Schedules::start`, `look` after each read, then `due` gives the chat to ask, one at a time, and `asked` tells how it went. It never copies. In a project, Claude keeps the schedule: `chat::ask` types `reports::set_up` once, `Schedules::add_project` remembers it for the list, and `reports::turn_off` goes to that project only; it leaves the list once that was sent |
 | Save point | Not while something is saved, put back or synced. "Saving...", slow `SavePoint::save(&paths, folder, "", None)`, then `menu::saved(p.left.len())` |
 | An own button | `courier.send(&chat.id, &own.text, Kind::Own)` if `chat.can_take_own`, then the `Wait`; "Sent to Claude". Otherwise, or if it fails: copy the text; "Copied, paste it in" or `DIDNT_WORK` |
 | A key | `keys::action(n)`: n is the hot key's number less one, and a place in `keys::ACTIONS` |
 
-Words stay 4 seconds, those of Save point 5. The first `OwnButton::ON_BAR` own buttons are on the bar. `choices.shows(part)` for each of `choices::PARTS`.
+Words stay 4 seconds, those of Save point 5. The first `OwnButton::ON_BAR` own buttons are on the bar. `choices.shows(part)` for each of `choices::PARTS`; `choices.order` has their names in the order the person dragged them to.
 
 ## GalleryWalk menu
 `choices::{COUNTS, LEVELS, STYLES, MOST_IDEAS}`; after setting `count` or `level`: `choices.save()`. `menu::type_count` for the box of an own number (save on leaving it), `menu::pick_style`, `menu::style_tip`, `menu::level_hint`. `LOOKS`, `is_short`, `is_plain`, `has_colors`; `HELPERS` and `MODELS` for `help_mut()`, which is that of the chosen level. When the menu opens: `gallery::collect(folder)`. Past ideas: `ask::past(folder)`, `menu::walks`; a click on a walk: `menu::page(&page, folder)`.
@@ -47,10 +48,18 @@ A page can't reach the overlay, only the clipboard. So its button copies `Galler
 - A walk in a project: its main chat is written in only while it is on screen, alone and with an empty box, and the person is mostly still at the gallery. So the picks are tried again every 2 seconds for half an hour, and the button says what they wait for.
 - No chat took them: "Paste your picks", and `Facts::has_picks` shows "Send my picks" in the menu.
 
+## A project's main chat, quietly
+`Quiet::new(&paths.quiet())` keeps which projects are linked: the id and name, the task, and the token as Windows sealed it. The file is in the local app data, so not in Sync or save points. `keep` refuses a task that another project has.
+
+- Setup: `quiet::setup()` is typed in the project's main chat and has Claude make the task there. The person copies the Fire URL and makes the token on `quiet::PAGE`. While the setup is open, for 30 minutes at most, the overlay takes both from the clipboard and empties it.
+- Walks, reports, own buttons and picks go this way first, when their project is linked. When they surely did not go, they are typed as before. When that is not sure, they are not sent again.
+- Claude passes the words on, so they do not count as the person's own message or as their yes to something. Each send is one more start of Claude, so `quiet::TASK` is short.
+
 ## Continue with New menu
 `choices::{SIZES, ACTIONS}` for `detail`, `agents`, `action`; `menu::{detail_hint, agents_hint, action_hint}`; `menu::agents_there(folder)` stands in place of the AGENTS.md sizes when it is `Some`.
 
 ## Save points menu
+On the disk only the newest is a whole zip. An older one is a `.changes` file with what was different and a list of the rest, which is in the next newer one (`shrink`). `save.file` is always the name with `.zip`, also when only the `.changes` file is there: don't look for it on the disk yourself. Whole zips of versions before this stay as they are.
 `SavePoint::list`, `save.when()`, `save.label`. "Put back" needs a second click ("Sure? Click again"). Then, if `list` still has it: "Putting back...", slow `SavePoint::restore(&paths, folder, &save.file)`, `menu::put_back(n)`.
 
 ## My overlay buttons, and Keys

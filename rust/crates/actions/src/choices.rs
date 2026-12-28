@@ -68,6 +68,8 @@ pub struct Choices {
     pub report_extra: String,
     pub often: String,
     pub unit: String,
+    /// On a schedule, only what changed is told: by the to-do list the overlay keeps.
+    pub is_new_only: bool,
     pub own: Vec<OwnButton>,
     pub keys: Keys,
     /// The styles picked. None means random.
@@ -79,6 +81,10 @@ pub struct Choices {
     /// In the order of LEVELS.
     pub help: [Help; 3],
     pub hidden: Vec<String>,
+    /// The names of PARTS in the order the person dragged them to, with a "|" between the left, middle and right row. Empty: the first order.
+    pub order: Vec<String>,
+    /// The buttons in the title bar have no names on them.
+    pub is_icons: bool,
     /// What the person chose; None when they never touched the switch, and then it isn't saved either. Versions 2 to 11 saved "off" for both, so an "off" in the file stays off.
     auto_sync: Option<bool>,
     file: PathBuf,
@@ -97,13 +103,14 @@ impl Choices {
             agents: one_of(&map, "agents", &SIZES, "Short"), action: one_of(&map, "action", &ACTIONS, "Next step"), new_extra: str(&map, "newExtra").into(),
             idea: str(&map, "projectIdea").into(), project_name: str(&map, "projectName").into(), project_prompt: str(&map, "projectPrompt").into(),
             github: if map.get("projectGitHub").and_then(Value::as_str) == Some("") { String::new() } else { one_of(&map, "projectGitHub", &GITHUBS, "Ask me") }, start: one_of(&map, "projectStart", &STARTS, "New project"),
-            report: one_of(&map, "report", &crate::reports::TEMPLATES.map(|t| t.0), "Sorted"), report_extra: str(&map, "reportExtra").into(), often: "30".into(), unit: one_of(&map, "reportUnit", &UNITS, "Minutes"),
+            report: one_of(&map, "report", &crate::reports::TEMPLATES.map(|t| t.0), "Sorted"), report_extra: str(&map, "reportExtra").into(), often: "30".into(), unit: one_of(&map, "reportUnit", &UNITS, "Minutes"), is_new_only: map.get("reportNewOnly").and_then(Value::as_bool).unwrap_or(true),
             own: items(&map, "own").iter().take(OwnButton::MOST).filter(|r| !str(r, "name").is_empty() && !str(r, "text").is_empty())
                 .map(|r| OwnButton { name: str(r, "name").into(), icon: str(r, "icon").into(), text: str(r, "text").into() }).collect(),
             keys: Keys::of(&map), picked: STYLES.iter().filter(|s| picks("styles", s.0)).map(|s| s.0.into()).collect(),
             look: one_of(&map, "galleryLook", &LOOKS, "Wall"), is_short: is("galleryShort"), is_plain: is("galleryPlain"), has_colors: is("galleryColors"),
             help: ["0", "0", "4"].map(|n| Help { count: n.into(), model: "Same".into() }),
-            is_remembering: map.get("remember").and_then(Value::as_bool).unwrap_or(true), hidden: PARTS.iter().filter(|p| picks("hidden", p)).map(|p| p.to_string()).collect(),
+            is_remembering: map.get("remember").and_then(Value::as_bool).unwrap_or(true), hidden: PARTS.iter().filter(|p| picks("hidden", p)).map(|p| p.to_string()).collect(), is_icons: is("iconsOnly"),
+            order: items(&map, "order").iter().filter_map(Value::as_str).filter(|n| *n == "|" || PARTS.contains(n)).map(String::from).collect(),
             auto_sync: map.get("autoSync").and_then(Value::as_bool), file: file.into(),
         };
         c.set_count(str(&map, "count"));
@@ -116,10 +123,10 @@ impl Choices {
     /// False when it could not be written.
     pub fn save(&self) -> bool {
         let mut map = json!({
-            "count": self.count, "level": self.level, "styles": self.picked, "walkExtra": self.walk_extra, "remember": self.is_remembering, "hidden": self.hidden,
+            "count": self.count, "level": self.level, "styles": self.picked, "walkExtra": self.walk_extra, "remember": self.is_remembering, "hidden": self.hidden, "order": self.order, "iconsOnly": self.is_icons,
             "detail": self.detail, "agents": self.agents, "action": self.action, "newExtra": self.new_extra,
             "projectIdea": self.idea, "projectName": self.project_name, "projectPrompt": self.project_prompt, "projectGitHub": self.github, "projectStart": self.start,
-            "report": self.report, "reportExtra": self.report_extra, "reportOften": self.often, "reportUnit": self.unit,
+            "report": self.report, "reportExtra": self.report_extra, "reportOften": self.often, "reportUnit": self.unit, "reportNewOnly": self.is_new_only,
             "galleryLook": self.look, "galleryShort": self.is_short, "galleryPlain": self.is_plain, "galleryColors": self.has_colors,
             "helpers": LEVELS.iter().zip(&self.help).map(|(l, h)| (l.to_string(), json!({ "count": h.count, "model": h.model }))).collect::<serde_json::Map<_, _>>(),
             "own": self.own.iter().map(|o| json!({ "name": o.name, "icon": o.icon, "text": o.text })).collect::<Vec<_>>(), "keys": self.keys.json() });
@@ -161,10 +168,17 @@ mod tests {
         assert!(!fs::read_to_string(&p).unwrap().contains("autoSync"), "a switch never touched is not saved");
         let mut e = Choices::new(&p);
         assert!(e.count == "75" && e.walk_extra == "x\"y" && !e.is_remembering && e.hidden == ["Logistics"] && !e.shows("Logistics") && e.shows("Sync"));
+        assert!(!e.is_icons, "names on the buttons until the person takes them off");
+        e.is_icons = true; e.save();
+        assert!(Choices::new(&p).is_icons);
         e.set_auto_sync(false); e.save();
         assert!(!Choices::new(&p).is_auto_sync());
         fs::write(&p, r#"{"hidden":["nonsense",5,"Usage"]}"#).unwrap();
         assert_eq!(Choices::new(&p).hidden, ["Usage"], "unknown ones skipped");
+        assert!(Choices::new(&p).order.is_empty(), "the first order");
+        fs::write(&p, r#"{"order":["Usage",5,"nonsense","|","Sync","|"]}"#).unwrap();
+        let o = Choices::new(&p); o.save();
+        assert_eq!((o.order, Choices::new(&p).order.join(",")), (["Usage", "|", "Sync", "|"].map(String::from).to_vec(), "Usage,|,Sync,|".to_string()));
         let mut one = Choices::new(&p); one.picked = vec!["Optimization".into()]; one.save();
         assert!(Choices::new(&p).picked == ["Optimization"] && ask::walk(&Choices::new(&p)).contains("every idea is about this:\n  - Optimization: "));
         fs::write(&p, r#"{"style":"Fun"}"#).unwrap();
@@ -186,10 +200,12 @@ mod tests {
         fs::write(&p, r#"{"projectStart":"New chat","projectGitHub":7}"#).unwrap();
         assert_eq!((Choices::new(&p).start.as_str(), Choices::new(&p).github.as_str()), ("New project", "Ask me"), "of version 27");
         kept.save();
+        assert!(kept.is_new_only);
         assert_eq!([&kept.report, &kept.report_extra, &kept.often, &kept.unit], ["Sorted", "", "30", "Minutes"]);
-        let mut r = kept.clone(); (r.report, r.report_extra, r.often, r.unit) = ("Table".into(), "x".into(), "2".into(), "Days".into()); r.save();
+        let mut r = kept.clone(); (r.report, r.report_extra, r.often, r.unit, r.is_new_only) = ("Table".into(), "x".into(), "2".into(), "Days".into(), false); r.save();
         let r = Choices::new(&p);
         assert_eq!([&r.report, &r.report_extra, &r.often, &r.unit], ["Table", "x", "2", "Days"]);
+        assert!(!r.is_new_only);
         let mut g = Choices::new(&p);
         assert_eq!((g.look.as_str(), g.is_short || g.is_plain || g.has_colors, g.help[2].count.as_str()), ("Wall", false, "4"), "new choices begin as it was");
         (g.look, g.is_plain, g.level) = ("Minimal".into(), true, "Deep".into()); g.help_mut().model = "Haiku".into(); g.save();

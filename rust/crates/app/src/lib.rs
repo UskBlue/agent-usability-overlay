@@ -4,4 +4,4 @@ mod outside;
 mod sheet;
 pub mod page;
 pub use crate::core::{Core, Post};
-pub use outside::{open, real, Outside, Watching};
+pub use outside::{open, real, Outside, Vault, Watching};

@@ -36,7 +36,7 @@ The platform picks the one that fits and the place, also in the middle of a resi
 
 - All of a part hidden by the person: an empty `full`.
 - A button says something for a moment: put the words in `full`, and in `usual_width` how wide `full` is without them.
-- The left part, once tight, stays so until its face has no `tight` picture: so give a `tight` one for it only while it shows words.
+- `desk.part_at(part)` tells where a part is on the screen. While the left button is held, moves and the release are told from outside of the part too, so a button can be dragged to another one; a `Leave` before the release means that the drag was broken off.
 - Mouse events tell the shape, as buttons lie at other places in each.
 
 ## The app's title bar

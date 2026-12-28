@@ -1,7 +1,7 @@
 //! All that the overlay reaches outside of itself. Tests give their own.
 use overlay_actions::{menu::Page, Paths};
 use overlay_model::{App, Provider, Trouble};
-use overlay_net::{Link, Pcs};
+use overlay_net::{fire::{Fired, Token}, Link, Pcs};
 use overlay_claude::walks::{Found, Walks};
 use overlay_titlebar::{chat::Asked, project::{Made, NewProject}, Look};
 use std::{path::{Path, PathBuf}, sync::{Arc, Mutex}};
@@ -15,6 +15,13 @@ pub enum Watching { At(App, Option<u64>), Soon }
 pub type MakeProject = Arc<dyn Fn(u64, &NewProject) -> Made + Send + Sync>;
 /// Sends a line to the main chat of the project that this window shows; with an id, only when it is that project. Gives the project's id too. Takes a while.
 pub type AskProject = Arc<dyn Fn(u64, &str, Option<&str>) -> (Asked, String) + Send + Sync>;
+/// The id of the project that this window shows, without doing anything there.
+pub type ProjectHere = Arc<dyn Fn(u64) -> Option<String> + Send + Sync>;
+/// Starts a scheduled task with these words, once.
+pub type Fire = Arc<dyn Fn(&str, &Token, &str) -> Fired + Send + Sync>;
+/// Encrypts and decrypts for this person on this PC only.
+#[derive(Clone, Copy)]
+pub struct Vault { pub seal: fn(&[u8]) -> Option<Vec<u8>>, pub open: fn(&[u8]) -> Option<Vec<u8>> }
 pub type StartWatch = Box<dyn FnOnce(Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)>>;
 
 pub struct Outside {
@@ -33,6 +40,9 @@ pub struct Outside {
     pub watch: StartWatch,
     pub make_project: MakeProject,
     pub ask_project: AskProject,
+    pub project_here: ProjectHere,
+    pub fire: Fire,
+    pub vault: Vault,
     pub download: Download,
     /// The text on GitHub that tells the newest version.
     pub published: Read<String>,
@@ -75,7 +85,8 @@ pub fn real(apps: &[App], paths: Paths) -> Outside {
     let bad_version = std::fs::read_to_string(folder.join(BAD)).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
     let to = folder.clone();
     Outside {
-        readers, paths, plugin: Arc::new(|_| Err(Trouble::new(overlay_actions::DIDNT_WORK))), open: Box::new(open), title: Box::new(title), is_in_front: Box::new(is_in_front), is_shift: Box::new(is_shift), watch: Box::new(watch), make_project: Arc::new(make_project), ask_project: Arc::new(ask_project),
+        readers, paths, plugin: Arc::new(|_| Err(Trouble::new(overlay_actions::DIDNT_WORK))), open: Box::new(open), title: Box::new(title), is_in_front: Box::new(is_in_front), is_shift: Box::new(is_shift), watch: Box::new(watch), make_project: Arc::new(make_project), ask_project: Arc::new(ask_project), project_here: Arc::new(project_here),
+        fire: Arc::new(|task, token, words| overlay_net::fire::fire(&system(), task, token, words)), vault: Vault { seal: overlay_net::vault::seal, open: overlay_net::vault::open },
         download: Arc::new(|r| Repo { owner: r.owner.clone(), name: r.name.clone(), branch: r.branch.clone() }.download(&system())),
         published: Arc::new(|| update::read_published(&system())),
         update: Arc::new(move || update::run_if_newer(&to, &system())),
@@ -92,6 +103,11 @@ fn make_project(_: u64, _: &NewProject) -> Made { Made::No }
 fn ask_project(window: u64, line: &str, only: Option<&str>) -> (Asked, String) { overlay_titlebar::Buttons::new(window as isize, &overlay_titlebar::CLAUDE).map_or((Asked::Elsewhere, String::new()), |b| overlay_titlebar::chat::ask(&b, line, only)) }
 #[cfg(not(windows))]
 fn ask_project(_: u64, _: &str, _: Option<&str>) -> (Asked, String) { (Asked::Elsewhere, String::new()) }
+
+#[cfg(windows)]
+fn project_here(window: u64) -> Option<String> { overlay_titlebar::chat::project(&overlay_titlebar::Buttons::new(window as isize, &overlay_titlebar::CLAUDE).ok()?) }
+#[cfg(not(windows))]
+fn project_here(_: u64) -> Option<String> { None }
 
 #[cfg(windows)]
 fn watch(on_look: Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)> {

@@ -5,11 +5,11 @@ pub use overlay_ui::Menu;
 
 /// The boxes to type in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Slot { Count, WalkExtra, NewExtra, OwnName, OwnText, Link, Code, Address, Idea, ProjectName, ProjectPrompt, PastFind, ReportExtra, Often }
+pub enum Slot { Count, WalkExtra, NewExtra, OwnName, OwnText, Link, Code, Address, Idea, ProjectName, ProjectPrompt, PastFind, ReportExtra, Often, Fire }
 
 impl Slot {
-    const ALL: [Slot; 14] = [Slot::Count, Slot::WalkExtra, Slot::NewExtra, Slot::OwnName, Slot::OwnText, Slot::Link, Slot::Code, Slot::Address, Slot::Idea, Slot::ProjectName, Slot::ProjectPrompt, Slot::PastFind, Slot::ReportExtra, Slot::Often];
-    pub(crate) fn name(self) -> &'static str { ["count", "walk-extra", "new-extra", "own-name", "own-text", "link", "code", "address", "idea", "project-name", "project-prompt", "past-find", "report-extra", "often"][self as usize] }
+    const ALL: [Slot; 15] = [Slot::Count, Slot::WalkExtra, Slot::NewExtra, Slot::OwnName, Slot::OwnText, Slot::Link, Slot::Code, Slot::Address, Slot::Idea, Slot::ProjectName, Slot::ProjectPrompt, Slot::PastFind, Slot::ReportExtra, Slot::Often, Slot::Fire];
+    pub(crate) fn name(self) -> &'static str { ["count", "walk-extra", "new-extra", "own-name", "own-text", "link", "code", "address", "idea", "project-name", "project-prompt", "past-find", "report-extra", "often", "fire"][self as usize] }
     pub(crate) fn of(id: Id) -> Slot { Slot::ALL.into_iter().find(|s| s.name() == id.0).unwrap_or(Slot::Address) }
     pub fn menu(self) -> Menu {
         match self {
@@ -17,7 +17,7 @@ impl Slot {
             Slot::NewExtra => Menu::New,
             Slot::Idea | Slot::ProjectName | Slot::ProjectPrompt => Menu::Project,
             Slot::ReportExtra | Slot::Often => Menu::Report,
-            Slot::OwnName | Slot::OwnText => Menu::Mine,
+            Slot::OwnName | Slot::OwnText | Slot::Fire => Menu::Mine,
             Slot::Link | Slot::Code | Slot::Address => Menu::Sync,
         }
     }
@@ -50,10 +50,19 @@ pub enum MenuAction {
     /// The usual prompt for new projects again.
     ResetPrompt,
     AskReport,
+    ReportTab { is_todo: bool },
+    /// Asks the open chat what is done, or for the whole list when `is_whole`.
+    AskTodo { is_whole: bool },
+    /// The person ticks a task off, or takes the tick away: by the chat's id and the task's number.
+    TurnTask(String, u32),
+    DropTodo(String),
+    NewOnly,
     /// Asks the open chat again and again, as often as was picked.
     StartAsking,
-    /// By the chat's id.
+    /// By the chat's id, or the project's.
     StopAsking(String),
+    /// Takes the schedule of a project off the list, and does no more than that.
+    HideAsking(String),
     PutBack(String),
     MakeSave,
     SyncTab { is_pcs: bool },
@@ -74,7 +83,20 @@ pub enum MenuAction {
     RemovePc(u64),
     TurnShown(String),
     ShowAll,
+    /// The buttons go back to the order they had at first.
+    FirstOrder,
+    /// The names on the buttons in the title bar, off or on.
+    IconsOnly,
     OwnTab { is_keys: bool },
+    QuietTab,
+    /// Begins to link the project on screen, for sending to it without typing.
+    LinkProject,
+    AskTask,
+    OpenTasks,
+    StopLinking,
+    /// By the project's id.
+    TryLink(String),
+    Unlink(String),
     PressOwn(usize),
     Up(usize),
     Change(usize),
@@ -99,12 +121,12 @@ impl MenuAction {
             A::Typed(slot, _) | A::Left(slot) => slot.menu(),
             A::Pick(Pick::Detail | Pick::Agents | Pick::Action, _) | A::StartNew => Menu::New,
             A::Pick(Pick::GitHub | Pick::Start, _) | A::StartProject | A::ResetPrompt => Menu::Project,
-            A::Pick(Pick::Report | Pick::Unit, _) | A::AskReport | A::StartAsking | A::StopAsking(_) => Menu::Report,
+            A::Pick(Pick::Report | Pick::Unit, _) | A::AskReport | A::ReportTab { .. } | A::AskTodo { .. } | A::TurnTask(..) | A::DropTodo(_) | A::NewOnly | A::StartAsking | A::StopAsking(_) | A::HideAsking(_) => Menu::Report,
             A::PutBack(_) | A::MakeSave => Menu::Saves,
             A::SyncTab { .. } | A::OpenIssues | A::Update | A::AutoSync | A::ChooseParts(_) | A::TakeAll(_) | A::SyncNow(_) | A::TurnPart(_) | A::TakeParts { .. } | A::CancelParts
                 | A::Tailscale | A::CopyCode | A::NewCode | A::Connect | A::RemovePc(_) => Menu::Sync,
-            A::TurnShown(_) | A::ShowAll => Menu::Settings,
-            A::OwnTab { .. } | A::PressOwn(_) | A::Up(_) | A::Change(_) | A::AddStarter(_) | A::MakeOwn | A::OwnIcon(_) | A::SaveOwn | A::BackOwn | A::DeleteOwn | A::KeyTurned(..) | A::KeyPressed(..) => Menu::Mine,
+            A::TurnShown(_) | A::ShowAll | A::FirstOrder | A::IconsOnly => Menu::Settings,
+            A::OwnTab { .. } | A::QuietTab | A::LinkProject | A::AskTask | A::OpenTasks | A::StopLinking | A::TryLink(_) | A::Unlink(_) | A::PressOwn(_) | A::Up(_) | A::Change(_) | A::AddStarter(_) | A::MakeOwn | A::OwnIcon(_) | A::SaveOwn | A::BackOwn | A::DeleteOwn | A::KeyTurned(..) | A::KeyPressed(..) => Menu::Mine,
             A::PutAway => return None,
             _ => Menu::Walk,
         })
@@ -132,9 +154,14 @@ pub enum Effect {
     Project,
     /// Close the menu and ask the open chat for a report.
     Report,
+    /// Ask the open chat about its to-do list. The menu stays open, to show the answer.
+    AskTodo { is_whole: bool },
+    TurnTask(String, u32),
+    DropTodo(String),
     /// Ask the open chat now, and then again each time this many milliseconds went by.
     StartAsking(overlay_model::time::Ms),
     StopAsking(String),
+    HideAsking(String),
     MakeSave,
     /// The save point's file. Check that it still belongs to the open chat.
     PutBack(String),
@@ -160,13 +187,24 @@ pub enum Effect {
     RemovePc(u64),
     /// Close the menu and send this button's prompt.
     Press(usize),
+    /// Begin to link the project on screen, then set `Facts::linking`.
+    LinkProject,
+    /// Put the words that make the scheduled task in that project's chat.
+    AskTask,
+    /// The page with the scheduled tasks, in the browser.
+    OpenTasks,
+    StopLinking,
+    /// This was typed or pasted for the project that is being linked. It can hold a token: don't keep or show it. When it has what is needed, call `MenuState::took_fire`.
+    Pasted(String),
+    TryLink(String),
+    Unlink(String),
     /// Other keys: listen to them anew. While `MenuState::picking` is set, listen to none.
     KeysChanged,
 }
 
 /// What was clicked once and needs a second click.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Asked { Save(String), Code, TakeAll }
+pub enum Asked { Save(String), Code, TakeAll, /** Taking the to-do list of this chat away. */ Todo(String), Unlink(String) }
 
 /// A button being made or changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -188,11 +226,18 @@ pub struct MenuState {
     pub turning: Option<Menu>,
     pub is_on_past: bool,
     pub is_on_advanced: bool,
+    /// The page of the progress menu with the to-do list.
+    pub is_on_todo: bool,
     /// In the list of old ideas: what is looked for, the first word of the MARKS it shows ("" for all), and the one that is open.
     pub past_find: String,
     pub past_show: String,
     pub open_idea: Option<(i64, String)>,
     pub is_on_keys: bool,
+    pub is_on_quiet: bool,
+    /// How the last step of sending quietly went.
+    pub quiet_words: String,
+    /// Goes up when what was pasted is taken, so that its box is empty at once.
+    pub fire_turn: usize,
     pub is_on_pcs: bool,
     pub editing: Option<Editing>,
     pub asked: Option<Asked>,
@@ -244,9 +289,9 @@ impl MenuState {
         self.forget_boxes();
         match menu {
             Menu::Walk => { self.past_find.clear(); self.open_idea = None; }
-            Menu::Saves => self.asked = None,
+            Menu::Saves | Menu::Report => self.asked = None,
             Menu::Sync => { self.asked = None; self.is_on_pcs = false; }
-            Menu::Mine if !self.has_draft() => self.editing = None,
+            Menu::Mine => { self.asked = None; if !self.has_draft() { self.editing = None; } }
             _ => {}
         }
     }
@@ -272,6 +317,9 @@ impl MenuState {
             _ => {}
         }
     }
+
+    /// What was pasted is in good hands, and goes from the box.
+    pub fn took_fire(&mut self) { self.fire_turn = self.fire_turn.wrapping_add(1); if self.typing == Some(Slot::Fire) { self.typing = None; } }
 
     pub fn copied(&mut self, is_fine: bool) {
         self.pc_words = if is_fine { "Copied. Paste it here on the other PC, under Sync, My PCs." } else { "Couldn't copy it. Try again" }.into();
@@ -319,6 +367,7 @@ impl MenuState {
                 Slot::Link => self.link_box = Some((facts.folder().map(Into::into), text)),
                 Slot::Code => self.code_box = Some(text),
                 Slot::Address => self.address_box = text,
+                Slot::Fire => out.push(E::Pasted(text)),
             },
             A::Left(field) => match field {
                 Slot::Count => { self.count_box = None; out.extend([E::Save, E::Redraw]); }
@@ -326,6 +375,7 @@ impl MenuState {
                 Slot::WalkExtra | Slot::NewExtra | Slot::Idea | Slot::ProjectName | Slot::ProjectPrompt | Slot::ReportExtra => out.push(E::Save),
                 Slot::Link => self.keep_link(facts, &mut out),
                 Slot::Code => self.keep_code(&mut out),
+                Slot::Fire => { self.took_fire(); out.push(E::Redraw); }
                 _ => {}
             },
             A::WalkTab { is_past } => { self.is_on_past = is_past; self.redraw(&mut out); }
@@ -359,7 +409,16 @@ impl MenuState {
             A::StartProject => out.extend([E::Save, E::Project]),
             A::ResetPrompt => { c.project_prompt.clear(); self.done(&mut out); }
             A::AskReport => out.extend([E::Save, E::Report]),
-            A::StartAsking => { let every = c.every(); out.extend([E::Save, E::StartAsking(every)]); self.redraw(&mut out); }
+            A::ReportTab { is_todo } => { self.is_on_todo = is_todo; self.asked = None; self.redraw(&mut out); }
+            A::AskTodo { is_whole } => { self.asked = None; out.push(E::AskTodo { is_whole }); self.redraw(&mut out); }
+            A::TurnTask(chat, number) => { out.push(E::TurnTask(chat, number)); self.redraw(&mut out); }
+            A::DropTodo(chat) => {
+                if self.asked == Some(Asked::Todo(chat.clone())) { self.asked = None; out.push(E::DropTodo(chat)); } else { self.asked = Some(Asked::Todo(chat)); }
+                self.redraw(&mut out);
+            }
+            A::NewOnly => { c.is_new_only = !c.is_new_only; self.done(&mut out); }
+            A::StartAsking => { let every = c.every(facts.here.is_none()); out.extend([E::Save, E::StartAsking(every)]); self.redraw(&mut out); }
+            A::HideAsking(project) => { out.push(E::HideAsking(project)); self.redraw(&mut out); }
             A::StopAsking(chat) => { out.push(E::StopAsking(chat)); self.redraw(&mut out); }
             A::OpenPage { page, folder } => out.push(E::OpenPage { page, folder }),
             A::MakeSave => out.push(E::MakeSave),
@@ -437,8 +496,20 @@ impl MenuState {
                 if let Some(at) = c.hidden.iter().position(|h| *h == part) { c.hidden.remove(at); } else { c.hidden.push(part); }
                 out.extend([E::Save, E::PartsChanged]);
             }
+            A::IconsOnly => { c.is_icons = !c.is_icons; out.extend([E::Save, E::PartsChanged]); }
             A::ShowAll => { c.hidden.clear(); out.extend([E::Save, E::PartsChanged]); }
-            A::OwnTab { is_keys } => { self.is_on_keys = is_keys; self.stop_picking(&mut out); self.redraw(&mut out); }
+            A::FirstOrder => { c.order.clear(); out.extend([E::Save, E::PartsChanged]); }
+            A::QuietTab => { self.is_on_quiet = true; self.asked = None; self.stop_picking(&mut out); self.redraw(&mut out); }
+            A::LinkProject => { self.quiet_words.clear(); out.push(E::LinkProject); }
+            A::AskTask => out.push(E::AskTask),
+            A::OpenTasks => out.push(E::OpenTasks),
+            A::StopLinking => { self.quiet_words.clear(); out.push(E::StopLinking); self.redraw(&mut out); }
+            A::TryLink(project) => out.push(E::TryLink(project)),
+            A::Unlink(project) => {
+                if self.asked == Some(Asked::Unlink(project.clone())) { self.asked = None; out.push(E::Unlink(project)); } else { self.asked = Some(Asked::Unlink(project)); }
+                self.redraw(&mut out);
+            }
+            A::OwnTab { is_keys } => { self.is_on_keys = is_keys; self.is_on_quiet = false; self.stop_picking(&mut out); self.redraw(&mut out); }
             A::PressOwn(at) => out.push(E::Press(at)),
             A::Up(at) => { if at > 0 && at < c.own.len() { c.own.swap(at - 1, at); } self.done(&mut out); }
             A::Change(at) => {

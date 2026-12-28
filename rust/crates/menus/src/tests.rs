@@ -42,6 +42,33 @@ fn my_pcs_makes_a_code_and_asks_before_replacing_it() {
 }
 
 #[test]
+fn sending_quietly() {
+    let (mut s, mut f) = (MenuState::default(), facts());
+    press(Menu::Mine, &mut s, &f, "Projects");
+    assert_eq!(press(Menu::Mine, &mut s, &f, "Set up the project on screen"), [E::LinkProject]);
+    f.linking = Some(Linking { name: "Shop".into(), ..Default::default() });
+    assert_eq!(press(Menu::Mine, &mut s, &f, "Ask Claude to make it"), [E::AskTask]);
+    assert_eq!(press(Menu::Mine, &mut s, &f, "Open the page"), [E::OpenTasks]);
+    let turn = s.fire_turn;
+    assert_eq!(s.act(A::Typed(Slot::Fire, "both".into()), &f), [E::Pasted("both".into())]);
+    assert!(!format!("{s:?}").contains("both"), "it is not kept here");
+    s.act(A::Left(Slot::Fire), &f);
+    assert!(s.fire_turn != turn && !has(Menu::Mine, &s, &f, "both"), "the box is empty again");
+    f.linking.as_mut().unwrap().has_url = true;
+    assert!(has(Menu::Mine, &s, &f, "Fire URL, got it") && has(Menu::Mine, &s, &f, "Token, waiting for you to copy it"));
+    assert_eq!(press(Menu::Mine, &mut s, &f, "Cancel"), [E::StopLinking, E::Redraw]);
+    f.linking = None;
+    f.linked = vec![Linked { project: "p1".into(), name: "Shop".into() }];
+    assert_eq!(press(Menu::Mine, &mut s, &f, "Send a test"), [E::TryLink("p1".into())]);
+    assert_eq!(press(Menu::Mine, &mut s, &f, "Remove"), [E::Redraw], "asks first");
+    assert_eq!(press(Menu::Mine, &mut s, &f, "Sure? Click again"), [E::Unlink("p1".into()), E::Redraw]);
+    press(Menu::Mine, &mut s, &f, "Keys");
+    assert!(!has(Menu::Mine, &s, &f, "Send a test"));
+    f.caps.project = false;
+    assert!(!has(Menu::Mine, &s, &f, "Projects"), "only where there are projects");
+}
+
+#[test]
 fn my_pcs_lists_the_others() {
     let (mut s, mut f) = (MenuState { is_on_pcs: true, ..Default::default() }, facts());
     f.pcs = Pcs { name: "MY-LAPTOP".into(), here: "192.168.1.20".into(), all: vec![Pc { id: 7, address: "10.0.0.2".into(), name: "HOME".into(), is_near: true }, Pc { id: 8, address: "10.0.0.3".into(), ..Default::default() }], is_tailscale_on: true, found: vec!["A".into(), "B".into()], ..Default::default() };
@@ -273,9 +300,46 @@ fn progress_report() {
     for w in ["On a schedule", "every hour, next at 14:00", "New chat", "every 30 minutes, waits for your answer", "Change it to every day"] { assert!(has(Menu::Report, &s, &f, w), "{w}: {:?}", words(Menu::Report, &s, &f)); }
     assert_eq!(press(Menu::Report, &mut s, &f, "Stop"), [E::StopAsking("x".into()), E::Redraw]);
     f.here = None;
-    assert!(has(Menu::Report, &s, &f, "Open a Code chat or a project first") && !has(Menu::Report, &s, &f, "Ask every day"), "a schedule belongs to a chat");
+    f.asks.clear();
+    assert!(has(Menu::Report, &s, &f, "Open a Code chat or a project first") && has(Menu::Report, &s, &f, "Ask every day") && words(Menu::Report, &s, &f).iter().any(|w| w.contains("Claude then keeps the schedule")), "it may be a project");
+    press(Menu::Report, &mut s, &f, "Minutes");
+    assert!(has(Menu::Report, &s, &f, "The shortest is 1 hour"));
+    assert_eq!(press(Menu::Report, &mut s, &f, "Ask every hour"), [E::Save, E::StartAsking(3_600_000), E::Redraw]);
+    f.asks = vec![Asks { chat: "p".into(), title: "Shop".into(), every: 7_200_000, is_in_project: true, ..Default::default() }];
+    assert!(has(Menu::Report, &s, &f, "every 2 hours, kept by Claude"));
+    assert_eq!(press(Menu::Report, &mut s, &f, "Stop"), [E::StopAsking("p".into()), E::Redraw]);
+    assert_eq!(press(Menu::Report, &mut s, &f, "Hide"), [E::HideAsking("p".into()), E::Redraw]);
     f.caps.report = false;
     assert!(!has(Menu::Settings, &s, &f, "Progress report"));
+}
+
+#[test]
+fn to_do_list() {
+    let (mut s, mut f) = (MenuState::default(), facts());
+    assert_eq!(press(Menu::Report, &mut s, &f, "Tell only what's new"), [E::Save, E::Redraw]);
+    assert!(!s.choices.is_new_only);
+    assert_eq!(press(Menu::Report, &mut s, &f, "To-do list"), [E::Redraw]);
+    assert!(s.is_on_todo && !has(Menu::Report, &s, &f, "Ask once now"));
+    assert_eq!(press(Menu::Report, &mut s, &f, "Make the list"), [E::AskTodo { is_whole: true }, E::Redraw]);
+    f.todo = Some(Todo { chat: "x".into(), is_coming: true, tasks: vec![] });
+    assert!(has(Menu::Report, &s, &f, "Ask again") && words(Menu::Report, &s, &f).iter().any(|w| w.contains("Claude was asked")));
+    let task = |number, name: &str, is_done| Task { number, name: name.into(), is_done };
+    f.todo = Some(Todo { chat: "x".into(), is_coming: false, tasks: vec![task(1, "Door", true), task(2, "Lock", false), task(3, "Bell", false)] });
+    let all = words(Menu::Report, &s, &f);
+    let at = |w: &str| all.iter().position(|a| a == w).unwrap_or_else(|| panic!("{w}: {all:?}"));
+    assert!(at("Lock") < at("Bell") && at("Bell") < at("Door") && at("1 of 3 done") < at("Lock") && at("To-do list (2)") < at("Lock"), "what is left goes first");
+    assert_eq!(press(Menu::Report, &mut s, &f, "Lock"), [E::TurnTask("x".into(), 2), E::Redraw]);
+    assert_eq!(press(Menu::Report, &mut s, &f, "Ask what's done"), [E::AskTodo { is_whole: false }, E::Redraw]);
+    assert_eq!(press(Menu::Report, &mut s, &f, "Write a new list"), [E::AskTodo { is_whole: true }, E::Redraw]);
+    assert_eq!(press(Menu::Report, &mut s, &f, "Remove"), [E::Redraw]);
+    s.opened(Menu::Report);
+    assert!(has(Menu::Report, &s, &f, "Remove"), "asked anew after it was closed");
+    press(Menu::Report, &mut s, &f, "Remove");
+    assert_eq!(press(Menu::Report, &mut s, &f, "Sure? Click again"), [E::DropTodo("x".into()), E::Redraw]);
+    f.here = None;
+    assert!(has(Menu::Report, &s, &f, "Open a Code chat first") && !has(Menu::Report, &s, &f, "Ask what's done"));
+    assert_eq!(press(Menu::Report, &mut s, &f, "Report"), [E::Redraw]);
+    assert!(!s.is_on_todo);
 }
 
 #[test]
@@ -422,6 +486,23 @@ fn settings_show_and_hide() {
     assert!(!s.choices.shows("Logistics"));
     assert_eq!(press(Menu::Settings, &mut s, &f, "Show all"), [E::Save, E::PartsChanged]);
     assert!(s.choices.hidden.is_empty());
+    assert!(!has(Menu::Settings, &s, &f, "Back to the first order"));
+    s.choices.order = vec!["Usage".into(), "|".into(), "Sync".into()];
+    assert_eq!(press(Menu::Settings, &mut s, &f, "Back to the first order"), [E::Save, E::PartsChanged]);
+    assert!(s.choices.order.is_empty());
+}
+
+#[test]
+fn icons_only_is_a_switch() {
+    let (mut s, f) = (MenuState::default(), facts());
+    assert!(!s.choices.is_icons);
+    assert_eq!(press(Menu::Settings, &mut s, &f, "Icons only"), [E::Save, E::PartsChanged]);
+    assert!(s.choices.is_icons && s.choices.hidden.is_empty());
+    s.choices.hidden.push("Usage".into());
+    press(Menu::Settings, &mut s, &f, "Show all");
+    assert!(s.choices.is_icons, "that is for hidden buttons only");
+    press(Menu::Settings, &mut s, &f, "Icons only");
+    assert!(!s.choices.is_icons);
 }
 
 #[test]

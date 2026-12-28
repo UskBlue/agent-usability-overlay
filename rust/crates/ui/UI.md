@@ -71,6 +71,7 @@ Also: `view.size()` in pixels, `view.max_height(px)` (the panel scrolls beyond i
 ## The bar
 
 `Bar` holds all it shows; `bar.row(Row::Right | Middle | Left, is_tight, &theme)` gives each row as a tree, for a `View<BarAction>` each. For platform's `Face { full, tight }` draw the row twice, without and with `is_tight`.
+`bar.order` tells which `Item` is in which row; `Order::of(names)` and `names()` are for the settings file. While one is dragged, `bar.drag` marks the `Gap` it would go to, and `order.moved(item, gap)` puts it there. Find a whole button with `rect_of(item.id())`.
 
 | Field | What |
 |---|---|
