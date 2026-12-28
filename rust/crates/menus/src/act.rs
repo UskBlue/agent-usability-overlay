@@ -300,7 +300,8 @@ impl MenuState {
     pub fn closed(&mut self, menu: Menu, facts: &Facts) -> Vec<Effect> {
         let mut out = vec![];
         if let Some(f) = self.typing.filter(|f| f.menu() == menu) { out = self.act(MenuAction::Left(f), facts); out.retain(|e| *e != Effect::Redraw); }
-        if menu == Menu::Mine { self.stop_picking(&mut out); }
+        // A setup goes on while the person is at Claude's page, so its tab stays for them.
+        if menu == Menu::Mine { self.stop_picking(&mut out); if facts.linking.is_none() { self.is_on_quiet = false; } }
         self.turning = Some(menu);
         self.forget_boxes();
         out

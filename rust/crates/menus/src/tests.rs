@@ -44,7 +44,9 @@ fn my_pcs_makes_a_code_and_asks_before_replacing_it() {
 #[test]
 fn sending_quietly() {
     let (mut s, mut f) = (MenuState::default(), facts());
-    press(Menu::Mine, &mut s, &f, "Projects");
+    assert!(!has(Menu::Mine, &s, &f, "Projects"), "out of sight until it is asked for");
+    press(Menu::Mine, &mut s, &f, "Send without typing (advanced)");
+    assert!(has(Menu::Mine, &s, &f, "Projects"));
     assert_eq!(press(Menu::Mine, &mut s, &f, "Set up the project on screen"), [E::LinkProject]);
     f.linking = Some(Linking { name: "Shop".into(), ..Default::default() });
     assert_eq!(press(Menu::Mine, &mut s, &f, "Ask Claude to make it"), [E::AskTask]);
@@ -54,6 +56,8 @@ fn sending_quietly() {
     assert!(!format!("{s:?}").contains("both"), "it is not kept here");
     s.act(A::Left(Slot::Fire), &f);
     assert!(s.fire_turn != turn && !has(Menu::Mine, &s, &f, "both"), "the box is empty again");
+    s.closed(Menu::Mine, &f);
+    assert!(has(Menu::Mine, &s, &f, "Setting up: Shop"), "still there after a look at Claude's page");
     f.linking.as_mut().unwrap().has_url = true;
     assert!(has(Menu::Mine, &s, &f, "Fire URL, got it") && has(Menu::Mine, &s, &f, "Token, waiting for you to copy it"));
     assert_eq!(press(Menu::Mine, &mut s, &f, "Cancel"), [E::StopLinking, E::Redraw]);
@@ -62,10 +66,10 @@ fn sending_quietly() {
     assert_eq!(press(Menu::Mine, &mut s, &f, "Send a test"), [E::TryLink("p1".into())]);
     assert_eq!(press(Menu::Mine, &mut s, &f, "Remove"), [E::Redraw], "asks first");
     assert_eq!(press(Menu::Mine, &mut s, &f, "Sure? Click again"), [E::Unlink("p1".into()), E::Redraw]);
-    press(Menu::Mine, &mut s, &f, "Keys");
-    assert!(!has(Menu::Mine, &s, &f, "Send a test"));
+    s.closed(Menu::Mine, &f);
+    assert!(!has(Menu::Mine, &s, &f, "Projects") && has(Menu::Mine, &s, &f, "Send without typing (advanced)"));
     f.caps.project = false;
-    assert!(!has(Menu::Mine, &s, &f, "Projects"), "only where there are projects");
+    assert!(!has(Menu::Mine, &s, &f, "Send without typing (advanced)"), "only where there are projects");
 }
 
 #[test]

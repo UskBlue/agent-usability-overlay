@@ -465,7 +465,8 @@ fn mine(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     let mut tabs = vec![];
     if facts.caps.own { tabs.push(tab("My overlay buttons", !on_keys && !on_quiet, theme, A::OwnTab { is_keys: false })); }
     if facts.caps.keys { tabs.push(tab("Keys", on_keys, theme, A::OwnTab { is_keys: true })); }
-    if facts.caps.project { tabs.push(tab("Projects", on_quiet, theme, A::QuietTab)); }
+    // An extra that few need: the buttons type in a project's chat without any setup. So the tab is there only once it was asked for.
+    if on_quiet { tabs.push(tab("Projects", true, theme, A::QuietTab)); }
     let mut all = vec![row(tabs)];
     if on_quiet { all.push(quiet(state, facts, theme)); return menu(column(all), 340.0, theme); }
     if on_keys { all.push(key_list(c, facts, theme)); return menu(column(all), 340.0, theme); }
@@ -487,6 +488,7 @@ fn mine(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     }
     if c.own.len() < MOST_OWN { all.push(go("Make an overlay button", A::MakeOwn)); }
     all.push(centered(facts.here.as_ref().map_or(format!("Open {} to use them", facts.a_chat()), |h| format!("Sends to: {}", h.title)), theme));
+    if facts.caps.project { all.push(row(vec![small("Send without typing (advanced)", theme.dim, A::QuietTab)]).margin(-7.0, 6.0, -7.0, 0.0)); }
     menu(column(all), 340.0, theme)
 }
 
@@ -521,7 +523,7 @@ fn quiet(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     if !list.is_empty() { all.push(line(theme).gap(11.0)); all.push(scroll("linked", column(list), 170.0).gap(5.0)); }
     if !state.quiet_words.is_empty() { all.push(wrapped(&state.quiet_words, theme.text).gap(8.0)); }
     all.push(go("Set up the project on screen", A::LinkProject));
-    all.push(wrapped("Without this, or when it fails, the buttons type in the chat as before.", theme.dim).gap(7.0));
+    all.push(wrapped("You don't need this: without it, or when it fails, the buttons type in the chat.", theme.dim).gap(7.0));
     column(all).gap(8.0)
 }
 
