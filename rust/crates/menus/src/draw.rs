@@ -207,17 +207,26 @@ fn report(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     let mut parts = vec![number_chip(Slot::Often.name(), often, "30", 3, theme, told())];
     parts.extend(UNITS.iter().map(|(name, _)| chip(name, c.unit == *name, theme, A::Pick(Pick::Unit, (*name).into()))));
     all.push(pick("Or ask again and again, every", parts, theme));
-    let (picked, every_ms) = (c.picked_every(), c.every());
-    if picked != every_ms { all.push(dim(format!("The {} is {}", if picked < every_ms { "shortest" } else { "longest" }, every(every_ms).trim_start_matches("every ")), theme).gap(4.0)); }
+    let (picked, every_ms) = (c.picked_every(), c.every(facts.here.is_none()));
+    if picked != every_ms { all.push(dim(format!("The {} is {}", if picked < every_ms { "shortest" } else { "longest" }, if every_ms == time::HOUR { "1 hour".into() } else { every(every_ms).replace("every ", "") }), theme).gap(4.0)); }
     let has_one = facts.asks.iter().any(|a| a.is_here);
-    if facts.here.is_some() { all.push(go(&format!("{} {}", if has_one { "Change it to" } else { "Ask" }, every(every_ms)), A::StartAsking)); }
-    all.push(wrapped(format!("{} Each report uses a little of your limit. It skips a turn when the chat did nothing new, and waits while over 90% of your 5-hour limit is used.", if has_one { "" } else { "The first one comes now." }).trim_start(), theme.dim).gap(7.0));
+    // The overlay can't tell before it looks whether a project is on screen. Only Claude has them.
+    let is_maybe_project = facts.here.is_none() && facts.app == overlay_model::App::Claude;
+    if facts.here.is_some() || is_maybe_project { all.push(go(&format!("{} {}", if has_one { "Change it to" } else { "Ask" }, every(every_ms)), A::StartAsking)); }
+    if is_maybe_project {
+        all.push(wrapped("In a project's main chat, one line goes in the chat to set it up. Claude then keeps the schedule itself and you see only the reports, also while this PC is off. It can't look at your 5-hour limit first.", theme.dim).gap(7.0));
+    } else {
+        all.push(wrapped(format!("{} Each report uses a little of your limit. It skips a turn when the chat did nothing new, and waits while over 90% of your 5-hour limit is used.", if has_one { "" } else { "The first one comes now." }).trim_start(), theme.dim).gap(7.0));
+    }
     if !facts.asks.is_empty() {
         all.push(strong("On a schedule", theme.text, 12.0).gap(11.0));
         let list = facts.asks.iter().map(|a| {
-            let next = if a.waits.is_empty() { format!("next {}", when(a.next, facts.local_now).replace("Today ", "at ")) } else { a.waits.clone() };
+            let next = if a.is_in_project { "kept by Claude".into() } else if a.waits.is_empty() { format!("next {}", when(a.next, facts.local_now).replace("Today ", "at ")) } else { a.waits.clone() };
             let words = column(vec![text(if a.title.is_empty() { "New chat" } else { &a.title }, theme.text, 12.0), dim(format!("{}, {next}", every(a.every)), theme)]);
-            ends(words, small("Stop", RED, A::StopAsking(a.chat.clone())).down(Align::Middle)).gap(5.0)
+            let stop = small("Stop", RED, A::StopAsking(a.chat.clone()));
+            if !a.is_in_project { return ends(words, stop.down(Align::Middle)).gap(5.0); }
+            let hide = small("Hide", theme.dim, A::HideAsking(a.chat.clone())).tip("Takes it off this list, for when you already stopped it in Claude. It does not stop it.");
+            ends(words, row(vec![hide, stop.tip("Open that project's main chat first. One line goes in it to stop the reports.")]).down(Align::Middle)).gap(5.0)
         });
         all.push(scroll("asks", column(list.collect()), 170.0));
     }
