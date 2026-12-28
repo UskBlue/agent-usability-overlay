@@ -449,7 +449,7 @@ fn a_walk_in_a_project() {
 const TOKEN: &str = "sk-ant-oat01-made-up-for-a-test-only-0000";
 fn fire_url(n: u32) -> String { format!("https://api.anthropic.com/v1/claude_code/routines/trig_01MADEUPFORTEST{n}/fire") }
 fn copies(r: &mut Rig, text: &str) { r.desk.pasteboard = Some(text.into()); r.tell(Event::Copied); }
-fn quiet_menu(r: &mut Rig) { r.press(Menu::Mine); r.choose("Projects"); }
+fn quiet_menu(r: &mut Rig) { r.press(Menu::Mine); r.choose("Send without typing (advanced)"); }
 /// Links the project on screen, as a person does it.
 fn link(r: &mut Rig, n: u32) {
     quiet_menu(r);
