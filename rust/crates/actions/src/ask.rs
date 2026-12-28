@@ -61,7 +61,7 @@ pub(crate) fn level(c: &Choices) -> String {
     let help = c.help();
     let is_alone = help.count == "0";
     let mut s = match c.level.as_str() {
-        "Quick" => "- Level: quick. Keep each idea short.",
+        "Quick" => "- Level: quick. Go by what you know from this chat already, and open no files to look around. Keep each idea short, with 3 shapes at most if it has a drawing.",
         "Deep" => "- Level: deep. Look at the project first, and go in many different directions.",
         _ => "- Level: normal. Look at the project first, and drop ideas that are too alike.",
     }.to_string();
@@ -87,8 +87,10 @@ pub fn walk(c: &Choices) -> String {
     let mut s = format!("GalleryWalk: brainstorm at least {} unique ideas for what we are working on in this chat. Make one private artifact of them and give me its link; only when artifacts are not available, an HTML file in the {IDEAS} folder.\n\n", c.count);
     s += &level(c);
     s += &styles(c);
-    s += "- The gallery is one web page. Each idea is a numbered card with its own small drawing, a short name, what it does in a plain sentence or two, how big the job is, and what to know first. Add tabs by topic with the best idea first, a pick button on every card and a \"Copy my picks\" button.\n";
-    if c.is_short { s += "- Short first: write only the name, one short line and the drawing. The full story comes later, only for ideas I pick.\n"; }
+    s += "- The gallery is one web page. Each idea is a numbered card with ";
+    s += if crate::gallery::has_drawings(c) { "its own small drawing, " } else { "no drawing, in a plain and simple page: " };
+    s += "a short name, what it does in a plain sentence or two, how big the job is, and what to know first. Add tabs by topic with the best idea first, a pick button on every card and a \"Copy my picks\" button.\n";
+    if c.is_short { s += &format!("- Short first: write only the name{}. The full story comes later, only for ideas I pick.\n", if crate::gallery::has_drawings(c) { ", one short line and the drawing" } else { " and one short line" }); }
     if c.is_plain { s += "- No big words: write every card for someone who does not write code.\n"; }
     if c.has_colors { s += "- Project colors: use the project's own main colors.\n"; }
     if c.is_remembering {

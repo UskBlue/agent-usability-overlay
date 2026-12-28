@@ -818,7 +818,7 @@ impl Core {
     /// About what the walk would take, as chosen now; "" without walks like it to go by.
     fn guess(&self) -> String {
         let c = &self.state.choices;
-        let ask = Ask { count: c.count.parse().unwrap_or(50), level: c.level.to_lowercase(), helpers: c.help().count.parse().unwrap_or(0), is_ready_made: true };
+        let ask = Ask { count: c.count.parse().unwrap_or(50), level: c.level.to_lowercase(), helpers: c.help().count.parse().unwrap_or(0), is_ready_made: true, is_light: c.look == "Minimal" };
         let Some(g) = self.walked.guess(&ask, self.here().is_some_and(|c| c.can_take_prompts)) else { return String::new() };
         let mut words = format!("About {} tokens", overlay_model::tokens(g.tokens));
         // What the limit went up by for the chats of this window tells what a walk is of it. After too little, that says nothing.
