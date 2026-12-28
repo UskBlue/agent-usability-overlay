@@ -828,6 +828,35 @@ fn a_schedule_in_a_project() {
     assert!(!r.all().contains("On a schedule"));
 }
 
+/// A linked project gets its schedule quietly, and is told to stop the same way, also while another one is on screen.
+#[test]
+fn a_schedule_goes_quietly_to_a_linked_project() {
+    use net::fire::Fired;
+    let mut r = rig();
+    r.look("My project");
+    link(&mut r, 1);
+    r.tell(Event::Key { menu: id_of(Menu::Mine), key: Key::Escape, held: Held::default() });
+    let went = |r: &mut Rig| { r.until("the answer", |r| !r.core.is_sending); let quiet: Vec<_> = std::mem::take(&mut r.quietly.lock().unwrap().1).into_iter().map(|q| q.1).collect(); (quiet, std::mem::take(&mut r.asked.lock().unwrap().1).len()) };
+    let line = actions::reports::set_up("every hour", "Sorted", "", true);
+    // Without an answer it may be there, so it can be stopped; and it is not typed as well.
+    for (end, says) in [(Fired::Sent, "Sent to Claude"), (Fired::Unsure, "Maybe sent, look there")] {
+        r.quietly.lock().unwrap().0 = end;
+        r.core.schedules.projects.clear();
+        r.core.start_asking(time::HOUR, &mut r.desk);
+        assert_eq!(went(&mut r), (vec![line.clone()], 0), "{end:?}");
+        assert!(r.core.says.report == says && r.core.schedules.projects.len() == 1 && r.core.schedules.projects[0].project == "p1", "{end:?}");
+        r.tick(4000);
+    }
+    *r.project.lock().unwrap() = Some("p2".into());
+    for (end, left) in [(Fired::Unsure, 1), (Fired::Sent, 0)] {
+        r.quietly.lock().unwrap().0 = end;
+        r.core.stop_in_project("p1".into(), &mut r.desk);
+        assert_eq!(went(&mut r), (vec![actions::reports::turn_off()], 0), "{end:?}");
+        assert_eq!(r.core.schedules.projects.len(), left, "{end:?}: on the list until Claude was told");
+        r.tick(4000);
+    }
+}
+
 #[test]
 fn a_to_do_list_and_only_what_is_new() {
     use overlay_model::todo::said;
