@@ -1,6 +1,6 @@
 //! What the overlay does. Everything here runs on one thread; slow work goes to others, which send back what to do next.
 use crate::{outside::*, sheet::*};
-use overlay_actions::{self as actions, ask, courier::{Kind, Wait}, gallery, keys::Action, menu::Page, picks::{self, Got, Walks}, reports::{self, Schedule, Schedules, Waits}, Courier, SavePoint, DIDNT_WORK};
+use overlay_actions::{self as actions, ask, courier::{Kind, Wait}, gallery, keys::Action, menu::Page, picks::{self, Got, Walks}, reports::{self, InProject, Schedule, Schedules, Waits}, Courier, SavePoint, DIDNT_WORK};
 use overlay_claude::walks::{Ask, Found};
 use overlay_menus::{self as menus, Effect, Facts, MenuState};
 use overlay_model::{time::{self, Ms}, App, Chat, Provider, Snapshot, Trouble};
@@ -715,7 +715,9 @@ impl Core {
                 Effect::Project => self.start_project(desk),
                 Effect::Report => { self.close(Menu::Report, desk); self.start_report(desk); }
                 Effect::StartAsking(every) => self.start_asking(every, desk),
+                Effect::StopAsking(id) if self.schedules.projects.iter().any(|p| p.project == id) => self.stop_in_project(id, desk),
                 Effect::StopAsking(chat) => { self.schedules.stop(&chat); self.is_bar_old = true; }
+                Effect::HideAsking(project) => { self.schedules.drop_project(&project); }
                 Effect::Press(n) => { self.close(Menu::Mine, desk); self.press_own(n, desk); }
                 Effect::MakeSave => self.start_save(desk),
                 Effect::PutBack(file) => self.put_back(file, desk),
@@ -997,37 +999,58 @@ impl Core {
         self.check_open();
         let c = &self.state.choices;
         // The main chat of a project is not one of the chats that are read here.
-        if let (None, App::Claude, Some(window)) = (self.here(), self.side.app, self.window) { let line = reports::line(&c.report, &c.report_extra); return self.report_in_project(window, line, desk); }
+        if let (None, App::Claude, Some(window)) = (self.here(), self.side.app, self.window) { let line = reports::line(&c.report, &c.report_extra); return self.report_in_project(window, line, None, desk, |_, _, _| {}); }
         let text = reports::words(&c.report, &c.report_extra);
         self.send_own(text, Says::Report, desk);
     }
-    fn report_in_project(&mut self, window: u64, line: String, desk: &mut dyn Desk) {
+    /// Types a line in the main chat of the project on screen, or of `only` that one. `after` gets how it went, and the project's id or "".
+    fn report_in_project(&mut self, window: u64, line: String, only: Option<String>, desk: &mut dyn Desk, after: impl FnOnce(&mut Core, Asked, &str) + Send + 'static) {
         self.is_sending = true;
         self.say(Says::Report, "Sending...", false, desk);
         let ask = self.ask_project.clone();
-        self.work(move || Ok((ask(window, &line, None).0, line)), |c, d, done| {
+        self.work(move || { let (asked, project) = ask(window, &line, only.as_deref()); Ok((asked, project, only.is_some(), line)) }, |c, d, done| {
             c.is_sending = false;
-            let words = match done {
-                Err(_) => DIDNT_WORK,
-                Ok((Asked::Sent, _)) => "Sent to Claude",
-                Ok((Asked::Elsewhere, _)) => c.no_chat(),
-                Ok((Asked::Draft, _)) => "Chat box isn't empty",
-                Ok((Asked::Many, _)) => "Show only one chat",
-                Ok((Asked::Left, _)) => "Look in the chat box",
-                Ok((Asked::No, line)) => if d.copy(&line).is_ok() { "Copied, paste it in" } else { DIDNT_WORK },
+            let Ok((asked, project, is_for_one, line)) = done else { c.say(Says::Report, DIDNT_WORK, true, d); return };
+            let words = match asked {
+                Asked::Sent => "Sent to Claude",
+                Asked::Elsewhere => if is_for_one { "Open that project first" } else { c.no_chat() },
+                Asked::Draft => "Chat box isn't empty",
+                Asked::Many => "Show only one chat",
+                Asked::Left => "Look in the chat box",
+                Asked::No => if d.copy(&line).is_ok() { "Copied, paste it in" } else { DIDNT_WORK },
             };
+            after(c, asked, &project);
             c.say(Says::Report, words, true, d);
+            if c.is_drawing(Menu::Report) { c.redraw_menus(); }
         });
     }
     /// From now on the open chat is asked again and again, also while another one is on screen.
     fn start_asking(&mut self, every: Ms, desk: &mut dyn Desk) {
         self.check_open();
+        if let (None, App::Claude, Some(window)) = (self.here(), self.side.app, self.window) { return self.start_in_project(window, every, desk); }
         let Some((chat, title)) = self.here().map(|c| (c.id.clone(), c.title.clone())) else { let words = self.no_chat(); self.say(Says::Report, words, true, desk); return };
         let c = &self.state.choices;
         let new = Schedule { chat, title, every, template: c.report.clone(), extra: c.report_extra.clone(), ..Default::default() };
         if !self.schedules.start(new, time::now()) { self.say(Says::Report, DIDNT_WORK, true, desk); }
         self.is_bar_old = true;
         self.ask_by_schedule(desk);
+    }
+    /// Claude makes the schedule in the main chat of a project and keeps it: the overlay would have to type there each time, over what the person is doing.
+    fn start_in_project(&mut self, window: u64, every: Ms, desk: &mut dyn Desk) {
+        if self.is_sending { return; }
+        // Claude takes none shorter, also when the menu was drawn for a Code chat.
+        let every = every.max(menus::SHORTEST_IN_PROJECT);
+        let (c, title) = (&self.state.choices, self.side.names.as_ref().and_then(|n| n.first()).cloned().unwrap_or_default());
+        let line = reports::set_up(&menus::every(every), &c.report, &c.report_extra);
+        self.report_in_project(window, line, None, desk, move |c, asked, project| {
+            // In the last two the person can still send it.
+            if matches!(asked, Asked::Sent | Asked::Left | Asked::No) && !project.is_empty() { c.schedules.add_project(InProject { project: project.into(), title, every }); }
+        });
+    }
+    /// It stays on the list until Claude was really told.
+    fn stop_in_project(&mut self, project: String, desk: &mut dyn Desk) {
+        let Some(window) = self.window.filter(|_| self.side.app == App::Claude && !self.is_sending) else { return };
+        self.report_in_project(window, reports::turn_off(), Some(project), desk, |c, asked, project| if asked == Asked::Sent { c.schedules.drop_project(project); });
     }
     /// Asks the chat whose time has come, one at a time. Nobody pressed anything, so nothing is copied when it can't be sent: it is tried again later.
     fn ask_by_schedule(&mut self, desk: &mut dyn Desk) {
@@ -1050,8 +1073,8 @@ impl Core {
             is_here: here == Some(&s.chat), chat: s.chat.clone(), title: s.title.clone(), every: s.every, next: actions::local::Local::of(s.next).0,
             waits: if s.next > now { "" } else { match Schedules::waits(s, &self.side.shot, self.side.is_at_max(&s.chat), now) {
                 Waits::No => "asking now", Waits::Chat => "waits until the chat is open", Waits::Person => "waits for your answer there", Waits::Limit => "waits for your limit to reset", Waits::Max => "waits, the chat is at its max",
-            } }.into(),
-        }).collect()
+            } }.into(), is_in_project: false,
+        }).chain(self.schedules.projects.iter().map(|p| menus::Asks { chat: p.project.clone(), title: if p.title.is_empty() { "A project".into() } else { p.title.clone() }, every: p.every, is_in_project: true, ..Default::default() })).collect()
     }
 
     // ---- Save points ----
