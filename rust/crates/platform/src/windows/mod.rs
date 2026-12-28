@@ -471,6 +471,7 @@ impl Desk for Overlay {
     fn scale(&self) -> f64 { self.scale }
     fn is_shown(&self) -> bool { self.is_shown }
     fn shape(&self, part: Part) -> Option<Shape> { self.parts[index(part)].shown }
+    fn part_at(&self, part: Part) -> Option<Rect> { let p = &self.parts[index(part)]; p.shown.map(|_| sys::window_rect(p.h)) }
     fn set_part(&mut self, part: Part, face: Face) {
         let i = index(part);
         if self.faces[i] == face { return; }

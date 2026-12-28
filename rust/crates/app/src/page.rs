@@ -9,7 +9,7 @@ pub fn draw_to(file: &std::path::Path, shot: Option<&Snapshot>, state: &MenuStat
     let page = match shot {
         None => sample::page(theme, &clock, more),
         Some(shot) => {
-            let mut panels = vec![column(vec![pill(shot, theme, true), usage(shot, &Lists::default(), theme, &clock).drop_actions().gap(4.0)]), logistics(shot, &Lists::default(), theme, &clock).drop_actions()];
+            let mut panels = vec![column(vec![pill(shot, theme, true, false), usage(shot, &Lists::default(), theme, &clock).drop_actions().gap(4.0)]), logistics(shot, &Lists::default(), theme, &clock).drop_actions()];
             panels.append(&mut more);
             boxed(wrap(panels.into_iter().map(|p| column(vec![p]).margin(0.0, 0.0, 14.0, 14.0).down(Align::Start)).collect()).wide(1600.0), Skin { back: Color::rgb(0x1B1B1B), pad: Edges::all(12.0), ..Skin::default() })
         }

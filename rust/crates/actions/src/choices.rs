@@ -79,6 +79,10 @@ pub struct Choices {
     /// In the order of LEVELS.
     pub help: [Help; 3],
     pub hidden: Vec<String>,
+    /// The names of PARTS in the order the person dragged them to, with a "|" between the left, middle and right row. Empty: the first order.
+    pub order: Vec<String>,
+    /// The buttons in the title bar have no names on them.
+    pub is_icons: bool,
     /// What the person chose; None when they never touched the switch, and then it isn't saved either. Versions 2 to 11 saved "off" for both, so an "off" in the file stays off.
     auto_sync: Option<bool>,
     file: PathBuf,
@@ -103,7 +107,8 @@ impl Choices {
             keys: Keys::of(&map), picked: STYLES.iter().filter(|s| picks("styles", s.0)).map(|s| s.0.into()).collect(),
             look: one_of(&map, "galleryLook", &LOOKS, "Wall"), is_short: is("galleryShort"), is_plain: is("galleryPlain"), has_colors: is("galleryColors"),
             help: ["0", "0", "4"].map(|n| Help { count: n.into(), model: "Same".into() }),
-            is_remembering: map.get("remember").and_then(Value::as_bool).unwrap_or(true), hidden: PARTS.iter().filter(|p| picks("hidden", p)).map(|p| p.to_string()).collect(),
+            is_remembering: map.get("remember").and_then(Value::as_bool).unwrap_or(true), hidden: PARTS.iter().filter(|p| picks("hidden", p)).map(|p| p.to_string()).collect(), is_icons: is("iconsOnly"),
+            order: items(&map, "order").iter().filter_map(Value::as_str).filter(|n| *n == "|" || PARTS.contains(n)).map(String::from).collect(),
             auto_sync: map.get("autoSync").and_then(Value::as_bool), file: file.into(),
         };
         c.set_count(str(&map, "count"));
@@ -116,7 +121,7 @@ impl Choices {
     /// False when it could not be written.
     pub fn save(&self) -> bool {
         let mut map = json!({
-            "count": self.count, "level": self.level, "styles": self.picked, "walkExtra": self.walk_extra, "remember": self.is_remembering, "hidden": self.hidden,
+            "count": self.count, "level": self.level, "styles": self.picked, "walkExtra": self.walk_extra, "remember": self.is_remembering, "hidden": self.hidden, "order": self.order, "iconsOnly": self.is_icons,
             "detail": self.detail, "agents": self.agents, "action": self.action, "newExtra": self.new_extra,
             "projectIdea": self.idea, "projectName": self.project_name, "projectPrompt": self.project_prompt, "projectGitHub": self.github, "projectStart": self.start,
             "report": self.report, "reportExtra": self.report_extra, "reportOften": self.often, "reportUnit": self.unit,
@@ -161,10 +166,17 @@ mod tests {
         assert!(!fs::read_to_string(&p).unwrap().contains("autoSync"), "a switch never touched is not saved");
         let mut e = Choices::new(&p);
         assert!(e.count == "75" && e.walk_extra == "x\"y" && !e.is_remembering && e.hidden == ["Logistics"] && !e.shows("Logistics") && e.shows("Sync"));
+        assert!(!e.is_icons, "names on the buttons until the person takes them off");
+        e.is_icons = true; e.save();
+        assert!(Choices::new(&p).is_icons);
         e.set_auto_sync(false); e.save();
         assert!(!Choices::new(&p).is_auto_sync());
         fs::write(&p, r#"{"hidden":["nonsense",5,"Usage"]}"#).unwrap();
         assert_eq!(Choices::new(&p).hidden, ["Usage"], "unknown ones skipped");
+        assert!(Choices::new(&p).order.is_empty(), "the first order");
+        fs::write(&p, r#"{"order":["Usage",5,"nonsense","|","Sync","|"]}"#).unwrap();
+        let o = Choices::new(&p); o.save();
+        assert_eq!((o.order, Choices::new(&p).order.join(",")), (["Usage", "|", "Sync", "|"].map(String::from).to_vec(), "Usage,|,Sync,|".to_string()));
         let mut one = Choices::new(&p); one.picked = vec!["Optimization".into()]; one.save();
         assert!(Choices::new(&p).picked == ["Optimization"] && ask::walk(&Choices::new(&p)).contains("every idea is about this:\n  - Optimization: "));
         fs::write(&p, r#"{"style":"Fun"}"#).unwrap();

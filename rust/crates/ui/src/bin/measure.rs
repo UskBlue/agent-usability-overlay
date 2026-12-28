@@ -33,7 +33,7 @@ fn main() {
         for _ in 0..200 { v.set(text, make(), 9000); assert!(v.draw(text, &mut px, false, 9000).is_none()); }
         println!("{name:<17} {first:>8.2} ms first {later:>8.2} ms later {:>8.3} ms when nothing changed", t.elapsed().as_secs_f64() * 5.0);
     }
-    go("usage button", &text, scale, &|| pill::<()>(&shot, &Theme::DARK, false));
+    go("usage button", &text, scale, &|| pill::<()>(&shot, &Theme::DARK, false, false));
     go("right buttons", &text, scale, &|| bar.row(Row::Right, false, &Theme::DARK));
     go("middle buttons", &text, scale, &|| bar.row(Row::Middle, false, &Theme::DARK));
     go("left buttons", &text, scale, &|| bar.row(Row::Left, false, &Theme::DARK));

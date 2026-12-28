@@ -38,7 +38,7 @@ pub struct Spot { pub shape: Shape, pub x: i32, pub y: i32, pub size: Size }
 
 /// Which parts are without their words now.
 #[derive(Debug, Clone, Default)]
-pub struct Layout { is_middle_tight: bool, is_left_tight: bool }
+pub struct Layout { is_right_tight: bool, is_middle_tight: bool, is_left_tight: bool }
 
 impl Layout {
     /// In the order of `Part::ALL`. None: hidden by the person, or no room at all, as it must not cover the app's own buttons.
@@ -47,6 +47,8 @@ impl Layout {
         let (y, gap) = (taken.middle.unwrap_or(px(target.middle)), px(8.0));
         let (from, to) = (px(target.from), wide - px(target.right));
         let mut taken = taken.at(wide);
+        // Longer words that only show for a moment may not push all the buttons away.
+        let tight = |face: &Face, was: bool, has_room: &dyn Fn(i32) -> bool| face.tight.is_some() && (!has_room(face.usual_width.unwrap_or(face.full.size.w)) || face.usual_width.is_some() && (was || !has_room(face.full.size.w)));
         let spot = |face: &Face, is_tight: bool, at: &dyn Fn(Size) -> Option<i32>| {
             let (shape, picture) = match &face.tight { Some(p) if is_tight => (Shape::Tight, p), _ => (Shape::Full, &face.full) };
             let size = picture.size;
@@ -55,20 +57,18 @@ impl Layout {
         let around = |s: &Spot| Span::new(s.x - gap, s.x + s.size.w + gap);
 
         let [right, middle, left] = faces;
-        let is_tight = fit(&taken, from, to, right.full.size.w, to, gap).is_none();
-        let right = spot(right, is_tight, &|s| fit(&taken, from, to, s.w, to - s.w, gap));
+        self.is_right_tight = tight(right, self.is_right_tight, &|w| fit(&taken, from, to, w, to, gap).is_some());
+        let right = spot(right, self.is_right_tight, &|s| fit(&taken, from, to, s.w, to - s.w, gap));
         taken.extend(right.as_ref().map(around));
 
         // As far left as it can be, beside the app's own buttons, with as much room there as above it.
         let beside = |s: Size| fit_left(&taken, px(target.left_from), to, s.w, y - s.h / 2);
-        if left.tight.is_none() { self.is_left_tight = false; } else if beside(left.full.size).is_none() { self.is_left_tight = true; }
+        self.is_left_tight = tight(left, self.is_left_tight, &|w| beside(Size { w, h: left.full.size.h }).is_some());
         let left = spot(left, self.is_left_tight, &beside);
         taken.extend(left.as_ref().map(around));
 
         let centred = |w: i32| fit(&taken, from, to, w, (wide - w) / 2, gap);
-        // Longer words that only show for a moment may not push all the buttons away.
-        let full = middle.full.size.w;
-        self.is_middle_tight = centred(middle.usual_width.unwrap_or(full)).is_none() || middle.usual_width.is_some() && (self.is_middle_tight || centred(full).is_none());
+        self.is_middle_tight = tight(middle, self.is_middle_tight, &|w| centred(w).is_some());
         let middle = spot(middle, self.is_middle_tight, &|s| centred(s.w));
         [right, middle, left]
     }
@@ -130,10 +130,13 @@ mod tests {
         assert_eq!(shapes(&mut l, 1200, &f), "FFF", "the usual ones come back");
         // The left part's own words.
         f[1] = face(0, None);
-        f[2] = face(600, Some(90));
+        f[2] = Face { usual_width: Some(90), ..face(600, Some(90)) };
         assert_eq!(shapes(&mut l, 900, &f), "F-T");
-        f[2] = face(100, Some(90));
+        f[2] = Face { usual_width: Some(90), ..face(100, Some(90)) };
         assert_eq!(shapes(&mut l, 900, &f), "F-T", "stays so while it says something");
+        // Buttons with words that were dragged there.
+        f[2] = face(500, Some(90));
+        assert_eq!([900, 1500, 900].map(|w| shapes(&mut l, w, &f)).join(" "), "F-T F-F F-T", "the words come back with the room");
         f[2] = face(90, None);
         assert_eq!(shapes(&mut l, 900, &f), "F-F");
         assert_eq!(shapes(&mut l, 900, &[face(0, None), face(0, Some(0)), face(0, None)]), "---", "all hidden by the person");

@@ -430,6 +430,23 @@ fn settings_show_and_hide() {
     assert!(!s.choices.shows("Logistics"));
     assert_eq!(press(Menu::Settings, &mut s, &f, "Show all"), [E::Save, E::PartsChanged]);
     assert!(s.choices.hidden.is_empty());
+    assert!(!has(Menu::Settings, &s, &f, "Back to the first order"));
+    s.choices.order = vec!["Usage".into(), "|".into(), "Sync".into()];
+    assert_eq!(press(Menu::Settings, &mut s, &f, "Back to the first order"), [E::Save, E::PartsChanged]);
+    assert!(s.choices.order.is_empty());
+}
+
+#[test]
+fn icons_only_is_a_switch() {
+    let (mut s, f) = (MenuState::default(), facts());
+    assert!(!s.choices.is_icons);
+    assert_eq!(press(Menu::Settings, &mut s, &f, "Icons only"), [E::Save, E::PartsChanged]);
+    assert!(s.choices.is_icons && s.choices.hidden.is_empty());
+    s.choices.hidden.push("Usage".into());
+    press(Menu::Settings, &mut s, &f, "Show all");
+    assert!(s.choices.is_icons, "that is for hidden buttons only");
+    press(Menu::Settings, &mut s, &f, "Icons only");
+    assert!(!s.choices.is_icons);
 }
 
 #[test]

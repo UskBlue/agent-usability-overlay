@@ -12,7 +12,7 @@ pub enum Raw { Mouse(isize, Mouse), Key(isize, Key, Held), Text(isize, String), 
 pub mod change { pub const FRONT: u32 = 1; pub const MOVED: u32 = 2; pub const LOOK: u32 = 4; pub const CHECK: u32 = 8; }
 
 #[derive(Default)]
-pub struct Inbox { pub raw: RefCell<VecDeque<Raw>>, pub changes: Cell<u32>, pub app: Cell<isize>, pub is_held: Cell<bool>, pub cursor: Cell<Cursor>, half: Cell<u16>, over: Cell<(isize, i32, i32)> }
+pub struct Inbox { pub raw: RefCell<VecDeque<Raw>>, pub changes: Cell<u32>, pub app: Cell<isize>, pub is_held: Cell<bool>, pub cursor: Cell<Cursor>, half: Cell<u16>, /** The left button is held on a part. */ holds: Cell<bool>, over: Cell<(isize, i32, i32)> }
 const WM_MOUSELEAVE: u32 = 0x02A3;
 thread_local! { pub static INBOX: Inbox = Inbox::default(); }
 
@@ -90,8 +90,10 @@ unsafe extern "system" fn on_message(h: HWND, message: u32, w: WPARAM, l: LPARAM
             }
             WM_MOUSELEAVE if GetCapture() == h => {} // A button is held: it is told once that is let go.
             WM_MOUSELEAVE => { i.over.set((0, 0, 0)); put(Raw::Mouse(id, Mouse::Leave)); }
-            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => { if is_menu { SetCapture(h); } put(Raw::Mouse(id, Mouse::Down { x, y, button, at })); }
-            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => { put(Raw::Mouse(id, Mouse::Up { x, y, button, at })); if is_menu { _ = ReleaseCapture(); tell_leave(h); } }
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => { if is_menu { SetCapture(h); } else if message == WM_LBUTTONDOWN { SetCapture(h); i.holds.set(true); } put(Raw::Mouse(id, Mouse::Down { x, y, button, at })); }
+            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => { put(Raw::Mouse(id, Mouse::Up { x, y, button, at })); if is_menu || message == WM_LBUTTONUP && i.holds.take() { _ = ReleaseCapture(); tell_leave(h); } }
+            // Something else took the mouse, or the part went out of sight: the button is not told to be let go then.
+            WM_CAPTURECHANGED => if !is_menu && i.holds.take() { i.over.set((0, 0, 0)); put(Raw::Mouse(id, Mouse::Leave)); },
             WM_MOUSEWHEEL => {
                 let r = sys::window_rect(h);
                 put(Raw::Mouse(id, Mouse::Wheel { x: x - r.l, y: y - r.t, notches: (w.0 >> 16) as i16 as f64 / 120.0 }));

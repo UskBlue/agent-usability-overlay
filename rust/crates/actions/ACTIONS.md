@@ -16,7 +16,7 @@ The buttons act on the chat on screen: `chats` with `is_open` and no `pc`. None 
 | An own button | `courier.send(&chat.id, &own.text, Kind::Own)` if `chat.can_take_own`, then the `Wait`; "Sent to Claude". Otherwise, or if it fails: copy the text; "Copied, paste it in" or `DIDNT_WORK` |
 | A key | `keys::action(n)`: n is the hot key's number less one, and a place in `keys::ACTIONS` |
 
-Words stay 4 seconds, those of Save point 5. The first `OwnButton::ON_BAR` own buttons are on the bar. `choices.shows(part)` for each of `choices::PARTS`.
+Words stay 4 seconds, those of Save point 5. The first `OwnButton::ON_BAR` own buttons are on the bar. `choices.shows(part)` for each of `choices::PARTS`; `choices.order` has their names in the order the person dragged them to.
 
 ## GalleryWalk menu
 `choices::{COUNTS, LEVELS, STYLES, MOST_IDEAS}`; after setting `count` or `level`: `choices.save()`. `menu::type_count` for the box of an own number (save on leaving it), `menu::pick_style`, `menu::style_tip`, `menu::level_hint`. `LOOKS`, `is_short`, `is_plain`, `has_colors`; `HELPERS` and `MODELS` for `help_mut()`, which is that of the chosen level. When the menu opens: `gallery::collect(folder)`. Past ideas: `ask::past(folder)`, `menu::walks`; a click on a walk: `menu::page(&page, folder)`.

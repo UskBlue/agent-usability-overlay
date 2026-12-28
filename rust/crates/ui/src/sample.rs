@@ -35,9 +35,9 @@ pub fn page(theme: &Theme, clock: &Clock, more: Vec<El<()>>) -> El<()> {
     fresh.limits.push(Limit { kind: "five_hour".into(), percent: 80.0, resets_at: Some(overlay_model::time::now() - 5000) });
     let mut busy = shot(clock.now);
     for c in &mut busy.chats { c.is_waiting = false; }
-    let mut lit = pill(&s, theme, true);
+    let mut lit = pill(&s, theme, true, false);
     if let Kind::Box(k, _) = &mut lit.kind { k.back = AMBER.with(0.42); }
-    let pills = row([pill(&fresh, theme, false), pill(&busy, theme, false), lit].into_iter().map(apart).collect()).across(Align::End).margin(0.0, 0.0, 0.0, 4.0);
+    let pills = row([pill(&fresh, theme, false, false), pill(&busy, theme, false, false), lit].into_iter().map(apart).collect()).across(Align::End).margin(0.0, 0.0, 0.0, 4.0);
     let both = column(vec![pills, usage(&s, &lists(), theme, clock).drop_actions()]);
     let t = theme.text;
     let bar = row(vec![main_part(icon(Icon::Frames, t), "GalleryWalk", theme), arrow_part(theme, true), main_part(icon(Icon::Baton, t), "Continue with New", theme), arrow_part(theme, false), logistics_pill(1, theme, true, false), main_part(icon(Icon::Folder, t), "New project", theme), arrow_part(theme, false), main_part(dot(icon(Icon::Report, t), Some(BLUE)), "Progress", theme), arrow_part(theme, false), main_part(icon(Icon::Disk, t), "Save point", theme), arrow_part(theme, false),

@@ -165,6 +165,10 @@ pub struct Choices {
     pub own: Vec<OwnButton>,
     pub keys: Keys,
     pub hidden: Vec<String>,
+    /// Names of PARTS from left to right, with a "|" between the rows of the title bar. Empty: the order they have at first.
+    pub order: Vec<String>,
+    /// The buttons in the title bar have no names on them.
+    pub is_icons: bool,
     /// As it works now. `touched_auto_sync` tells if the person ever chose it: else it isn't saved.
     pub is_auto_sync: bool,
     pub touched_auto_sync: bool,
@@ -174,7 +178,7 @@ impl Default for Choices {
         Choices {
             count: "50".into(), level: "Normal".into(), picked: vec!["Visual".into(), "Function".into()], walk_extra: String::new(), is_remembering: true,
             look: "Wall".into(), is_short: false, is_plain: false, has_colors: false, help: ["0", "0", "4"].map(|n| Help { count: n.into(), model: "Same".into() }),
-            detail: "Medium".into(), agents: "Short".into(), action: "Next step".into(), new_extra: String::new(), idea: String::new(), project_name: String::new(), project_prompt: String::new(), github: "Ask me".into(), start: "New project".into(), report: "Sorted".into(), report_extra: String::new(), often: "30".into(), unit: "Minutes".into(), own: vec![], keys: Keys::default(), hidden: vec![],
+            detail: "Medium".into(), agents: "Short".into(), action: "Next step".into(), new_extra: String::new(), idea: String::new(), project_name: String::new(), project_prompt: String::new(), github: "Ask me".into(), start: "New project".into(), report: "Sorted".into(), report_extra: String::new(), often: "30".into(), unit: "Minutes".into(), own: vec![], keys: Keys::default(), hidden: vec![], order: vec![], is_icons: false,
             is_auto_sync: true, touched_auto_sync: false,
         }
     }

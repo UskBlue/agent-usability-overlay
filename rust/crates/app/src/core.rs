@@ -9,7 +9,7 @@ use overlay_platform::{self as platform, Anchor, By, Desk, Edge, Event, MenuId, 
 use overlay_setup::life::{Doing, Restart};
 use overlay_sync::{self as sync, GitSync};
 use overlay_titlebar::{chat::Asked, project::{Made, NewProject, PROJECTS_PAGE}, Look, Recent, TargetApp};
-use overlay_ui::{self as ui, BarAction, Clock, Input, ListAction, Lists, Menu, Row, Shown, Text, Theme};
+use overlay_ui::{self as ui, BarAction, Clock, Gap, Input, Item, ListAction, Lists, Menu, Order, Row, Shown, Text, Theme};
 use std::{collections::HashMap, panic::{catch_unwind, AssertUnwindSafe}, path::{Path, PathBuf}, sync::{mpsc, Arc}, thread, time::Duration};
 
 type News = Box<dyn FnOnce(&mut Core, &mut dyn Desk) + Send>;
@@ -43,6 +43,8 @@ const CONTEXT: MenuId = 10;
 const TORN: MenuId = 16;
 /// So far the pointer goes, in pixels at 100%, before a menu comes along.
 const PULL: f32 = 8.0;
+/// So far above or below the title bar, in pixels at 100%, a dragged button can be let go to leave it where it was.
+const FAR: f32 = 40.0;
 const REFRESH: TimerId = 0;
 const DRAW: TimerId = 1;
 /// Those from here on are used once.
@@ -90,6 +92,9 @@ impl Side {
     fn is_at_max(&self, chat: &str) -> bool { let now = time::now(); self.caps.stops.iter().any(|s| s.until > now && (s.chat == chat || s.helpers.iter().any(|h| h == chat))) }
 }
 
+/// A button of the title bar that the person holds, and where. Once it `is_moving`, letting go puts it in the gap `to`.
+struct Carry { item: Item, part: Part, from: (i32, i32), is_moving: bool, to: Option<Gap>, ghost: Pixels }
+
 pub struct Core {
     /** The app it sits on. */ side: Side, others: Vec<Side>, apps: Vec<App>, plugin: Arc<dyn Fn(bool) -> Result<(), Trouble> + Send + Sync>,
     paths: Arc<actions::Paths>, post: Post, inbox: mpsc::Receiver<News>,
@@ -103,7 +108,7 @@ pub struct Core {
     walks: Walks, /** Picks that no chat took yet: the walk they are from, and the words. */ waiting: Option<(picks::Walk, String)>, /** Goes up with each press, so that only the last one is still tried. */ picks_turn: u32, schedules: Schedules,
     says: ui::Says, turns: [u32; 7], is_sending: bool, is_quitting: bool, is_alone: bool, make_project: MakeProject, ask_project: AskProject, is_replaced: bool, has_new: bool, wants_pcs: bool,
 
-    text: Text, theme: Theme, scale: f32, strips: [Strip; 3], is_bar_old: bool,
+    text: Text, theme: Theme, scale: f32, strips: [Strip; 3], is_bar_old: bool, /** A button that is held, and maybe dragged. */ carry: Option<Carry>,
     torn: Vec<Sheet>, /** Where a menu is held to drag it. */ grab: Option<(MenuId, i32, i32)>,
     sheet: Option<Sheet>, context: Option<Anchor>, usage_view: Option<Drawn<ListAction>>, hover: Option<Place>, tip: Option<(String, i32)>, cursor: ui::Cursor,
     clicked_at: u32, last_down: Option<(u32, i32, i32)>,
@@ -139,7 +144,7 @@ impl Core {
             window: None,
             state: MenuState { choices: to_menus(&choices), ..Default::default() }, choices, sync, paths,
             says: ui::Says::default(), turns: [0; 7], is_sending: false, is_quitting: false, is_alone: false, make_project: o.make_project, ask_project: o.ask_project, is_replaced: false, has_new: false, wants_pcs: false,
-            text: Text::new(), theme: Theme::DARK, scale: 1.0, strips: std::array::from_fn(|_| Strip::new(1.0)), is_bar_old: true,
+            text: Text::new(), theme: Theme::DARK, scale: 1.0, strips: std::array::from_fn(|_| Strip::new(1.0)), is_bar_old: true, carry: None,
             sheet: None, context: None, usage_view: None, hover: None, tip: None, cursor: ui::Cursor::Arrow, clicked_at: 0, last_down: None, later: HashMap::new(), next_later: FIRST_LATER,
         }
     }
@@ -218,6 +223,7 @@ impl Core {
     fn go_to(&mut self, at: usize, desk: &mut dyn Desk) {
         let Some(to) = self.apps.get(at).and_then(|app| self.others.iter().position(|s| s.app == *app)) else { return };
         self.put_away(desk);
+        self.let_go(false, desk);
         std::mem::swap(&mut self.side, &mut self.others[to]);
         // Menus that were torn off stay, and go along.
         let from = &self.others[to].lists;
@@ -324,6 +330,7 @@ impl Core {
     fn is_drawing(&self, menu: Menu) -> bool { self.is_open(menu) || self.is_torn(menu) }
 
     fn rescale(&mut self, desk: &mut dyn Desk) {
+        self.let_go(false, desk);
         self.scale = desk.scale() as f32;
         self.strips = std::array::from_fn(|_| Strip::new(self.scale));
         self.usage_view = None;
@@ -341,23 +348,23 @@ impl Core {
     fn bar(&self) -> ui::Bar {
         let c = &self.state.choices;
         ui::Bar {
-            shot: self.side.shot.clone(), here: self.here().cloned(), shown: self.shown(), says: self.says.clone(), ideas: c.count.clone(), own: c.own.iter().take(2).map(|o| (o.name.clone(), o.icon.clone())).collect(),
+            shot: self.side.shot.clone(), here: self.here().cloned(), shown: self.shown(), order: self.order(), drag: self.carry.as_ref().filter(|c| c.is_moving).map(|c| (c.item, c.to)), is_icons: c.is_icons, says: self.says.clone(), ideas: c.count.clone(), own: c.own.iter().take(2).map(|o| (o.name.clone(), o.icon.clone())).collect(),
             asks: self.here().and_then(|c| self.schedules.of(&c.id)).map_or(String::new(), |s| menus::every(s.every)), has_new: self.has_new, has_link: self.folder().is_some_and(|f| sync::Repo::parse(&self.sync.url_for(&f)).is_some()), open: self.sheet.as_ref().and_then(|s| s.menu),
         }
     }
 
+    fn order(&self) -> Order { Order::of(&self.state.choices.order) }
+
     fn build_bar(&mut self, now: Ms) {
         self.is_bar_old = false;
         let bar = self.bar();
-        let is_saying = [&bar.says.walk, &bar.says.new, &bar.says.project, &bar.says.report, &bar.says.save, &bar.says.own].iter().any(|s| !s.is_empty());
-        let usual = is_saying.then(|| {
-            let mut v = ui::View::new(self.scale);
-            v.set(&self.text, ui::Bar { says: ui::Says::default(), ..bar.clone() }.row(Row::Middle, false, &self.theme), now);
-            v.size().0
-        });
+        let is_saying = [&bar.says.walk, &bar.says.new, &bar.says.project, &bar.says.report, &bar.says.save, &bar.says.own, &bar.says.sync].iter().any(|s| !s.is_empty());
+        let silent = is_saying.then(|| ui::Bar { says: ui::Says::default(), ..bar.clone() });
         for row in [Row::Right, Row::Middle, Row::Left] {
             let (full, tight) = (bar.row(row, false, &self.theme), bar.row(row, true, &self.theme));
-            self.strips[index(row_part(row))].set(&self.text, full, tight, usual.filter(|_| row == Row::Middle), now);
+            // Any button can be in any row, so each can say something for a moment.
+            let usual = silent.as_ref().map(|b| b.row(row, false, &self.theme)).filter(|u| *u != full).map(|u| { let mut v = ui::View::new(self.scale); v.set(&self.text, u, now); v.size().0 });
+            self.strips[index(row_part(row))].set(&self.text, full, tight, usual, now);
         }
     }
 
@@ -379,6 +386,7 @@ impl Core {
             if let Some(c) = sheet.caret() { desk.set_caret(id_of(menu) + TORN, platform::Rect::new(c.l, c.t, c.r, c.b)); }
         }
         let (tip, cursor) = match self.hover {
+            _ if self.carry.as_ref().is_some_and(|c| c.is_moving) => (None, ui::Cursor::Hand),
             Some(Place::Menu(m)) if m >= TORN => self.torn.iter().find(|s| s.menu.map(id_of) == Some(m - TORN)).map_or((None, ui::Cursor::Arrow), |s| (s.tip(now), s.cursor())),
             Some(Place::Menu(m)) if self.sheet_id() == Some(m) => self.sheet.as_ref().map_or((None, ui::Cursor::Arrow), |s| (s.tip(now), s.cursor())),
             Some(Place::Part(part, shape)) => { let v = self.view(part, shape); (v.tip(now), v.cursor()) }
@@ -408,7 +416,7 @@ impl Core {
 
     /// The button a menu hangs under. None while there is no room for it.
     fn anchor(&self, menu: Menu, desk: &dyn Desk) -> Option<Anchor> {
-        let (row, id) = ui::row_of(menu, self.shown());
+        let (row, id) = ui::row_of(menu, self.shown(), &self.order());
         let part = row_part(row);
         let r = self.view(part, desk.shape(part)?).rect_of(id)?;
         Some(Anchor { part, button: platform::Rect::new(r.l, r.t, r.r, r.b), edge: if row == Row::Right { Edge::Right } else { Edge::Left } })
@@ -564,6 +572,60 @@ impl Core {
         }
     }
 
+    // ---- Buttons dragged to another place ----
+
+    fn item_at(&self, part: Part, shape: Shape, x: i32, y: i32) -> Option<Item> {
+        let v = self.view(part, shape);
+        Item::ALL.into_iter().find(|i| v.rect_of(i.id()).is_some_and(|r| x >= r.l && x < r.r && y >= r.t && y < r.b))
+    }
+    /// The gap between buttons that is nearest to this place on the screen. None well above or below the title bar, and where the button would stay as it is.
+    fn gap_at(&self, item: Item, x: i32, y: i32, desk: &dyn Desk) -> Option<Gap> {
+        let (bar, far) = (self.bar(), (FAR * self.scale) as i32);
+        let mut all: Vec<(i32, Gap)> = vec![];
+        for row in [Row::Left, Row::Middle, Row::Right] {
+            let part = row_part(row);
+            let (Some(at), Some(shape)) = (desk.part_at(part), desk.shape(part)) else { continue };
+            if y < at.t - far || y > at.b + far { continue; }
+            let (v, items) = (self.view(part, shape), bar.items(row));
+            all.extend(items.iter().filter_map(|i| Some((at.l + v.rect_of(i.id())?.l, Gap { row, before: Some(*i) }))));
+            let end = match items.last() { Some(i) => v.rect_of(i.id()).map(|r| r.r), None if row == Row::Left => Some(0), None => v.rect_of("bar empty").map(|r| (r.l + r.r) / 2) };
+            all.extend(end.map(|e| (at.l + e, Gap { row, before: None })));
+        }
+        let to = all.into_iter().min_by_key(|(at, _)| (at - x).abs())?.1;
+        let row = bar.items(to.row);
+        let stays = row.iter().position(|i| *i == item).is_some_and(|n| to.before == Some(item) || to.before == row.get(n + 1).copied());
+        (!stays).then_some(to)
+    }
+    /// The pointer moved while it holds a button. True when the button is dragged along.
+    fn carry(&mut self, x: i32, y: i32, desk: &mut dyn Desk) -> bool {
+        let Some(Carry { item, part, from, is_moving, .. }) = self.carry else { return false };
+        if !is_moving {
+            if ((x - from.0).abs().max((y - from.1).abs()) as f32) < PULL * self.scale { return false; }
+            let (bar, is_tight, now) = (self.bar(), desk.shape(part) == Some(Shape::Tight), time::now());
+            let strip = &mut self.strips[index(part)];
+            for v in [&mut strip.full.view, &mut strip.tight.view] { v.forget_press(now); }
+            let (w, h, px) = ui::picture(&self.text, &bar.ghost(item, is_tight, &self.theme), self.scale);
+            if let Some(c) = &mut self.carry { (c.is_moving, c.ghost) = (true, Pixels::new(w, h, px).unwrap_or_default()); }
+            (self.is_bar_old, self.tip) = (true, None);
+        }
+        let to = desk.part_at(part).and_then(|at| self.gap_at(item, at.l + x, at.t + y, desk));
+        let Some(c) = &mut self.carry else { return false };
+        if c.to != to { c.to = to; self.is_bar_old = true; }
+        desk.set_tip(Some(c.ghost.clone())); // Shown at the pointer, so each time anew.
+        true
+    }
+    /// The button that is held is let go, or the drag is broken off. True when it was dragged, and so was not clicked.
+    fn let_go(&mut self, is_dropped: bool, desk: &mut dyn Desk) -> bool {
+        let Some(c) = self.carry.take().filter(|c| c.is_moving) else { return false };
+        desk.set_tip(None);
+        self.is_bar_old = true;
+        if let Some(to) = c.to.filter(|_| is_dropped) {
+            self.state.choices.order = self.order().moved(c.item, to).names();
+            self.carry_out(vec![Effect::Save, Effect::PartsChanged], desk);
+        }
+        true
+    }
+
     // ---- The mouse and the keyboard ----
 
     fn mouse(&mut self, on: Place, what: Mouse, desk: &mut dyn Desk) {
@@ -572,6 +634,16 @@ impl Core {
             Mouse::Move { x, y } if self.grab.is_some_and(|g| on == Place::Menu(g.0)) => if self.pull(x, y, desk) { return; },
             Mouse::Up { .. } | Mouse::Leave => if let Some((id, ..)) = self.grab.take() { if id >= TORN { desk.drop_torn(id); } },
             _ => {}
+        }
+        match what {
+            Mouse::Move { x, y } => if self.carry(x, y, desk) { return; },
+            Mouse::Up { button: platform::Button::Left, .. } => if self.let_go(true, desk) { return; },
+            Mouse::Leave => { self.let_go(false, desk); }
+            // The other buttons and the wheel do nothing to a button that is dragged.
+            _ => if self.carry.as_ref().is_some_and(|c| c.is_moving) { return; },
+        }
+        if let (Place::Part(part, shape), Mouse::Down { x, y, button: platform::Button::Left, .. }) = (on, what) {
+            self.carry = self.item_at(part, shape, x, y).map(|item| Carry { item, part, from: (x, y), is_moving: false, to: None, ghost: Pixels::default() });
         }
         let input = match what {
             Mouse::Move { x, y } => Input::Move { x, y },
@@ -1324,18 +1396,19 @@ fn to_menus(c: &actions::Choices) -> menus::Choices {
         look: c.look.clone(), is_short: c.is_short, is_plain: c.is_plain, has_colors: c.has_colors, help: c.help.clone().map(|h| menus::Help { count: h.count, model: h.model }), detail: c.detail.clone(), agents: c.agents.clone(), action: c.action.clone(), new_extra: c.new_extra.clone(),
         idea: c.idea.clone(), project_name: c.project_name.clone(), project_prompt: c.project_prompt.clone(), github: c.github.clone(), start: c.start.clone(),
         own: c.own.iter().map(|o| menus::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect(), keys: menus::Keys { chosen: std::array::from_fn(|i| c.keys.chosen(i).into()), ..Default::default() },
-        report: c.report.clone(), report_extra: c.report_extra.clone(), often: c.often.clone(), unit: c.unit.clone(), hidden: c.hidden.clone(), is_auto_sync: c.is_auto_sync(), touched_auto_sync: false,
+        report: c.report.clone(), report_extra: c.report_extra.clone(), often: c.often.clone(), unit: c.unit.clone(), hidden: c.hidden.clone(), order: c.order.clone(), is_icons: c.is_icons, is_auto_sync: c.is_auto_sync(), touched_auto_sync: false,
     }
 }
 fn from_menus(m: &menus::Choices, c: &mut actions::Choices) {
     (c.count, c.level, c.picked, c.walk_extra, c.is_remembering) = (m.count.clone(), m.level.clone(), m.picked.clone(), m.walk_extra.clone(), m.is_remembering);
     (c.look, c.is_short, c.is_plain, c.has_colors) = (m.look.clone(), m.is_short, m.is_plain, m.has_colors);
     c.help = m.help.clone().map(|h| actions::choices::Help { count: h.count, model: h.model });
-    (c.detail, c.agents, c.action, c.new_extra, c.hidden) = (m.detail.clone(), m.agents.clone(), m.action.clone(), m.new_extra.clone(), m.hidden.clone());
+    (c.detail, c.agents, c.action, c.new_extra, c.hidden, c.is_icons) = (m.detail.clone(), m.agents.clone(), m.action.clone(), m.new_extra.clone(), m.hidden.clone(), m.is_icons);
     (c.idea, c.project_name, c.project_prompt, c.github, c.start) = (m.idea.clone(), m.project_name.clone(), m.project_prompt.clone(), m.github.clone(), m.start.clone());
     (c.report, c.report_extra, c.often, c.unit) = (m.report.clone(), m.report_extra.clone(), m.often.clone(), m.unit.clone());
     c.own = m.own.iter().map(|o| actions::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect();
     for (i, k) in m.keys.chosen.iter().enumerate() { c.keys.set(i, k); }
+    c.order = m.order.clone();
     if m.touched_auto_sync { c.set_auto_sync(m.is_auto_sync); }
 }
 
