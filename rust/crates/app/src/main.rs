@@ -41,6 +41,8 @@ fn main() {
         let _ = std::io::Write::write_all(&mut std::io::stdout(), said.as_bytes());
         return;
     }
+    // From Install, for who ticked Antigravity there. The same as Connect Antigravity in the Usage menu.
+    if let [what, app] = &args[..] { if what == "--connect" { std::process::exit(if app == "Antigravity" && plugin(true).is_ok() { 0 } else { 1 }); } }
     // Beside the others, as the new version also has to know which app it is for.
     let after = args.iter().position(|a| a == "--after").and_then(|at| args.drain(at..(at + 2).min(args.len())).nth(1));
     let start = Start::of(&args);
