@@ -273,7 +273,15 @@ fn progress_report() {
     for w in ["On a schedule", "every hour, next at 14:00", "New chat", "every 30 minutes, waits for your answer", "Change it to every day"] { assert!(has(Menu::Report, &s, &f, w), "{w}: {:?}", words(Menu::Report, &s, &f)); }
     assert_eq!(press(Menu::Report, &mut s, &f, "Stop"), [E::StopAsking("x".into()), E::Redraw]);
     f.here = None;
-    assert!(has(Menu::Report, &s, &f, "Open a Code chat or a project first") && !has(Menu::Report, &s, &f, "Ask every day"), "a schedule belongs to a chat");
+    f.asks.clear();
+    assert!(has(Menu::Report, &s, &f, "Open a Code chat or a project first") && has(Menu::Report, &s, &f, "Ask every day") && words(Menu::Report, &s, &f).iter().any(|w| w.contains("Claude then keeps the schedule")), "it may be a project");
+    press(Menu::Report, &mut s, &f, "Minutes");
+    assert!(has(Menu::Report, &s, &f, "The shortest is 1 hour"));
+    assert_eq!(press(Menu::Report, &mut s, &f, "Ask every hour"), [E::Save, E::StartAsking(3_600_000), E::Redraw]);
+    f.asks = vec![Asks { chat: "p".into(), title: "Shop".into(), every: 7_200_000, is_in_project: true, ..Default::default() }];
+    assert!(has(Menu::Report, &s, &f, "every 2 hours, kept by Claude"));
+    assert_eq!(press(Menu::Report, &mut s, &f, "Stop"), [E::StopAsking("p".into()), E::Redraw]);
+    assert_eq!(press(Menu::Report, &mut s, &f, "Hide"), [E::HideAsking("p".into()), E::Redraw]);
     f.caps.report = false;
     assert!(!has(Menu::Settings, &s, &f, "Progress report"));
 }
@@ -426,6 +434,19 @@ fn settings_show_and_hide() {
     s.choices.order = vec!["Usage".into(), "|".into(), "Sync".into()];
     assert_eq!(press(Menu::Settings, &mut s, &f, "Back to the first order"), [E::Save, E::PartsChanged]);
     assert!(s.choices.order.is_empty());
+}
+
+#[test]
+fn icons_only_is_a_switch() {
+    let (mut s, f) = (MenuState::default(), facts());
+    assert!(!s.choices.is_icons);
+    assert_eq!(press(Menu::Settings, &mut s, &f, "Icons only"), [E::Save, E::PartsChanged]);
+    assert!(s.choices.is_icons && s.choices.hidden.is_empty());
+    s.choices.hidden.push("Usage".into());
+    press(Menu::Settings, &mut s, &f, "Show all");
+    assert!(s.choices.is_icons, "that is for hidden buttons only");
+    press(Menu::Settings, &mut s, &f, "Icons only");
+    assert!(!s.choices.is_icons);
 }
 
 #[test]

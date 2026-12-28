@@ -52,8 +52,10 @@ pub enum MenuAction {
     AskReport,
     /// Asks the open chat again and again, as often as was picked.
     StartAsking,
-    /// By the chat's id.
+    /// By the chat's id, or the project's.
     StopAsking(String),
+    /// Takes the schedule of a project off the list, and does no more than that.
+    HideAsking(String),
     PutBack(String),
     MakeSave,
     SyncTab { is_pcs: bool },
@@ -76,6 +78,8 @@ pub enum MenuAction {
     ShowAll,
     /// The buttons go back to the order they had at first.
     FirstOrder,
+    /// The names on the buttons in the title bar, off or on.
+    IconsOnly,
     OwnTab { is_keys: bool },
     PressOwn(usize),
     Up(usize),
@@ -101,11 +105,11 @@ impl MenuAction {
             A::Typed(slot, _) | A::Left(slot) => slot.menu(),
             A::Pick(Pick::Detail | Pick::Agents | Pick::Action, _) | A::StartNew => Menu::New,
             A::Pick(Pick::GitHub | Pick::Start, _) | A::StartProject | A::ResetPrompt => Menu::Project,
-            A::Pick(Pick::Report | Pick::Unit, _) | A::AskReport | A::StartAsking | A::StopAsking(_) => Menu::Report,
+            A::Pick(Pick::Report | Pick::Unit, _) | A::AskReport | A::StartAsking | A::StopAsking(_) | A::HideAsking(_) => Menu::Report,
             A::PutBack(_) | A::MakeSave => Menu::Saves,
             A::SyncTab { .. } | A::OpenIssues | A::Update | A::AutoSync | A::ChooseParts(_) | A::TakeAll(_) | A::SyncNow(_) | A::TurnPart(_) | A::TakeParts { .. } | A::CancelParts
                 | A::Tailscale | A::CopyCode | A::NewCode | A::Connect | A::RemovePc(_) => Menu::Sync,
-            A::TurnShown(_) | A::ShowAll | A::FirstOrder => Menu::Settings,
+            A::TurnShown(_) | A::ShowAll | A::FirstOrder | A::IconsOnly => Menu::Settings,
             A::OwnTab { .. } | A::PressOwn(_) | A::Up(_) | A::Change(_) | A::AddStarter(_) | A::MakeOwn | A::OwnIcon(_) | A::SaveOwn | A::BackOwn | A::DeleteOwn | A::KeyTurned(..) | A::KeyPressed(..) => Menu::Mine,
             A::PutAway => return None,
             _ => Menu::Walk,
@@ -137,6 +141,7 @@ pub enum Effect {
     /// Ask the open chat now, and then again each time this many milliseconds went by.
     StartAsking(overlay_model::time::Ms),
     StopAsking(String),
+    HideAsking(String),
     MakeSave,
     /// The save point's file. Check that it still belongs to the open chat.
     PutBack(String),
@@ -361,7 +366,8 @@ impl MenuState {
             A::StartProject => out.extend([E::Save, E::Project]),
             A::ResetPrompt => { c.project_prompt.clear(); self.done(&mut out); }
             A::AskReport => out.extend([E::Save, E::Report]),
-            A::StartAsking => { let every = c.every(); out.extend([E::Save, E::StartAsking(every)]); self.redraw(&mut out); }
+            A::StartAsking => { let every = c.every(facts.here.is_none()); out.extend([E::Save, E::StartAsking(every)]); self.redraw(&mut out); }
+            A::HideAsking(project) => { out.push(E::HideAsking(project)); self.redraw(&mut out); }
             A::StopAsking(chat) => { out.push(E::StopAsking(chat)); self.redraw(&mut out); }
             A::OpenPage { page, folder } => out.push(E::OpenPage { page, folder }),
             A::MakeSave => out.push(E::MakeSave),
@@ -439,6 +445,7 @@ impl MenuState {
                 if let Some(at) = c.hidden.iter().position(|h| *h == part) { c.hidden.remove(at); } else { c.hidden.push(part); }
                 out.extend([E::Save, E::PartsChanged]);
             }
+            A::IconsOnly => { c.is_icons = !c.is_icons; out.extend([E::Save, E::PartsChanged]); }
             A::ShowAll => { c.hidden.clear(); out.extend([E::Save, E::PartsChanged]); }
             A::FirstOrder => { c.order.clear(); out.extend([E::Save, E::PartsChanged]); }
             A::OwnTab { is_keys } => { self.is_on_keys = is_keys; self.stop_picking(&mut out); self.redraw(&mut out); }

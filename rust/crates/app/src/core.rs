@@ -1,6 +1,6 @@
 //! What the overlay does. Everything here runs on one thread; slow work goes to others, which send back what to do next.
 use crate::{outside::*, sheet::*};
-use overlay_actions::{self as actions, ask, courier::{Kind, Wait}, gallery, keys::Action, menu::Page, picks::{self, Got, Walks}, reports::{self, Schedule, Schedules, Waits}, Courier, SavePoint, DIDNT_WORK};
+use overlay_actions::{self as actions, ask, courier::{Kind, Wait}, gallery, keys::Action, menu::Page, picks::{self, Got, Walks}, reports::{self, InProject, Schedule, Schedules, Waits}, Courier, SavePoint, DIDNT_WORK};
 use overlay_claude::walks::{Ask, Found};
 use overlay_menus::{self as menus, Effect, Facts, MenuState};
 use overlay_model::{time::{self, Ms}, App, Chat, Provider, Snapshot, Trouble};
@@ -338,7 +338,7 @@ impl Core {
     fn bar(&self) -> ui::Bar {
         let c = &self.state.choices;
         ui::Bar {
-            shot: self.side.shot.clone(), here: self.here().cloned(), shown: self.shown(), order: self.order(), drag: self.carry.as_ref().filter(|c| c.is_moving).map(|c| (c.item, c.to)), says: self.says.clone(), ideas: c.count.clone(), own: c.own.iter().take(2).map(|o| (o.name.clone(), o.icon.clone())).collect(),
+            shot: self.side.shot.clone(), here: self.here().cloned(), shown: self.shown(), order: self.order(), drag: self.carry.as_ref().filter(|c| c.is_moving).map(|c| (c.item, c.to)), is_icons: c.is_icons, says: self.says.clone(), ideas: c.count.clone(), own: c.own.iter().take(2).map(|o| (o.name.clone(), o.icon.clone())).collect(),
             asks: self.here().and_then(|c| self.schedules.of(&c.id)).map_or(String::new(), |s| menus::every(s.every)), has_new: self.has_new, has_link: self.folder().is_some_and(|f| sync::Repo::parse(&self.sync.url_for(&f)).is_some()), open: self.sheet.as_ref().and_then(|s| s.menu),
         }
     }
@@ -787,7 +787,9 @@ impl Core {
                 Effect::Project => self.start_project(desk),
                 Effect::Report => { self.close(Menu::Report, desk); self.start_report(desk); }
                 Effect::StartAsking(every) => self.start_asking(every, desk),
+                Effect::StopAsking(id) if self.schedules.projects.iter().any(|p| p.project == id) => self.stop_in_project(id, desk),
                 Effect::StopAsking(chat) => { self.schedules.stop(&chat); self.is_bar_old = true; }
+                Effect::HideAsking(project) => { self.schedules.drop_project(&project); }
                 Effect::Press(n) => { self.close(Menu::Mine, desk); self.press_own(n, desk); }
                 Effect::MakeSave => self.start_save(desk),
                 Effect::PutBack(file) => self.put_back(file, desk),
@@ -1069,37 +1071,58 @@ impl Core {
         self.check_open();
         let c = &self.state.choices;
         // The main chat of a project is not one of the chats that are read here.
-        if let (None, App::Claude, Some(window)) = (self.here(), self.side.app, self.window) { let line = reports::line(&c.report, &c.report_extra); return self.report_in_project(window, line, desk); }
+        if let (None, App::Claude, Some(window)) = (self.here(), self.side.app, self.window) { let line = reports::line(&c.report, &c.report_extra); return self.report_in_project(window, line, None, desk, |_, _, _| {}); }
         let text = reports::words(&c.report, &c.report_extra);
         self.send_own(text, Says::Report, desk);
     }
-    fn report_in_project(&mut self, window: u64, line: String, desk: &mut dyn Desk) {
+    /// Types a line in the main chat of the project on screen, or of `only` that one. `after` gets how it went, and the project's id or "".
+    fn report_in_project(&mut self, window: u64, line: String, only: Option<String>, desk: &mut dyn Desk, after: impl FnOnce(&mut Core, Asked, &str) + Send + 'static) {
         self.is_sending = true;
         self.say(Says::Report, "Sending...", false, desk);
         let ask = self.ask_project.clone();
-        self.work(move || Ok((ask(window, &line, None).0, line)), |c, d, done| {
+        self.work(move || { let (asked, project) = ask(window, &line, only.as_deref()); Ok((asked, project, only.is_some(), line)) }, |c, d, done| {
             c.is_sending = false;
-            let words = match done {
-                Err(_) => DIDNT_WORK,
-                Ok((Asked::Sent, _)) => "Sent to Claude",
-                Ok((Asked::Elsewhere, _)) => c.no_chat(),
-                Ok((Asked::Draft, _)) => "Chat box isn't empty",
-                Ok((Asked::Many, _)) => "Show only one chat",
-                Ok((Asked::Left, _)) => "Look in the chat box",
-                Ok((Asked::No, line)) => if d.copy(&line).is_ok() { "Copied, paste it in" } else { DIDNT_WORK },
+            let Ok((asked, project, is_for_one, line)) = done else { c.say(Says::Report, DIDNT_WORK, true, d); return };
+            let words = match asked {
+                Asked::Sent => "Sent to Claude",
+                Asked::Elsewhere => if is_for_one { "Open that project first" } else { c.no_chat() },
+                Asked::Draft => "Chat box isn't empty",
+                Asked::Many => "Show only one chat",
+                Asked::Left => "Look in the chat box",
+                Asked::No => if d.copy(&line).is_ok() { "Copied, paste it in" } else { DIDNT_WORK },
             };
+            after(c, asked, &project);
             c.say(Says::Report, words, true, d);
+            if c.is_drawing(Menu::Report) { c.redraw_menus(); }
         });
     }
     /// From now on the open chat is asked again and again, also while another one is on screen.
     fn start_asking(&mut self, every: Ms, desk: &mut dyn Desk) {
         self.check_open();
+        if let (None, App::Claude, Some(window)) = (self.here(), self.side.app, self.window) { return self.start_in_project(window, every, desk); }
         let Some((chat, title)) = self.here().map(|c| (c.id.clone(), c.title.clone())) else { let words = self.no_chat(); self.say(Says::Report, words, true, desk); return };
         let c = &self.state.choices;
         let new = Schedule { chat, title, every, template: c.report.clone(), extra: c.report_extra.clone(), ..Default::default() };
         if !self.schedules.start(new, time::now()) { self.say(Says::Report, DIDNT_WORK, true, desk); }
         self.is_bar_old = true;
         self.ask_by_schedule(desk);
+    }
+    /// Claude makes the schedule in the main chat of a project and keeps it: the overlay would have to type there each time, over what the person is doing.
+    fn start_in_project(&mut self, window: u64, every: Ms, desk: &mut dyn Desk) {
+        if self.is_sending { return; }
+        // Claude takes none shorter, also when the menu was drawn for a Code chat.
+        let every = every.max(menus::SHORTEST_IN_PROJECT);
+        let (c, title) = (&self.state.choices, self.side.names.as_ref().and_then(|n| n.first()).cloned().unwrap_or_default());
+        let line = reports::set_up(&menus::every(every), &c.report, &c.report_extra);
+        self.report_in_project(window, line, None, desk, move |c, asked, project| {
+            // In the last two the person can still send it.
+            if matches!(asked, Asked::Sent | Asked::Left | Asked::No) && !project.is_empty() { c.schedules.add_project(InProject { project: project.into(), title, every }); }
+        });
+    }
+    /// It stays on the list until Claude was really told.
+    fn stop_in_project(&mut self, project: String, desk: &mut dyn Desk) {
+        let Some(window) = self.window.filter(|_| self.side.app == App::Claude && !self.is_sending) else { return };
+        self.report_in_project(window, reports::turn_off(), Some(project), desk, |c, asked, project| if asked == Asked::Sent { c.schedules.drop_project(project); });
     }
     /// Asks the chat whose time has come, one at a time. Nobody pressed anything, so nothing is copied when it can't be sent: it is tried again later.
     fn ask_by_schedule(&mut self, desk: &mut dyn Desk) {
@@ -1122,8 +1145,8 @@ impl Core {
             is_here: here == Some(&s.chat), chat: s.chat.clone(), title: s.title.clone(), every: s.every, next: actions::local::Local::of(s.next).0,
             waits: if s.next > now { "" } else { match Schedules::waits(s, &self.side.shot, self.side.is_at_max(&s.chat), now) {
                 Waits::No => "asking now", Waits::Chat => "waits until the chat is open", Waits::Person => "waits for your answer there", Waits::Limit => "waits for your limit to reset", Waits::Max => "waits, the chat is at its max",
-            } }.into(),
-        }).collect()
+            } }.into(), is_in_project: false,
+        }).chain(self.schedules.projects.iter().map(|p| menus::Asks { chat: p.project.clone(), title: if p.title.is_empty() { "A project".into() } else { p.title.clone() }, every: p.every, is_in_project: true, ..Default::default() })).collect()
     }
 
     // ---- Save points ----
@@ -1334,14 +1357,14 @@ fn to_menus(c: &actions::Choices) -> menus::Choices {
         look: c.look.clone(), is_short: c.is_short, is_plain: c.is_plain, has_colors: c.has_colors, help: c.help.clone().map(|h| menus::Help { count: h.count, model: h.model }), detail: c.detail.clone(), agents: c.agents.clone(), action: c.action.clone(), new_extra: c.new_extra.clone(),
         idea: c.idea.clone(), project_name: c.project_name.clone(), project_prompt: c.project_prompt.clone(), github: c.github.clone(), start: c.start.clone(),
         own: c.own.iter().map(|o| menus::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect(), keys: menus::Keys { chosen: std::array::from_fn(|i| c.keys.chosen(i).into()), ..Default::default() },
-        report: c.report.clone(), report_extra: c.report_extra.clone(), often: c.often.clone(), unit: c.unit.clone(), hidden: c.hidden.clone(), order: c.order.clone(), is_auto_sync: c.is_auto_sync(), touched_auto_sync: false,
+        report: c.report.clone(), report_extra: c.report_extra.clone(), often: c.often.clone(), unit: c.unit.clone(), hidden: c.hidden.clone(), order: c.order.clone(), is_icons: c.is_icons, is_auto_sync: c.is_auto_sync(), touched_auto_sync: false,
     }
 }
 fn from_menus(m: &menus::Choices, c: &mut actions::Choices) {
     (c.count, c.level, c.picked, c.walk_extra, c.is_remembering) = (m.count.clone(), m.level.clone(), m.picked.clone(), m.walk_extra.clone(), m.is_remembering);
     (c.look, c.is_short, c.is_plain, c.has_colors) = (m.look.clone(), m.is_short, m.is_plain, m.has_colors);
     c.help = m.help.clone().map(|h| actions::choices::Help { count: h.count, model: h.model });
-    (c.detail, c.agents, c.action, c.new_extra, c.hidden) = (m.detail.clone(), m.agents.clone(), m.action.clone(), m.new_extra.clone(), m.hidden.clone());
+    (c.detail, c.agents, c.action, c.new_extra, c.hidden, c.is_icons) = (m.detail.clone(), m.agents.clone(), m.action.clone(), m.new_extra.clone(), m.hidden.clone(), m.is_icons);
     (c.idea, c.project_name, c.project_prompt, c.github, c.start) = (m.idea.clone(), m.project_name.clone(), m.project_prompt.clone(), m.github.clone(), m.start.clone());
     (c.report, c.report_extra, c.often, c.unit) = (m.report.clone(), m.report_extra.clone(), m.often.clone(), m.unit.clone());
     c.own = m.own.iter().map(|o| actions::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect();

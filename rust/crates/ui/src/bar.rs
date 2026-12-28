@@ -93,6 +93,8 @@ pub struct Bar {
     pub order: Order,
     /// The button that is being dragged, and where it would go now.
     pub drag: Option<(Item, Option<Gap>)>,
+    /// The person wants no names on the buttons. What one says for a moment, such as "Saved", still shows.
+    pub is_icons: bool,
     pub says: Says,
     /// How many ideas a walk asks for.
     pub ideas: String,
@@ -148,7 +150,9 @@ impl Bar {
     /// One button, with its arrow.
     fn item(&self, item: Item, is_tight: bool, theme: &Theme) -> El<BarAction> {
         let is = |m| self.open == Some(m);
-        let words = |says: &str, name: &str| if is_tight { String::new() } else if says.is_empty() { name.to_string() } else { says.to_string() };
+        let words = |says: &str, name: &str| if is_tight || says.is_empty() && self.is_icons { String::new() } else if says.is_empty() { name.to_string() } else { says.to_string() };
+        // A button without its name tells it when it is pointed at.
+        let named = |name: &str, tip: String| if !self.is_icons { tip } else if tip.is_empty() { name.to_string() } else { format!("{name}. {tip}") };
         let t = theme.text;
         let first = if self.shot.app == App::Claude { "Open a Code chat first" } else { "Open a chat first" };
         let here = self.here.as_ref();
@@ -165,7 +169,7 @@ impl Bar {
                 add(0.0, arrow_part(theme, is(Menu::Walk)), "bar walk arrow".into(), String::new(), BarAction::Turn(Menu::Walk));
             }
             Item::New => {
-                add(0.0, main_part(icon(Icon::Baton, t), &words(&self.says.new, "Continue with New"), theme), anchor(Menu::New), here.map_or(first.into(), |c| format!("Continue \"{}\" in a new chat", c.title)), BarAction::StartNew);
+                add(0.0, main_part(icon(Icon::Baton, t), &words(&self.says.new, "Continue with New"), theme), anchor(Menu::New), named("Continue with New", here.map_or(first.into(), |c| format!("Continue \"{}\" in a new chat", c.title))), BarAction::StartNew);
                 add(0.0, arrow_part(theme, is(Menu::New)), "bar new arrow".into(), String::new(), BarAction::Turn(Menu::New));
             }
             Item::Project => {
@@ -173,30 +177,30 @@ impl Bar {
                 add(0.0, arrow_part(theme, is(Menu::Project)), "bar project arrow".into(), String::new(), BarAction::Turn(Menu::Project));
             }
             Item::Report => {
-                let tip = here.map_or("Open a Code chat or a project first".into(), |c| format!("Ask for a progress report. Sends to: {}{}", c.title, if self.asks.is_empty() { String::new() } else { format!(". Also asks by itself, {}", self.asks) }));
+                let tip = here.map_or_else(|| named("Progress", "Open a Code chat or a project first".into()), |c| format!("Ask for a progress report. Sends to: {}{}", c.title, if self.asks.is_empty() { String::new() } else { format!(". Also asks by itself, {}", self.asks) }));
                 add(0.0, main_part(dot(icon(Icon::Report, t), (!self.asks.is_empty()).then_some(BLUE)), &words(&self.says.report, "Progress"), theme), anchor(Menu::Report), tip, BarAction::StartReport);
                 add(0.0, arrow_part(theme, is(Menu::Report)), "bar report arrow".into(), String::new(), BarAction::Turn(Menu::Report));
             }
             Item::Save => {
                 let tip = if here.is_none() { first.into() } else if is_tight && !self.says.save.is_empty() { self.says.save.clone() } else { "Save a copy of this project".into() };
-                add(0.0, main_part(icon(Icon::Disk, t), &words(&self.says.save, "Save point"), theme), anchor(Menu::Saves), tip, BarAction::StartSave);
+                add(0.0, main_part(icon(Icon::Disk, t), &words(&self.says.save, "Save point"), theme), anchor(Menu::Saves), named("Save point", tip), BarAction::StartSave);
                 add(0.0, arrow_part(theme, is(Menu::Saves)), "bar save arrow".into(), String::new(), BarAction::Turn(Menu::Saves));
             }
             Item::Own => {
                 for (i, (name, glyph)) in self.own.iter().take(2).enumerate() {
-                    add(if i > 0 { 8.0 } else { 0.0 }, whole(sign(glyph, t, 14.0), &words("", name), theme, false), ("bar own", i).into(), here.map_or(name.clone(), |c| format!("{name}. Sends to: {}", c.title)), BarAction::PressOwn(i));
+                    add(if i > 0 { 8.0 } else { 0.0 }, whole(sign(glyph, t, 14.0), &words(if glyph.is_empty() { name } else { "" }, name), theme, false), ("bar own", i).into(), here.map_or(name.clone(), |c| format!("{name}. Sends to: {}", c.title)), BarAction::PressOwn(i));
                 }
                 add(if self.own.is_empty() { 0.0 } else { 8.0 }, whole(icon(Icon::Plus, t), &words(&self.says.own, ""), theme, is(Menu::Mine)), anchor(Menu::Mine), if is(Menu::Mine) { String::new() } else { "My overlay buttons and keys".into() }, BarAction::Turn(Menu::Mine));
             }
             Item::Logistics => {
                 let shared = self.shot.files.iter().filter(|f| f.chats.len() > 1).count();
                 let tip = |m, tip: String| if is(m) { String::new() } else { tip };
-                add(0.0, logistics_pill(shared, theme, is(Menu::Logistics), is_tight), anchor(Menu::Logistics), tip(Menu::Logistics, match shared { 0 => "Files your chats made".into(), 1 => "1 file changed by more than one chat".into(), n => format!("{n} files changed by more than one chat") }), BarAction::Turn(Menu::Logistics));
+                add(0.0, logistics_pill(shared, theme, is(Menu::Logistics), is_tight || self.is_icons), anchor(Menu::Logistics), tip(Menu::Logistics, named("Logistics", match shared { 0 => "Files your chats made".into(), 1 => "1 file changed by more than one chat".into(), n => format!("{n} files changed by more than one chat") })), BarAction::Turn(Menu::Logistics));
             }
             Item::Usage => {
                 let tip = |m, tip: String| if is(m) { String::new() } else { tip };
                 let top = if self.shot.waiting() > 0 { self.shot.chats.iter().find(|c| c.is_waiting) } else { self.shot.open() };
-                add(0.0, pill(&self.shot, theme, is(Menu::Usage)), anchor(Menu::Usage), tip(Menu::Usage, top.map_or(String::new(), |c| c.title.clone())), BarAction::Turn(Menu::Usage));
+                add(0.0, pill(&self.shot, theme, is(Menu::Usage), self.is_icons), anchor(Menu::Usage), tip(Menu::Usage, named("Usage", usage_tip(&self.shot, top.map_or("", |c| &c.title), self.is_icons))), BarAction::Turn(Menu::Usage));
             }
         }
         crate::el::row(all)
@@ -218,20 +222,25 @@ impl Bar {
     }
 }
 
-/// The usage button: how the 5-hour limit goes for the chat on screen, or how many chats wait.
-pub fn pill<A>(shot: &Snapshot, theme: &Theme, is_open: bool) -> El<A> {
+/// Without its words, the usage button tells here what they were.
+fn usage_tip(shot: &Snapshot, title: &str, is_icons: bool) -> String {
+    let state = if !is_icons { String::new() } else { match shot.waiting() { 0 if shot.is_fresh() => "Fresh 5 hours".into(), 0 => String::new(), 1 => "1 chat waits for you".into(), n => format!("{n} chats wait for you") } };
+    [state.as_str(), title].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(". ")
+}
+/// The usage button: how the 5-hour limit goes for the chat on screen, or how many chats wait. `is_icons`: only its numbers, no words.
+pub fn pill<A>(shot: &Snapshot, theme: &Theme, is_open: bool, is_icons: bool) -> El<A> {
     let open = shot.open();
     let color = open.map_or(BLUE, |c| Color::hex(&c.color));
-    let mut words = open.filter(|c| c.percent.is_some()).map_or("Usage".into(), |c| percent_text(c.percent));
+    let mut words = open.filter(|c| c.percent.is_some()).map_or(if is_icons { "" } else { "Usage" }.into(), |c| percent_text(c.percent));
     let (mut back, mut over) = (if is_open { theme.raised } else { NEARLY_CLEAR }, theme.raised);
     let waiting = shot.waiting();
     let dial = if waiting > 0 {
-        words = format!("{waiting} waiting");
+        words = if is_icons { waiting.to_string() } else { format!("{waiting} waiting") };
         over = AMBER.with(0.42);
         back = if is_open { over } else { AMBER.with(0.28) };
         vec![ring(100.0, Color::rgb(0xE9B949), 14.0)]
     } else if shot.is_fresh() {
-        words = "Fresh 5 hours".into();
+        words = if is_icons { "" } else { "Fresh 5 hours" }.into();
         vec![shape(Shape::Unwinding { color: GREEN }, 14.0, 14.0)]
     } else {
         let mut all = vec![];
