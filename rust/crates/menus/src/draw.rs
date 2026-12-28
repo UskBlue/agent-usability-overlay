@@ -255,10 +255,12 @@ fn todo(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     };
     let done = list.tasks.len() - list.left();
     all.push(dim(format!("{done} of {} done", list.tasks.len()), theme).gap(2.0));
+    // A row does not cut its words with dots itself. The tip has them all.
+    let short = |name: &str| if name.chars().count() > 46 { name.chars().take(44).collect::<String>().trim_end().to_string() + "..." } else { name.into() };
     // What is left goes first.
     let (left, over): (Vec<_>, Vec<_>) = list.tasks.iter().partition(|t| !t.is_done);
-    let rows = left.into_iter().chain(over).map(|t| check(("task", t.number as usize), t.is_done, &t.name, theme, A::TurnTask(list.chat.clone(), t.number)).tip(t.name.clone()).tip_width(300.0).gap(6.0)).collect();
-    all.push(scroll("tasks", column(rows), 260.0).gap(4.0));
+    let rows = left.into_iter().chain(over).map(|t| check(("task", t.number as usize), t.is_done, &short(&t.name), theme, A::TurnTask(list.chat.clone(), t.number)).tip(t.name.clone()).tip_width(300.0).gap(6.0)).collect();
+    all.push(scroll("tasks", column(rows), 260.0));
     if is_coming { all.push(wrapped(format!("{app} was asked for a new list. It takes the place of this one once it is written."), theme.text).gap(9.0)); }
     all.push(go("Ask what's done", A::AskTodo { is_whole: false }));
     all.push(wrapped(format!("{app} ticks things off by itself when it finishes them, for almost nothing. Asking makes it read the chat again, which uses more. You can tick them yourself, too."), theme.dim).gap(7.0));
