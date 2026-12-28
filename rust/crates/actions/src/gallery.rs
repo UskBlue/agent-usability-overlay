@@ -5,8 +5,11 @@ use overlay_model::{json::{items, str}, one_line};
 use serde_json::{json, Value};
 use std::{collections::{HashMap, HashSet}, fs, io::{self, ErrorKind, Write}, path::{Path, PathBuf}, time::Duration};
 
-/// The page, with places for the settings and the ideas. Claude reads it before it publishes it, so it stays small and plain.
-pub const PAGE: &str = include_str!("../../../../files/gallery.html");
+/// The pages of all looks in one. What only some have stands in ⟦Wall Slides⟧ to ⟦/⟧, never one in another; `page` leaves out the rest.
+/// Claude reads a page before it publishes it, so each stays small and plain, and holds nothing of the other looks.
+const SOURCE: &str = include_str!("../../../../files/gallery/source.html");
+/// What a walk in a Claude project is told in the note, where the overlay can't send it.
+const PROJECT: &str = "Project";
 const SETTINGS: &str = r#"<script type="application/json" id="settings">"#;
 const IN_PAGE: &str = r#"<script type="application/json" id="ideas">"#;
 const MARK: &str = "<!-- GalleryWalk page, made by the Agent Usability Overlay.";
@@ -44,6 +47,18 @@ fn inside<'a>(page: &'a str, start: &str) -> Option<&'a str> { let from = page.f
 fn is_ours(page: &str) -> bool { page.lines().nth(1).is_some_and(|l| l.starts_with(MARK)) }
 
 fn look(c: &Choices) -> &str { if c.look == "Slide show" { "Slides" } else { &c.look } }
+/// Minimal shows no drawings, so Claude writes none: they are most of what it would write.
+pub fn has_drawings(c: &Choices) -> bool { c.look != "Minimal" }
+/// The page of one look (Wall, Minimal or Slides), with no trace of the others.
+pub fn page(look: &str, is_project: bool) -> String {
+    let mut parts = SOURCE.split('⟦');
+    let mut s = parts.next().unwrap_or("").to_string();
+    for part in parts {
+        let (tags, text) = part.split_once('⟧').unwrap_or(("/", part));
+        if tags == "/" || tags.split(' ').any(|t| t == look || is_project && t == PROJECT) { s += text; }
+    }
+    s
+}
 /// The name of a new walk's folder. One in a project has no folder, but such a name too.
 pub fn new_id() -> String { format!("{}-{}", Local::now().day(), &crate::courier::new_number()[..4]) }
 
@@ -62,8 +77,9 @@ pub fn prepare(folder: &str, c: &Choices, code: &str) -> io::Result<Ready> {
     for _ in 0..20 {
         let id = new_id();
         match fs::create_dir(dir.join(&id)) { Err(e) if e.kind() == ErrorKind::AlreadyExists => continue, made => made? }
-        let settings = json!({ "code": code, "walk": id, "first": first, "look": look(c), "keep": c.is_remembering });
-        let (before, rest) = PAGE.split_once(SETTINGS).ok_or(ErrorKind::InvalidData)?;
+        let settings = json!({ "code": code, "walk": id, "first": first, "keep": c.is_remembering });
+        let page = page(look(c), false);
+        let (before, rest) = page.split_once(SETTINGS).ok_or(ErrorKind::InvalidData)?;
         let after = rest.split_once("</script>").ok_or(ErrorKind::InvalidData)?.1;
         paths::write(&dir.join(&id).join("index.html"), format!("{before}{SETTINGS}{settings}</script>{after}").as_bytes())?;
         return Ok(Ready { id, has_old });
@@ -207,12 +223,13 @@ pub fn walk(c: &Choices, ready: &Ready) -> String {
     let mut s = format!("GalleryWalk: brainstorm at least {} unique ideas for what we are working on in this chat. Make one private artifact of them and give me its link; only when artifacts are not available, give me an HTML file.\n\n", c.count);
     s += &ask::level(c);
     s += &ask::styles(c);
-    s += &format!("- The page is ready-made: {at}/index.html in this chat's folder. Read it. The note at its top says how to write {at}/ideas.json, which is all you write. Don't change the page. It is tested and follows the rules for artifacts, so it needs no design guide and no look in a browser.\n");
+    s += &format!("- The page is ready-made: {at}/index.html in this chat's folder. Read it. The note at its top says how to write {at}/ideas.json, which is all you write. Don't change the page. It is tested and follows the rules for artifacts, so it needs no design guide and no look in a browser. Take as few steps as you can, as each one reads this chat again.\n");
+    if !has_drawings(c) { s += "- Look: Minimal, without drawings.\n"; }
     s += &format!("- Publish the two as one artifact, ideas.json beside index.html, with the title of the ideas as its title. Then write only its link in {at}/link.txt. If only one file can be published, or none, do what the note says and publish or show me index.html alone. If the page does not work at all, make a simple one yourself.\n");
-    s += "- Name 2 to 6 topics as the groups. Rank all ideas, the best for me first. Each has a short name, what it does in a plain sentence or two, what to know first, how big the job is, and its own small drawing.\n";
-    if c.is_short { s += "- Short first: write only the name, one short line and the drawing, and leave what to know first empty. The full story comes later, in \"details\", only for ideas I pick.\n"; }
+    s += &format!("- Name 2 to 6 topics as the groups. Rank all ideas, the best for me first. Each has a short name, what it does in a plain sentence or two, what to know first{}.\n", if has_drawings(c) { ", how big the job is, and its own small drawing" } else { " and how big the job is" });
+    if c.is_short { s += &format!("- Short first: write only the name{}, and leave what to know first empty. The full story comes later, in \"details\", only for ideas I pick.\n", if has_drawings(c) { ", one short line and the drawing" } else { " and one short line" }); }
     if c.is_plain { s += "- No big words: write every card for someone who does not write code.\n"; }
-    if c.has_colors { s += "- Project colors: look up the project's own main colors, and give 3 to 5 of them in \"colors\".\n"; }
+    if c.has_colors { s += "- Project colors: look up the project's own main colors, and give "; s += if has_drawings(c) { "3 to 5 of them" } else { "the strongest one" }; s += " in \"colors\".\n"; }
     if c.is_remembering { s += &if ready.has_old { format!("- Remember ideas: first read {IDEAS}/{OLD}, and do as its first line says. Leave {LIST} alone, the overlay keeps it.\n") } else { format!("- Leave {IDEAS}/{LIST} alone, the overlay keeps it.\n") }; }
     if !c.walk_extra.trim().is_empty() { s += &format!("- Also: {}\n", c.walk_extra.trim()); }
     s + "\nThen give me the link and your five favorites. Do not build any of them until I have picked."
@@ -220,9 +237,9 @@ pub fn walk(c: &Choices, ready: &Ready) -> String {
 
 /// Where Claude gets the page when it can't read this PC, as in a project. The one of this very version: an older overlay may not know what a newer page sends.
 /// A version that is only made to try is not on GitHub under its number: build it with OVERLAY_PAGE_AT set to a commit that is there.
-pub fn address(version: u32) -> String {
+pub fn address(look: &str, version: u32) -> String {
     let at = option_env!("OVERLAY_PAGE_AT").map_or_else(|| format!("v{version}"), String::from);
-    format!("{}/{at}/files/gallery.html", overlay_model::HOME.replace("https://github.com/", "https://raw.githubusercontent.com/"))
+    format!("{}/{at}/files/gallery/{}.html", overlay_model::HOME.replace("https://github.com/", "https://raw.githubusercontent.com/"), look.to_lowercase())
 }
 
 /// What starts a walk in the main chat of a project. There is no way in but the chat box, so the person sees it: only what they chose, and where the
@@ -235,9 +252,8 @@ pub fn line(c: &Choices, code: &str, version: u32) -> String {
     let help = c.help();
     if help.count != "0" { s += &format!(" {} helpers{}.", help.count, if help.model == "Same" { String::new() } else { format!(" on {}", help.model) }); }
     for (is_on, words) in [(c.is_short, "Short first."), (c.is_plain, "No big words."), (c.has_colors, "Project colors."), (!c.is_remembering, "Repeats are fine.")] { if is_on { s += &format!(" {words}"); } }
-    if look(c) != "Wall" { s += &format!(" Look: {}.", look(c)); }
     if !c.walk_extra.trim().is_empty() { s += &format!(" Also: {}", c.walk_extra.trim()); if !s.ends_with(['.', '!', '?']) { s += "."; } }
-    one_line(&format!("{s} Follow the note at the top of {} (code {code})", address(version)))
+    one_line(&format!("{s} Follow the note at the top of {} (code {code})", address(look(c), version)))
 }
 
 #[cfg(test)]
@@ -252,17 +268,17 @@ mod tests {
     fn a_walk_in_a_project() {
         let mut c = c();
         c.picked.clear();
-        let page = "https://raw.githubusercontent.com/UskBlue/agent-usability-overlay/v29/files/gallery.html";
-        assert!(is_id(&new_id()) && address(29) == page);
-        assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../files/gallery.html").is_file(), "or the address is wrong");
+        let page = "https://raw.githubusercontent.com/UskBlue/agent-usability-overlay/v29/files/gallery/wall.html";
+        assert!(is_id(&new_id()) && address("Wall", 29) == page);
         assert_eq!(line(&c, "SECRET", 29), format!("GalleryWalk, 50 ideas. Follow the note at the top of {page} (code SECRET)"));
         (c.look, c.picked, c.walk_extra) = ("Slide show".into(), vec!["Layout".into(), "Motion".into()], "in\n Dutch".into());
         (c.is_short, c.is_plain, c.has_colors, c.is_remembering, c.level) = (true, true, true, false, "Deep".into());
         *c.help_mut() = Help { count: "2".into(), model: "Haiku".into() };
-        assert_eq!(line(&c, "SECRET", 29), format!("GalleryWalk, 50 ideas: Layout, Motion. Deep. 2 helpers on Haiku. Short first. No big words. Project colors. Repeats are fine. Look: Slides. Also: in Dutch. Follow the note at the top of {page} (code SECRET)"));
+        assert_eq!(line(&c, "SECRET", 29), format!("GalleryWalk, 50 ideas: Layout, Motion. Deep. 2 helpers on Haiku. Short first. No big words. Project colors. Repeats are fine. Also: in Dutch. Follow the note at the top of {} (code SECRET)", address("Slides", 29)));
         // Each of these words is told about in the note.
-        let note = PAGE.split("-->").next().unwrap();
-        for w in ["In a Claude project", "Short first:", "No big words:", "Project colors:", "Repeats are fine:", "Quick:", "Deep:", "helpers", "Wall, Minimal or Slides", "Picks come as a line too"] { assert!(note.contains(w), "{w}"); }
+        let whole = super::page("Minimal", true);
+        let note = whole.split("-->").next().unwrap();
+        for w in ["In a Claude project", "Short first:", "No big words:", "Project colors:", "Repeats are fine:", "Quick:", "Deep:", "helpers", "Picks come as a line too"] { assert!(note.contains(w), "{w}"); }
     }
 
     #[test]
@@ -273,13 +289,28 @@ mod tests {
         assert!(is_id(&r.id) && !r.has_old, "{}", r.id);
         let page = fs::read_to_string(d.join(IDEAS).join(&r.id).join("index.html")).unwrap();
         let set: Value = serde_json::from_str(inside(&page, SETTINGS).unwrap()).unwrap();
-        assert_eq!((str(&set, "code"), str(&set, "walk"), str(&set, "look"), set["first"].as_i64(), set["keep"].as_bool()), ("SECRET", r.id.as_str(), "Slides", Some(1), Some(true)));
-        assert!(is_ours(&page) && page.len() < PAGE.len() + 200 && inside(&page, IN_PAGE) == Some(""));
-        assert!(PAGE.len() < 28_000, "Claude reads all of it each time: {}", PAGE.len());
-        assert_eq!(PAGE.matches(SETTINGS).count(), 1);
+        assert_eq!((str(&set, "code"), str(&set, "walk"), set["first"].as_i64(), set["keep"].as_bool()), ("SECRET", r.id.as_str(), Some(1), Some(true)));
+        assert!(is_ours(&page) && page.len() < super::page("Slides", false).len() + 200 && inside(&page, IN_PAGE) == Some("") && page.contains("prev"));
         for bad in ["", "../x", "2026-12-25-A3f1", "2026-12-25-a3f", "2026-12-25-a3f1x"] { assert!(!is_id(bad), "{bad}"); }
         assert!(prepare(d.join("gone").to_str().unwrap(), &c, "x").is_err() && !d.join("gone").exists());
         assert!(prepare("", &c, "x").is_err());
+    }
+
+    #[test]
+    fn each_look_is_its_own_page() {
+        let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../files/gallery");
+        for (look, most) in [("Wall", 24_000), ("Minimal", 18_000), ("Slides", 25_000)] {
+            let (page, there) = (super::page(look, false), super::page(look, true));
+            assert!(page.len() < most, "Claude reads all of it each time: {look} {}", page.len());
+            assert!(is_ours(&page) && page.matches(SETTINGS).count() == 1 && page.matches(IN_PAGE).count() == 1 && !page.contains(['⟦', '⟧']));
+            assert!(!page.contains("In a Claude project") && there.contains("In a Claude project"), "{look}");
+            for (what, is_in) in [("function shape", look != "Minimal"), ("drawing", look != "Minimal"), ("mixnote", look != "Minimal"), ("const slide", look == "Slides"), ("Minimal", false)] { assert_eq!(page.contains(what), is_in, "{look}: {what}"); }
+            // A project gets these from GitHub. After a change to source.html: UPDATE_GALLERY=1 cargo test -p overlay-actions each_look
+            let file = at.join(format!("{}.html", look.to_lowercase()));
+            if std::env::var_os("UPDATE_GALLERY").is_some() { fs::write(&file, &there).unwrap(); }
+            assert!(fs::read_to_string(&file).unwrap().replace('\r', "") == there.replace('\r', ""), "{look}.html is not made from this source.html");
+        }
+        assert_eq!(SOURCE.matches('⟦').count(), 2 * SOURCE.matches("⟦/⟧").count(), "each part ends, and none is in another");
     }
 
     #[test]
@@ -292,7 +323,11 @@ mod tests {
         assert!(first.starts_with("GalleryWalk: brainstorm at least 50 unique ideas") && first.contains("one private artifact") && first.contains("give me its link"), "{first}");
         assert!(!w.contains("SECRET") && w.contains(&r.id) && w.contains("- Visual: ") && !w.contains("one tab for each"));
         for new in ["Short first", "No big words", "Project colors", "old-ideas.txt", "helper agents"] { assert!(!w.contains(new), "{new} is off at first"); }
-        println!("{} letters in the usual prompt, {} in the page", w.len(), PAGE.len());
+        assert!(w.contains("small drawing") && !w.contains("- Look: "));
+        c.look = "Minimal".into(); c.is_short = true; c.has_colors = true;
+        let light = walk(&c, &r);
+        assert!(light.contains("- Look: Minimal, without drawings.") && light.matches("drawing").count() == 1 && light.contains("the strongest one in \"colors\"") && !ask::walk(&c).contains("own small drawing"), "{light}");
+        c.look = "Wall".into(); c.is_short = false; c.has_colors = false;
         (c.is_short, c.is_plain, c.has_colors, c.level, c.count) = (true, true, true, "Deep".into(), "200".into());
         c.picked = STYLES.iter().map(|s| s.0.into()).collect(); c.walk_extra = "x".repeat(1500);
         let w = walk(&c, &Ready { has_old: true, ..r });
