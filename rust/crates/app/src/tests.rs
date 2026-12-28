@@ -100,7 +100,8 @@ impl Rig {
         while let Some(e) = self.desk.out.pop_front() { self.core.on(e, &mut self.desk); }
     }
     fn look(&mut self, name: &str) { *self.title.borrow_mut() = format!("{name} - Claude"); let l = Look { window: 7, title: self.title.borrow().clone(), is_read: true, wide: 1500, names: vec![name.into()], ..Default::default() }; self.core.looked(l, &mut self.desk); self.tell(Event::Woken); }
-    fn read(&mut self) { self.core.side.shot.is_reading = true; self.tell(Event::Timer(REFRESH)); self.until("a read", |r| !r.core.side.shot.is_reading); }
+    /// One that began before still has the old chats, so it has to be over first.
+    fn read(&mut self) { self.until("the read before", |r| !r.core.side.is_reading); self.core.side.shot.is_reading = true; self.tell(Event::Timer(REFRESH)); self.until("a read", |r| !r.core.side.shot.is_reading); }
     fn until(&mut self, what: &str, done: impl Fn(&Rig) -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
         while !done(self) { assert!(Instant::now() < end, "waited too long for {what}; says {:?}", self.core.says); thread::sleep(Duration::from_millis(3)); self.tell(Event::Woken); }
@@ -300,7 +301,39 @@ fn a_walk_in_a_project() {
     r.asked.lock().unwrap().0 = Asked::Draft;
     picked(&mut r, &code, "abcdefgh2");
     r.until("the answer", |r| !r.core.is_sending);
-    assert!(r.core.says.walk == "Paste your picks" && r.desk.copied.starts_with("GalleryWalk: my picks"));
+    assert!(r.core.says.walk == "Empty the chat box" && r.desk.copied.starts_with("GalleryWalk: my picks"));
+    // The button tells what they wait for, for as long as it lasts, and they go once nothing is in the way.
+    let again = |r: &mut Rig, end: Asked| { r.asked.lock().unwrap().0 = end; sent(r); r.tick(2000); r.until("the next try", |r| !r.core.is_sending); };
+    again(&mut r, Asked::Many);
+    assert_eq!(r.core.says.walk, "Close the other chat");
+    again(&mut r, Asked::Elsewhere);
+    assert_eq!(r.core.says.walk, "Open the project's chat");
+    r.tick(4000);
+    r.until("a try", |r| !r.core.is_sending);
+    assert_eq!(r.core.says.walk, "Open the project's chat");
+    again(&mut r, Asked::Sent);
+    assert!(r.core.says.walk == "Picks sent" && r.core.waiting.is_none() && sent(&mut r).len() == 1);
+    // Then it is over.
+    again(&mut r, Asked::Sent);
+    assert!(sent(&mut r).is_empty());
+
+    // Two presses while they wait: only the last picks go, and once.
+    r.asked.lock().unwrap().0 = Asked::Elsewhere;
+    for id in ["abcdefgh4", "abcdefgh5"] { picked(&mut r, &code, id); r.until("the answer", |r| !r.core.is_sending); }
+    again(&mut r, Asked::Sent);
+    r.tick(2000);
+    r.until("the rest", |r| !r.core.is_sending);
+    assert!(r.core.waiting.is_none() && sent(&mut r).len() == 1);
+
+    // A box that takes nothing is left alone after some tries, and the picks stay in the menu.
+    r.asked.lock().unwrap().0 = Asked::No;
+    r.tick(4000);
+    picked(&mut r, &code, "abcdefgh6");
+    r.until("the answer", |r| !r.core.is_sending);
+    for _ in 0..3 { assert_ne!(r.core.says.walk, "Paste your picks"); again(&mut r, Asked::No); }
+    assert!(r.core.says.walk == "Paste your picks" && r.core.waiting.is_some());
+    again(&mut r, Asked::No);
+    assert!(sent(&mut r).is_empty());
     r.asked.lock().unwrap().0 = Asked::Sent;
     r.press(Menu::Walk);
     r.choose("Send my picks");
@@ -312,7 +345,7 @@ fn a_walk_in_a_project() {
     r.core.walks.add_project("ABCDEFGHJKMNPQRSTUVW", "2026-12-25-a3f1", "p2", time::now());
     picked(&mut r, "ABCDEFGHJKMNPQRSTUVW", "abcdefgh3");
     r.until("no", |r| !r.core.is_sending);
-    assert!(r.core.says.walk == "Paste your picks" && r.core.waiting.is_some() && sent(&mut r).is_empty());
+    assert!(r.core.says.walk == "Open the project's chat" && r.core.waiting.is_some() && sent(&mut r).is_empty());
 }
 
 const TOKEN: &str = "sk-ant-oat01-made-up-for-a-test-only-0000";
@@ -444,6 +477,48 @@ fn a_linked_project_gets_words_quietly() {
     r.until("the answer", |r| !r.core.is_sending);
     assert_eq!(r.core.says.own, "Open a Code chat first");
     assert_eq!(done(&mut r).0, 0);
+}
+
+#[test]
+fn picks_go_quietly_to_a_linked_project() {
+    use net::fire::Fired;
+    use overlay_titlebar::chat::Asked;
+    let mut r = rig();
+    r.look("My project");
+    link(&mut r, 1);
+    let code = "ABCDEFGHJKMNPQRSTUVW";
+    r.core.walks.add_project(code, "2026-12-25-a3f1", "p1", time::now());
+    // Another project is on screen, and it needs nothing typed.
+    *r.project.lock().unwrap() = Some("p2".into());
+    r.asked.lock().unwrap().0 = Asked::Elsewhere;
+    let gone = |r: &mut Rig| (std::mem::take(&mut r.quietly.lock().unwrap().1), std::mem::take(&mut r.asked.lock().unwrap().1).len());
+    let press = |r: &mut Rig, end, id| { r.quietly.lock().unwrap().0 = end; picked(r, code, id); assert_eq!(r.core.says.walk, "Sending picks..."); r.until("the answer", |r| !r.core.is_sending); };
+    press(&mut r, Fired::Sent, "abcdefgh1");
+    let (quiet, typed) = gone(&mut r);
+    assert!(r.core.says.walk == "Picks sent" && r.core.waiting.is_none() && typed == 0 && quiet.len() == 1);
+    assert!(quiet[0].1.starts_with("GalleryWalk: my picks from \"T\".") && quiet[0].1.contains('\n') && !quiet[0].1.contains(code), "{}", quiet[0].1);
+
+    // They may have come: never again by themselves, only when the person says so.
+    press(&mut r, Fired::Unsure, "abcdefgh2");
+    assert_eq!(r.core.says.walk, "Maybe sent, look there");
+    r.tick(60_000);
+    let (quiet, typed) = gone(&mut r);
+    assert!((quiet.len(), typed) == (1, 0) && r.core.waiting.is_some() && !r.core.is_sending);
+    r.quietly.lock().unwrap().0 = Fired::Sent;
+    r.press(Menu::Walk);
+    r.choose("Send my picks");
+    r.until("the picks", |r| !r.core.is_sending);
+    assert!(r.core.waiting.is_none() && gone(&mut r).0.len() == 1);
+
+    // They surely did not go: typed once that project shows, and not tried quietly again and again.
+    press(&mut r, Fired::NotNow, "abcdefgh3");
+    r.until("typing", |r| r.core.says.walk == "Open the project's chat");
+    r.asked.lock().unwrap().0 = Asked::Sent;
+    *r.project.lock().unwrap() = Some("p1".into());
+    r.tick(2000);
+    r.until("typed", |r| !r.core.is_sending);
+    assert!(r.core.says.walk == "Picks sent" && r.core.waiting.is_none());
+    assert_eq!(gone(&mut r).0.len(), 1);
 }
 
 #[test]

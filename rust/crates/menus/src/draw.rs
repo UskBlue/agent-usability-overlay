@@ -448,7 +448,7 @@ fn quiet(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     ];
     if let Some(l) = &facts.linking {
         let step = |n: &str, words: &str| wrapped(format!("{n}. {words}"), theme.text).gap(10.0);
-        let mark = |name: &str, is: bool| row(vec![sign(if is { "\u{E73E}" } else { "\u{E711}" }, if is { GREEN } else { theme.dim }, 11.0), text(format!("{name}{}", if is { ", got it" } else { ", waiting for you to copy it" }), if is { theme.text } else { theme.dim }, 11.0).margin(7.0, 0.0, 0.0, 0.0)]).gap(4.0);
+        let mark = |name: &str, is: bool| row(vec![sign(if is { "\u{E8FB}" } else { "\u{E739}" }, if is { GREEN } else { theme.dim }, 11.0), text(format!("{name}{}", if is { ", got it" } else { ", waiting for you to copy it" }), if is { theme.text } else { theme.dim }, 11.0).margin(7.0, 0.0, 0.0, 0.0)]).gap(4.0);
         all.push(strong(format!("Setting up: {}", l.name), theme.text, 12.0).gap(11.0));
         all.push(step("1", "Claude makes a scheduled task for it. Keep the project's main chat open for this."));
         all.push(if l.is_asked { dim("Asked. Wait until Claude says it's there.", theme).gap(4.0) } else { go("Ask Claude to make it", A::AskTask).gap(6.0) });

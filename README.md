@@ -20,7 +20,7 @@ A small overlay in the title bar of the Claude app on Windows: see your usage pe
 | **New project** | Makes a new project in the Claude app and starts its first chat. Your rules go into the project's context as "Project rules.md", and Claude is asked to save them as its instructions: each task in its own named thread, and each feature tested. Under the arrow you can give it a name, say what you want to make and whether it goes on GitHub, and change the prompt itself. **Reset** brings the default prompt back. It can also go to the open chat, or be copied. |
 | **Progress** | Asks the open chat for a progress report in plain words. Under the arrow, choose a ready-made structure, such as a checklist, a table or only what needs you. It can also ask again by itself, every so many minutes, hours or days. In the main chat of a Claude project it asks once, with one short line, and not while something is typed there. |
 | **Save point** | Saves a copy of the open chat's project. Put it back with a click if something goes wrong. |
-| **+** | Your own overlay buttons: a name, an icon and a prompt. The keyboard shortcuts are here too. |
+| **+** | Your own overlay buttons: a name, an icon and a prompt. The keyboard shortcuts are here too, and under **Projects** you can let the overlay buttons reach a Claude project's main chat without typing in it. |
 | **Sync** | Gets the latest version of the overlay with one click. A red dot means there is one. You can also paste the link of another public GitHub project under the arrow, to get its newest files into the open chat's folder. |
 | **Three dots** | Settings, next to Sync. Choose which overlay buttons show in the title bar. |
 | **My PCs** | Under the Sync arrow. Shows the chats and tokens from all your PCs in one list. |
@@ -108,10 +108,12 @@ They only work while Claude is in front. Change them under **+**, then **Keys**.
 - GalleryWalk, New project, Progress and your own overlay buttons send a prompt, so they use your limit like any other prompt. New project fills in Claude's own form for you, so you see its Projects page for a moment, and the mouse pointer jumps to the form to drop the file in it.
 - A schedule for progress reports asks the chat it was started for, also when another one is on screen. It skips a turn when that chat did nothing new, and waits while over 90% of your 5-hour limit is used or the chat is closed. Stop it under the arrow. The blue dot shows when the open chat has one.
 - GalleryWalk keeps its pages and ideas in the `gallery-walk` folder of your project. Your list of old ideas is `ideas.jsonl` there. In a Claude project's main chat, Claude can't read your PC: there it gets the page from this GitHub project, no list is kept, and the overlay types one line in the chat box and presses Send for you.
+- Sending quietly to a project's main chat works through a scheduled task of yours in Claude, which you set up once for each project. Only you can make its token, on Claude's page: copy it while the setup is open and the overlay does the rest. Claude gets those words as passed on by your overlay, not as your own message, so it can still ask you before something that can't be undone. Each send uses a bit more of your limit than typing does, and Claude allows about 30 an hour. Without a setup, or when it surely didn't go, the overlay types in the chat as before.
 - An update to the Claude app can break some of this until the project catches up.
 
 ## Privacy
 
+- The token for sending quietly to a project is encrypted by Windows and stays on this PC: it is not in Sync, save points or logs, and goes only to Anthropic. The overlay looks for it on the clipboard only while you set it up, and then clears it. If you use Windows' clipboard history, take it out there too. Remove in the overlay forgets the token; to end it for good, take the API trigger off the task on Claude's page.
 - It reads the chat files Claude Code and the Claude app save on your PC, to count tokens, show names, list files and write `HANDOFF.md`.
 - `HANDOFF.md` and the `continue-notes` folder hold parts of your chat, word for word, in your project folder. Look through them before you share the project or put it on GitHub.
 - It uses the Windows feature made for screen readers to find the icons and the chat name at the top of the Claude window.
