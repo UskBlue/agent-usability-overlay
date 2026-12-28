@@ -40,6 +40,8 @@ pub const TEMPLATES: [(&str, &str); 6] = [
 /// How often a report is asked for: so many of these. The shortest and longest, too.
 pub const UNITS: [(&str, Ms); 3] = [("Minutes", MINUTE), ("Hours", HOUR), ("Days", DAY)];
 pub const SHORTEST: Ms = 5 * MINUTE;
+/// In the main chat of a project Claude keeps the schedule itself, and it takes none shorter than this.
+pub const SHORTEST_IN_PROJECT: Ms = HOUR;
 pub const LONGEST: Ms = 30 * DAY;
 /// "every 30 minutes", "every hour", "every 2 days"
 pub fn every(ms: Ms) -> String {
@@ -191,7 +193,7 @@ impl Choices {
     }
     /// How often the schedule asks, as it was picked, and no shorter or longer than it can be.
     pub fn picked_every(&self) -> Ms { self.often.parse::<Ms>().unwrap_or(30) * UNITS.iter().find(|u| u.0 == self.unit).map_or(MINUTE, |u| u.1) }
-    pub fn every(&self) -> Ms { self.picked_every().clamp(SHORTEST, LONGEST) }
+    pub fn every(&self, is_in_project: bool) -> Ms { self.picked_every().clamp(if is_in_project { SHORTEST_IN_PROJECT } else { SHORTEST }, LONGEST) }
     /// Takes a typed number of ideas, at most 200. Anything else changes nothing.
     pub fn set_count(&mut self, text: &str) -> bool {
         if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) { return false; }
@@ -216,7 +218,7 @@ pub struct Here {
 
 /// A chat that is asked for a report again and again. `next` is by the clock on the wall; `waits`: its time has come, but it waits for this.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Asks { pub chat: String, pub title: String, pub every: Ms, pub next: Ms, pub waits: String, pub is_here: bool }
+pub struct Asks { pub chat: String, pub title: String, pub every: Ms, pub next: Ms, pub waits: String, pub is_here: bool, /** Claude keeps this one, in the main chat of a project. `chat` is the project. */ pub is_in_project: bool }
 
 /// What the person can say of an old idea, and how that is put to the app.
 pub const MARKS: [(&str, &str); 3] = [("Picked", "picked"), ("Built", "built"), ("Not for me", "no")];

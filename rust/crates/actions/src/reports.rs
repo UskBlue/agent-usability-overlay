@@ -40,6 +40,16 @@ pub fn line(template: &str, extra: &str) -> String {
     format!("Progress report, please, in everyday words: {how} {}", overlay_model::one_line(extra)).trim_end().to_string()
 }
 
+/// What sets up a schedule in the main chat of a project. Claude keeps it itself as a scheduled task, so nothing is typed there each time and only the reports show.
+pub fn set_up(every: &str, template: &str, extra: &str) -> String {
+    let how = LINES[TEMPLATES.iter().position(|t| t.0 == template).unwrap_or(0)];
+    let line = format!("Please make a scheduled task named \"{TASK}\" that wakes this project's main chat {every} to post a progress report here, in everyday words: {how} {}", overlay_model::one_line(extra));
+    format!("{} If there already is one with that name, change it instead. When nothing changed since the last report, it posts nothing. Post the first report now.", line.trim_end())
+}
+/// And what ends it.
+pub fn turn_off() -> String { format!("Please turn off this project's scheduled task \"{TASK}\", so no more progress reports come by themselves.") }
+const TASK: &str = "Progress report";
+
 /// So much of the 5-hour limit may be used before the schedules wait for the next one.
 pub const MOST_USED: f64 = 90.0;
 /// The report itself is work of the chat, too: so long after it was asked for, that does not count as something new.
@@ -66,7 +76,11 @@ pub struct Schedule {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Waits { /** Nothing: it is asked now. */ No, /** The chat is not running, or can't take words. */ Chat, /** The person has to answer something in it. */ Person, Limit, /** The chat is at the max the person set. */ Max }
 
-pub struct Schedules { pub all: Vec<Schedule>, file: PathBuf }
+/// A project whose main chat was asked to report by itself. Claude keeps the schedule, so this is only what was asked for, to show it and to stop it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InProject { pub project: String, pub title: String, pub every: Ms }
+
+pub struct Schedules { pub all: Vec<Schedule>, pub projects: Vec<InProject>, file: PathBuf }
 
 fn chat_of<'a>(shot: &'a Snapshot, id: &str) -> Option<&'a Chat> { shot.chats.iter().find(|c| c.id == id && c.pc.is_none()) }
 
@@ -80,7 +94,9 @@ impl Schedules {
             // Should the clock have been wrong, it is never further off than it would be from now.
             next: ms(r, "next").min(now.saturating_add(ms(r, "every"))), asked: ms(r, "asked").min(now), seen: ms(r, "seen").min(now), is_answering: false,
         }).filter(|s| !s.chat.is_empty() && (MINUTE..=366 * DAY).contains(&s.every) && now - s.next < FORGET).collect();
-        Schedules { all, file }
+        let projects = items(&map, "projects").iter().map(|r| InProject { project: str(r, "project").into(), title: str(r, "title").into(), every: ms(r, "every") })
+            .filter(|p| !p.project.is_empty() && (MINUTE..=366 * DAY).contains(&p.every)).collect();
+        Schedules { all, projects, file }
     }
     pub fn of(&self, chat: &str) -> Option<&Schedule> { self.all.iter().find(|s| s.chat == chat) }
     /// One for each chat. A new one asks at once; one that is changed counts from when it asked last. False when it could not be kept.
@@ -92,6 +108,9 @@ impl Schedules {
         self.save()
     }
     pub fn stop(&mut self, chat: &str) -> bool { self.all.retain(|s| s.chat != chat); self.save() }
+    /// One for each project, too.
+    pub fn add_project(&mut self, new: InProject) -> bool { self.projects.retain(|p| p.project != new.project); self.projects.push(new); self.save() }
+    pub fn drop_project(&mut self, project: &str) -> bool { self.projects.retain(|p| p.project != project); self.save() }
 
     /// After each read of the chats. What had its time but nothing new to tell goes on to the next time.
     pub fn look(&mut self, shot: &Snapshot, now: Ms) {
@@ -126,7 +145,8 @@ impl Schedules {
         self.save();
     }
     fn save(&self) -> bool {
-        settings::write(&self.file, &json!({ "schedules": self.all.iter().map(|s| json!({ "chat": s.chat, "title": s.title, "every": s.every, "template": s.template, "extra": s.extra, "next": s.next, "asked": s.asked, "seen": s.seen })).collect::<Vec<_>>() }))
+        settings::write(&self.file, &json!({ "schedules": self.all.iter().map(|s| json!({ "chat": s.chat, "title": s.title, "every": s.every, "template": s.template, "extra": s.extra, "next": s.next, "asked": s.asked, "seen": s.seen })).collect::<Vec<_>>(),
+            "projects": self.projects.iter().map(|p| json!({ "project": p.project, "title": p.title, "every": p.every })).collect::<Vec<_>>() }))
     }
 }
 
@@ -147,6 +167,23 @@ mod tests {
         let all: Vec<String> = TEMPLATES.iter().map(|t| line(t.0, "in\n Dutch")).collect();
         for l in &all { assert!(l.starts_with("Progress report") && l.ends_with(" in Dutch") && !l.contains('\n') && l.len() < 200, "{l}"); }
         assert!((1..all.len()).all(|i| !all[..i].contains(&all[i])) && line("?", " ") == line("Sorted", "") && line("Short", "").ends_with("at most."));
+    }
+
+    #[test]
+    fn a_schedule_that_claude_keeps() {
+        for (name, _) in TEMPLATES {
+            let l = set_up("every 2 hours", name, "in\n Dutch");
+            assert!(l.contains("scheduled task named \"Progress report\"") && l.contains("every 2 hours") && l.contains(" in Dutch If there already") && !l.contains('\n') && l.len() < 550, "{l}");
+        }
+        assert!(!set_up("every day", "Short", "").contains("  ") && turn_off().contains("\"Progress report\"") && !turn_off().contains('\n'));
+        let p = paths("reports-projects");
+        let mut s = Schedules::new(&p, T);
+        let new = |id: &str, every| InProject { project: id.into(), title: "Shop".into(), every };
+        s.start(super::tests::new(HOUR), T);
+        assert!(s.add_project(new("p1", HOUR)) && s.add_project(new("p2", DAY)) && s.add_project(new("p1", 2 * HOUR)), "never two for one project");
+        let mut again = Schedules::new(&p, T + 90 * DAY);
+        assert_eq!(again.projects, [new("p2", DAY), new("p1", 2 * HOUR)], "Claude goes on with it, so it is not forgotten");
+        assert!(again.drop_project("p2") && Schedules::new(&p, T).projects == [new("p1", 2 * HOUR)]);
     }
 
     #[test]
