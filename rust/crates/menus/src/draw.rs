@@ -401,6 +401,8 @@ fn settings(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     }
     all.push(line(theme));
     if facts.caps.keys { all.push(wrapped("Hidden ones still work with their keys.", theme.dim).gap(9.0)); }
+    all.push(wrapped("Drag the buttons in the title bar to put them in any order.", theme.dim).gap(if facts.caps.keys { 3.0 } else { 9.0 }));
+    if !c.order.is_empty() { all.push(small("Back to the first order", BLUE, A::FirstOrder).across(Align::Start).margin(-6.0, 2.0, 0.0, 0.0)); }
     if !c.hidden.is_empty() { all.push(go("Show all", A::ShowAll)); }
     menu(column(all), 270.0, theme)
 }

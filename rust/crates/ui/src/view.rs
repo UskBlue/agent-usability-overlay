@@ -91,6 +91,8 @@ impl<A: Clone + PartialEq> View<A> {
         self.root = None; self.fields = HashMap::new(); self.mouse = None; self.tip_since = None; self.pressed = None; self.drag = None; self.turning = None; self.opened = None;
         out
     }
+    /// What was pressed is being dragged: letting go of it is no click, and nothing lights up meanwhile.
+    pub fn forget_press(&mut self, now: Ms) { self.pressed = None; self.press(None); self.mouse = None; self.hover(now); }
     pub fn is_open(&self) -> bool { self.root.is_some() }
 
     /// Another tree, after something changed. The same one again costs nothing and draws nothing.

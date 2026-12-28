@@ -10,6 +10,7 @@ impl Desk for Pretend {
     fn scale(&self) -> f64 { 1.0 }
     fn is_shown(&self) -> bool { !self.is_hidden }
     fn shape(&self, p: Part) -> Option<Shape> { let f = &self.faces[index(p)]; if f.full.is_empty() { None } else if self.is_tight && f.tight.is_some() { Some(Shape::Tight) } else { Some(Shape::Full) } }
+    fn part_at(&self, p: Part) -> Option<Rect> { self.shape(p)?; let (l, f) = (match p { Part::Left => 300, Part::Middle => 600, Part::Right => 1500 }, &self.faces[index(p)]); let s = if self.is_tight { f.tight.as_ref().unwrap_or(&f.full).size } else { f.full.size }; Some(Rect::new(l, 9, l + s.w, 9 + s.h)) }
     fn set_part(&mut self, p: Part, f: Face) { self.faces[index(p)] = f; }
     fn set_taken(&mut self, _: Taken) {}
     fn set_cursor(&mut self, _: Cursor) {}
@@ -111,7 +112,21 @@ impl Rig {
         let (x, y, on, at) = ((r.l + r.r) / 2, (r.t + r.b) / 2, Place::Part(part, shape), 1_000_000 * N.fetch_add(1, SeqCst));
         for what in [Mouse::Move { x, y }, Mouse::Down { x, y, button, at }, Mouse::Up { x, y, button, at }] { self.tell(Event::Mouse { on, what }); }
     }
-    fn press(&mut self, menu: Menu) { let (row, id) = ui::row_of(menu, self.core.shown()); let id = if matches!(menu, Menu::Mine | Menu::Settings | Menu::Logistics | Menu::Usage) { id } else { ui::Id([("bar walk", "bar walk arrow"), ("bar new", "bar new arrow"), ("bar project", "bar project arrow"), ("bar report", "bar report arrow"), ("bar save", "bar save arrow"), ("bar sync", "bar sync arrow")].iter().find(|p| p.0 == id.0).map_or(id.0, |p| p.1), 0) }; self.click(row_part(row), id, Button::Left); }
+    fn press(&mut self, menu: Menu) { let (row, id) = ui::row_of(menu, self.core.shown(), &self.core.order()); let id = if matches!(menu, Menu::Mine | Menu::Settings | Menu::Logistics | Menu::Usage) { id } else { ui::Id([("bar walk", "bar walk arrow"), ("bar new", "bar new arrow"), ("bar project", "bar project arrow"), ("bar report", "bar report arrow"), ("bar save", "bar save arrow"), ("bar sync", "bar sync arrow")].iter().find(|p| p.0 == id.0).map_or(id.0, |p| p.1), 0) }; self.click(row_part(row), id, Button::Left); }
+    /// Where a button is on the screen.
+    fn spot(&self, item: Item) -> Rect { let part = row_part(self.core.order().row_of(item)); let (at, r) = (self.desk.part_at(part).unwrap(), self.core.view(part, self.desk.shape(part).unwrap()).rect_of(item.id()).unwrap()); Rect::new(at.l + r.l, at.t + r.t, at.l + r.r, at.t + r.b) }
+    /// Holds a button at its left end and moves the pointer to there on the screen, in a few steps, as one does by hand.
+    fn drag(&mut self, item: Item, x: i32, y: i32) -> (Place, i32, i32) {
+        let part = row_part(self.core.order().row_of(item));
+        let (on, at, s) = (Place::Part(part, self.desk.shape(part).unwrap()), self.desk.part_at(part).unwrap(), self.spot(item));
+        let (fx, fy) = (s.l + 10, s.t + 12);
+        self.tell(Event::Mouse { on, what: Mouse::Move { x: fx - at.l, y: fy - at.t } });
+        self.tell(Event::Mouse { on, what: Mouse::Down { x: fx - at.l, y: fy - at.t, button: Button::Left, at: 1_000_000 * N.fetch_add(1, SeqCst) } });
+        for n in 1..=5 { self.tell(Event::Mouse { on, what: Mouse::Move { x: fx + (x - fx) * n / 5 - at.l, y: fy + (y - fy) * n / 5 - at.t } }); }
+        (on, x - at.l, y - at.t)
+    }
+    fn drop_at(&mut self, item: Item, x: i32, y: i32) { let (on, x, y) = self.drag(item, x, y); self.tell(Event::Mouse { on, what: Mouse::Up { x, y, button: Button::Left, at: 5 } }); self.tell(Event::Mouse { on, what: Mouse::Leave }); }
+    fn kept_order(&self) -> String { actions::Choices::new(&self.core.paths.choices()).order.join(",") }
     /// The folder of the only walk.
     fn walk(&self) -> std::path::PathBuf { let all: Vec<_> = fs::read_dir(self.folder.join("gallery-walk")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect(); assert_eq!(all.len(), 1); all[0].clone() }
     fn menu(&self) -> Option<Menu> { self.core.sheet.as_ref().and_then(|s| s.menu) }
@@ -146,6 +161,89 @@ fn every_menu_opens_and_closes() {
     r.desk.is_tight = true;
     r.press(Menu::Walk);
     assert_eq!(r.menu(), Some(Menu::Walk), "also without words");
+}
+
+#[test]
+fn buttons_are_dragged_to_another_place() {
+    let mut r = rig();
+    // Within the middle: Save point to the front.
+    let to = r.spot(Item::Walk).l;
+    r.drop_at(Item::Save, to + 3, 20);
+    assert_eq!(r.core.order().row(Row::Middle), [Item::Save, Item::Walk, Item::New, Item::Project, Item::Report, Item::Own]);
+    assert!(r.spot(Item::Save).r < r.spot(Item::Walk).l);
+    assert_eq!((r.core.says.save.as_str(), r.menu(), r.desk.tip), ("", None, false), "that was no click");
+    assert_eq!(r.kept_order(), "Sync,|,Save point,GalleryWalk,Continue with New,New project,Progress report,My overlay buttons,|,Logistics,Usage");
+    // To the other rows, before and after what is there.
+    let to = r.spot(Item::Sync).l;
+    r.drop_at(Item::Usage, to, 20);
+    let to = r.spot(Item::Logistics).r;
+    r.drop_at(Item::Walk, to + 200, 20);
+    assert_eq!((r.core.order().row(Row::Left), r.core.order().row(Row::Right)), (&[Item::Usage, Item::Sync][..], &[Item::Logistics, Item::Walk][..]));
+    // They do the same as before, with words and without.
+    for is_tight in [false, true] { r.desk.is_tight = is_tight; for menu in MENUS { r.press(menu); assert_eq!(r.menu(), Some(menu), "{menu:?}"); } }
+    r.desk.is_tight = false;
+    r.tell(Event::Key { menu: id_of(Menu::Report), key: platform::Key::Escape, held: Default::default() });
+    r.click(Part::Middle, "bar save", Button::Left);
+    assert_eq!(r.core.says.save, "Saving...");
+    r.click(Part::Right, "bar walk", Button::Left);
+    assert!(!r.core.says.walk.is_empty() && r.desk.faces[0].usual_width.is_some(), "what a button says for a moment pushes no row away, wherever it is");
+    r.until("the save", |r| r.core.says.save == "Saved");
+    // After a new start, and back to the first order.
+    let (dir, kept) = (r.dir.clone(), r.kept_order());
+    r.dir = PathBuf::from("not this");
+    drop(r);
+    let mut r = rig_for(App::Claude, Some(dir));
+    assert_eq!(r.core.order().names().join(","), kept);
+    r.press(Menu::Settings);
+    r.choose("Back to the first order");
+    assert!(r.core.order() == Order::default() && r.kept_order().is_empty() && !r.all().contains("Back to the first order"));
+}
+
+#[test]
+fn a_drag_that_is_none() {
+    let mut r = rig();
+    let first = Order::default();
+    let (walk, new, usage) = (r.spot(Item::Walk), r.spot(Item::New), r.spot(Item::Usage));
+    // A hand that shakes a little still clicks.
+    r.drop_at(Item::Usage, usage.l + 14, usage.t + 14);
+    assert_eq!((r.menu(), r.core.order() == first), (Some(Menu::Usage), true));
+    r.tell(Event::Key { menu: id_of(Menu::Usage), key: platform::Key::Escape, held: Default::default() });
+    // Let go at its own place, or well below the title bar.
+    r.drop_at(Item::Walk, walk.r - 4, 20);
+    r.drop_at(Item::Walk, new.r, 300);
+    assert!(r.core.order() == first && r.core.says.walk.is_empty() && r.kept_order().is_empty() && !r.desk.tip);
+    // While it is dragged, there is a picture at the pointer and a mark in the bar, and the right button does nothing.
+    let (on, x, y) = r.drag(Item::Walk, new.r, 20);
+    assert!(r.desk.tip && r.core.carry.as_ref().unwrap().to == Some(Gap { row: Row::Middle, before: Some(Item::Project) }));
+    assert!(r.core.view(Part::Middle, Shape::Full).rect_of("bar mark").is_some());
+    r.tell(Event::Mouse { on, what: Mouse::Up { x, y, button: Button::Right, at: 1 } });
+    assert!(r.menu().is_none() && r.core.sheet.is_none() && r.desk.tip);
+    // The mouse is taken away in the middle of it: all stays as it was, and a later release is no click.
+    r.tell(Event::Mouse { on, what: Mouse::Leave });
+    r.tell(Event::Mouse { on, what: Mouse::Up { x, y, button: Button::Left, at: 2 } });
+    assert!(!r.desk.tip && r.core.carry.is_none() && r.core.order() == first && r.core.says.new.is_empty() && r.core.says.walk.is_empty());
+    assert!(r.core.view(Part::Middle, Shape::Full).rect_of("bar mark").is_none());
+    // The three dots stay, and a button that is hidden keeps its place.
+    r.press(Menu::Settings);
+    r.act(menus::MenuAction::TurnShown("Continue with New".into()));
+    let project = r.spot(Item::Project);
+    r.drop_at(Item::Walk, project.l, 20);
+    assert_eq!(r.core.order(), first, "nothing to see has changed");
+    r.act(menus::MenuAction::TurnShown("Continue with New".into()));
+    assert_eq!(r.core.order().row(Row::Middle)[1], Item::New);
+}
+
+#[test]
+fn a_row_can_be_emptied_and_filled_again() {
+    let mut r = rig();
+    for item in [Item::Logistics, Item::Usage] { let to = r.spot(Item::Sync).l; r.drop_at(item, to, 20); }
+    assert!(r.desk.faces[0].full.is_empty() && r.desk.part_at(Part::Right).is_none());
+    let (on, _, _) = r.drag(Item::Sync, 1530, 20);
+    assert!(r.desk.part_at(Part::Right).is_some(), "there is a place to let go of it");
+    let at = r.desk.part_at(Part::Left).unwrap();
+    r.tell(Event::Mouse { on, what: Mouse::Move { x: 1531 - at.l, y: 11 } });
+    r.tell(Event::Mouse { on, what: Mouse::Up { x: 1531 - at.l, y: 11, button: Button::Left, at: 3 } });
+    assert_eq!((r.core.order().row(Row::Right), r.core.order().row(Row::Left)), (&[Item::Sync][..], &[Item::Logistics, Item::Usage][..]).to_owned());
 }
 
 #[test]
@@ -982,7 +1080,7 @@ fn every_menu_is_dragged_off_and_stays() {
         r.press(menu);
         assert!(r.menu().is_none() && !r.core.is_torn(menu), "{menu:?}: its button puts it away");
     }
-    r.click(Part::Right, ui::row_of(Menu::Usage, r.core.shown()).1, Button::Right);
+    r.click(Part::Right, ui::row_of(Menu::Usage, r.core.shown(), &r.core.order()).1, Button::Right);
     let (id, y) = (CONTEXT, r.desk.picture.h - 3);
     for what in [Mouse::Move { x: 9, y }, Mouse::Down { x: 9, y, button: Button::Left, at: 5 }, Mouse::Move { x: 90, y: 90 }] { r.tell(Event::Mouse { on: Place::Menu(id), what }); }
     assert_eq!(r.desk.torn.len(), 2, "the menu of the right mouse button is no button's");

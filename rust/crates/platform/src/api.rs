@@ -152,6 +152,8 @@ pub trait Desk {
     fn scale(&self) -> f64;
     fn is_shown(&self) -> bool;
     fn shape(&self, part: Part) -> Option<Shape>;
+    /// Where a part is on the screen; None while it is out of sight. To tell over which part something is dragged.
+    fn part_at(&self, part: Part) -> Option<Rect>;
     fn set_part(&mut self, part: Part, face: Face);
     /// What already lies in the title bar, as last seen. The parts keep clear of it.
     fn set_taken(&mut self, taken: Taken);

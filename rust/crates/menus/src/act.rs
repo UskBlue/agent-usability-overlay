@@ -74,6 +74,8 @@ pub enum MenuAction {
     RemovePc(u64),
     TurnShown(String),
     ShowAll,
+    /// The buttons go back to the order they had at first.
+    FirstOrder,
     OwnTab { is_keys: bool },
     PressOwn(usize),
     Up(usize),
@@ -103,7 +105,7 @@ impl MenuAction {
             A::PutBack(_) | A::MakeSave => Menu::Saves,
             A::SyncTab { .. } | A::OpenIssues | A::Update | A::AutoSync | A::ChooseParts(_) | A::TakeAll(_) | A::SyncNow(_) | A::TurnPart(_) | A::TakeParts { .. } | A::CancelParts
                 | A::Tailscale | A::CopyCode | A::NewCode | A::Connect | A::RemovePc(_) => Menu::Sync,
-            A::TurnShown(_) | A::ShowAll => Menu::Settings,
+            A::TurnShown(_) | A::ShowAll | A::FirstOrder => Menu::Settings,
             A::OwnTab { .. } | A::PressOwn(_) | A::Up(_) | A::Change(_) | A::AddStarter(_) | A::MakeOwn | A::OwnIcon(_) | A::SaveOwn | A::BackOwn | A::DeleteOwn | A::KeyTurned(..) | A::KeyPressed(..) => Menu::Mine,
             A::PutAway => return None,
             _ => Menu::Walk,
@@ -438,6 +440,7 @@ impl MenuState {
                 out.extend([E::Save, E::PartsChanged]);
             }
             A::ShowAll => { c.hidden.clear(); out.extend([E::Save, E::PartsChanged]); }
+            A::FirstOrder => { c.order.clear(); out.extend([E::Save, E::PartsChanged]); }
             A::OwnTab { is_keys } => { self.is_on_keys = is_keys; self.stop_picking(&mut out); self.redraw(&mut out); }
             A::PressOwn(at) => out.push(E::Press(at)),
             A::Up(at) => { if at > 0 && at < c.own.len() { c.own.swap(at - 1, at); } self.done(&mut out); }

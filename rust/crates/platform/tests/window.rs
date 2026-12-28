@@ -237,6 +237,16 @@ fn input(s: &Stage) {
         Event::Mouse { what: Mouse::Up { x: 7, y: 8, button: Button::Right, .. }, .. }, Event::Mouse { what: Mouse::Wheel { x: 3, y: 4, notches }, .. }, ..] if *a == on && *notches == -2.0);
     s.say(is_right, format!("the mouse is told in the part's own pixels{}", if is_right { String::new() } else { format!(": {got:?}") }));
     s.say(!s.told().contains(&Event::Shortcut(0)), "a shortcut that nobody asked for is none");
+    s.post(p, WM_LBUTTONUP, 0, 5, 6);
+    wait(50);
+    s.forget();
+    for (m, w, x, y) in [(WM_LBUTTONDOWN, 1, 5, 6), (WM_MOUSEMOVE, 1, -60, 7), (0x02A3, 0, 0, 0), (WM_LBUTTONUP, 0, -61, 8)] { s.post(p, m, w, x, y); wait(20); }
+    let told = s.told();
+    let at = |what: &dyn Fn(&Mouse) -> bool| told.iter().position(|e| matches!(e, Event::Mouse { on: a, what: w } if *a == on && what(w)));
+    let (moved, up, left) = (at(&|w| *w == Mouse::Move { x: -60, y: 7 }), at(&|w| matches!(w, Mouse::Up { x: -61, y: 8, .. })), at(&|w| *w == Mouse::Leave));
+    s.say(moved.is_some() && moved < up && left.is_none_or(|l| Some(l) > up), format!("a button that is held can be dragged out of its part: {told:?}"));
+    let there = rect(p);
+    s.with(move |d| assert_eq!(d.part_at(Part::Right), Some(there)));
     s.with(|d| d.set_shortcuts(vec![Combo::parse("Ctrl+Alt+G")], false));
     s.post(p, WM_HOTKEY, 1, 0, 0);
     s.say(until(300, || s.told().contains(&Event::Shortcut(0))), "a shortcut is told by its place in the list");

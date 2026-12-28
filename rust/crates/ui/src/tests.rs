@@ -191,11 +191,59 @@ fn bar_rows() {
     assert!(has(&words(&b.row(Row::Middle, false, &T)), "Saving...") && !has(&words(&b.row(Row::Left, false, &T)), "Saving..."));
     b.shown.save = false;
     assert!(has(&words(&b.row(Row::Left, false, &T)), "Saving..."), "a hidden button's words show at the dots");
-    assert_eq!((row_of(Menu::Saves, b.shown), row_of(Menu::Walk, b.shown).0), ((Row::Left, anchor(Menu::Settings)), Row::Middle));
+    let o = Order::default();
+    assert_eq!((row_of(Menu::Saves, b.shown, &o), row_of(Menu::Walk, b.shown, &o).0), ((Row::Left, anchor(Menu::Settings)), Row::Middle));
     b.shown = Shown { sync: false, walk: false, new: false, project: false, report: false, save: false, own: false, logistics: false, usage: false };
     assert!(b.row(Row::Right, false, &T).all().len() == 1 && b.row(Row::Middle, false, &T).all().len() == 1 && b.row(Row::Left, false, &T).click("nothing").is_none());
     b.open = Some(Menu::Settings);
     assert!(tips(&b, Row::Left).is_empty(), "no tip over an open menu");
+}
+
+#[test]
+fn an_order_of_ones_own() {
+    let of = |s: &str| Order::of(&s.split(',').map(String::from).collect::<Vec<_>>());
+    let first = Order::default();
+    assert!(Order::of(&[]) == first && first.names().is_empty(), "the first order is not kept");
+    assert_eq!(Item::ALL.map(|i| i.name()).join(","), "Sync,GalleryWalk,Continue with New,New project,Progress report,Save point,My overlay buttons,Logistics,Usage", "the names of the settings");
+    // Within a row, to its end, and to another row.
+    let o = first.moved(Item::Save, Gap { row: Row::Middle, before: Some(Item::Walk) });
+    assert_eq!(o.row(Row::Middle), [Item::Save, Item::Walk, Item::New, Item::Project, Item::Report, Item::Own]);
+    let o = o.moved(Item::Usage, Gap { row: Row::Left, before: Some(Item::Sync) }).moved(Item::Walk, Gap { row: Row::Right, before: None });
+    assert_eq!((o.row(Row::Left), o.row(Row::Right)), (&[Item::Usage, Item::Sync][..], &[Item::Logistics, Item::Walk][..]));
+    assert_eq!(Order::of(&o.names()), o, "kept and read again");
+    assert_eq!(o.moved(Item::Walk, Gap { row: Row::Right, before: Some(Item::Walk) }), o);
+    assert_eq!(o.moved(Item::Walk, Gap { row: Row::Middle, before: Some(Item::New) }).moved(Item::Save, Gap { row: Row::Middle, before: Some(Item::Own) }).moved(Item::Usage, Gap { row: Row::Right, before: None }), first, "and all the way back");
+    // Broken lists: every button is there once.
+    for broken in ["x", "|,|,|,|,Sync", "Usage,Usage,|,Usage", "Save point,|,,Nonsense", "Logistics"] {
+        let o = of(broken);
+        let mut all = [o.row(Row::Left), o.row(Row::Middle), o.row(Row::Right)].concat();
+        all.sort_by_key(|i| *i as u8);
+        assert_eq!(all, Item::ALL, "{broken}");
+    }
+    assert_eq!(of("Sync,|,Save point,GalleryWalk,Continue with New,Progress report,My overlay buttons,|,Logistics,Usage").row(Row::Middle), [Item::Save, Item::Walk, Item::New, Item::Project, Item::Report, Item::Own], "one of a newer version comes after its neighbour");
+}
+
+#[test]
+fn a_dragged_button() {
+    let t = Text::new();
+    let mut b = Bar { ideas: "50".into(), ..Default::default() };
+    let size = |b: &Bar, row, is_tight| { let mut v = View::new(1.0); v.set(&t, b.row(row, is_tight, &T), 0); v.size() };
+    let places = |b: &Bar, row| { let mut v = View::new(1.0); v.set(&t, b.row(row, false, &T), 0); b.items(row).iter().map(|i| v.rect_of(i.id()).unwrap()).collect::<Vec<_>>() };
+    let was = [Row::Left, Row::Middle, Row::Right].map(|r| (size(&b, r, false), size(&b, r, true), places(&b, r)));
+    for (row, before) in [(Row::Left, Some(Item::Sync)), (Row::Left, None), (Row::Middle, Some(Item::Walk)), (Row::Middle, Some(Item::Save)), (Row::Middle, None), (Row::Right, Some(Item::Usage)), (Row::Right, None)] {
+        b.drag = Some((Item::New, Some(Gap { row, before })));
+        assert_eq!([Row::Left, Row::Middle, Row::Right].map(|r| (size(&b, r, false), size(&b, r, true), places(&b, r))), was, "the mark moves nothing: {row:?} {before:?}");
+        for r in [Row::Left, Row::Middle, Row::Right] { assert_eq!(b.row(r, false, &T).all().iter().filter(|e| e.id == Some("bar mark".into())).count(), (r == row) as usize); }
+    }
+    // The same buttons in another row do the same, and their menus go along.
+    (b.drag, b.order) = (None, Order::default().moved(Item::Walk, Gap { row: Row::Left, before: None }));
+    assert_eq!(b.row(Row::Left, false, &T).click("GalleryWalk"), Some(BarAction::StartWalk));
+    assert_eq!((b.row(Row::Middle, false, &T).click("GalleryWalk"), row_of(Menu::Walk, b.shown, &b.order)), (None, (Row::Left, anchor(Menu::Walk))));
+    // A row that has become empty is out of sight, but can be dragged to.
+    for i in Item::ALL { b.order = b.order.moved(i, Gap { row: Row::Left, before: None }); }
+    assert_eq!((size(&b, Row::Middle, false).0, size(&b, Row::Right, false).0), (0, 0));
+    b.drag = Some((Item::Save, None));
+    assert_eq!((size(&b, Row::Middle, false), size(&b, Row::Right, false)), ((64, 26), (64, 26)));
 }
 
 /// Pressed again and again: each click does one thing, and nothing is drawn that did not change.
