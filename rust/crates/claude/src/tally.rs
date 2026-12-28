@@ -1,7 +1,7 @@
 //! What one chat file adds up to, read from its lines as they are added.
 use crate::loose::{fields, is_true, mend, number, string, text};
 use memchr::{memchr, memchr_iter, memmem::Finder, memrchr};
-use overlay_model::{one_line, time::{self, Ms}, Price};
+use overlay_model::{json, one_line, time::{self, Ms}, todo::{self, Said}, Price};
 use std::{collections::{hash_map::Entry, HashMap, HashSet}, fs::File, hash::{BuildHasherDefault, Hash, Hasher}, io::{self, Read, Seek, SeekFrom}, path::Path, time::SystemTime};
 
 /// The keys are hashes already.
@@ -48,6 +48,8 @@ pub struct Tally {
     pub project: Option<(String, String)>,
     pub files: Vec<Touched>,
     file_places: HashMap<String, usize>,
+    /// The lines about its to-do list.
+    pub said: Vec<(Ms, Said)>,
 }
 
 /// Two spellings of one path: Windows does not tell capitals from small letters.
@@ -187,6 +189,7 @@ impl Tally {
         // A summary when the chat got too long comes in the middle of a request too.
         if is == "user" && !is_summary && !is_true(r.meta) && !is_news(m.content) { self.asked_at = at; }
         let Some(usage) = m.usage.filter(|u| is == "assistant" && *u != "null") else { return };
+        if let Some(content) = m.content { self.hear(at, content); }
         let mut id = string(m.id);
         if id.is_empty() { id = string(r.uuid); }
         let (mut fresh, mut saved, mut again, mut wrote, mut fast, mut parts) = (None, None, None, None, None, None);
@@ -198,6 +201,13 @@ impl Tally {
         let model = self.model(&string(m.model));
         let cost = self.models[model as usize].1.cost(fresh, saved - long, long, again, wrote) * if string(fast) == "fast" { 2.0 } else { 1.0 };
         self.put(Reply { id: hash(&*id), at, tokens: (fresh + saved + again + wrote) as i64, sent: (fresh + saved + again) as i64, cost, model });
+    }
+
+    /// Only what Claude writes to the person counts, not what it puts in files. Few replies have such a line, so the others are not looked into.
+    fn hear(&mut self, at: Ms, content: &str) {
+        if memchr::memmem::find(content.as_bytes(), todo::MARK.as_bytes()).is_none() { return; }
+        let Ok(blocks) = serde_json::from_str::<Vec<serde_json::Value>>(content) else { return };
+        for b in blocks.iter().filter(|b| json::str(b, "type") == "text") { self.said.extend(todo::said(json::str(b, "text")).into_iter().map(|s| (at, s))); }
     }
 
     pub fn price(&self, r: &Reply) -> Price { self.models[r.model as usize].1 }
@@ -304,6 +314,17 @@ mod tests {
         std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(("\n".to_string() + &lines[1].replace("\"m0\"", "\"later\"") + "\n").as_bytes()).unwrap();
         assert!(read.follow(&path, &words, &mut buf).unwrap() && read.replies.len() == 151, "what is added later counts too");
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn to_do_lines() {
+        let line = |at: u32, kind: &str, blocks: serde_json::Value| serde_json::json!({ "type": kind, "timestamp": format!("2026-12-01T10:00:0{at}Z"), "message": { "id": format!("m{at}"), "content": blocks, "usage": { "output_tokens": 2 } } }).to_string();
+        let text = |t: &str| serde_json::json!([{ "type": "text", "text": t }]);
+        let (words, mut t) = (Words::default(), Tally::default());
+        for l in [line(1, "assistant", text("To-do:\n1. [ ] A \"door\"\n2. [x] B")), line(2, "user", text("To-do done: 1")), line(3, "assistant", serde_json::json!([{ "type": "tool_use", "input": { "content": "To-do done: 1" } }])),
+            line(4, "assistant", serde_json::json!("To-do done: 1")), line(5, "assistant", text("It is painted.\n\nTo-do done: 1"))] { t.count(&words, l.as_bytes()); }
+        let at = |s: i64| time::parse("2026-12-01T10:00:00Z").unwrap() + s * 1000;
+        assert_eq!(t.said, [(at(1), Said::List(vec![(1, "A \"door\"".into(), false), (2, "B".into(), true)])), (at(5), Said::Done(vec![1]))]);
     }
 
     /// A line's kind from its bytes is what it is from its text, by the C# version's own rule.

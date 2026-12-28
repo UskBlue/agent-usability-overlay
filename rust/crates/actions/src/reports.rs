@@ -1,7 +1,7 @@
 //! Progress reports: the words that ask for one, and the schedules of the chats that are asked again and again.
 //! A schedule must not eat the limit unseen: it passes over a chat that did nothing since its last report, and waits while little is left of the 5-hour limit.
 use crate::{paths::Paths, settings};
-use overlay_model::{json::{items, num, str}, time::{Ms, DAY, MINUTE}, Chat, Snapshot};
+use overlay_model::{json::{flag, items, num, str}, time::{Ms, DAY, MINUTE}, Chat, Snapshot};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -41,10 +41,11 @@ pub fn line(template: &str, extra: &str) -> String {
 }
 
 /// What sets up a schedule in the main chat of a project. Claude keeps it itself as a scheduled task, so nothing is typed there each time and only the reports show.
-pub fn set_up(every: &str, template: &str, extra: &str) -> String {
+pub fn set_up(every: &str, template: &str, extra: &str, is_new_only: bool) -> String {
     let how = LINES[TEMPLATES.iter().position(|t| t.0 == template).unwrap_or(0)];
     let line = format!("Please make a scheduled task named \"{TASK}\" that wakes this project's main chat {every} to post a progress report here, in everyday words: {how} {}", overlay_model::one_line(extra));
-    format!("{} If there already is one with that name, change it instead. When nothing changed since the last report, it posts nothing. Post the first report now.", line.trim_end())
+    let new = if is_new_only { " After the first report, each one tells only what changed since the last, as short as it can be." } else { "" };
+    format!("{}{new} If there already is one with that name, change it instead. When nothing changed since the last report, it posts nothing. Post the first report now.", line.trim_end())
 }
 /// And what ends it.
 pub fn turn_off() -> String { format!("Please turn off this project's scheduled task \"{TASK}\", so no more progress reports come by themselves.") }
@@ -64,6 +65,8 @@ const FORGET: Ms = 30 * DAY;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Schedule {
     pub chat: String, pub title: String, pub every: Ms, pub template: String, pub extra: String,
+    /// It is asked only what changed on its to-do list, and not for a whole report.
+    pub is_new_only: bool,
     /// When it is asked next, and was last; 0 for never.
     pub next: Ms, pub asked: Ms,
     /// What the chat did up to then is in its last report.
@@ -90,7 +93,7 @@ impl Schedules {
         let map = settings::read(&file).map_or(Value::Null, Value::Object);
         let ms = |r: &Value, key: &str| num(r, key) as Ms;
         let all = items(&map, "schedules").iter().map(|r| Schedule {
-            chat: str(r, "chat").into(), title: str(r, "title").into(), every: ms(r, "every"), template: str(r, "template").into(), extra: str(r, "extra").into(),
+            chat: str(r, "chat").into(), title: str(r, "title").into(), every: ms(r, "every"), template: str(r, "template").into(), extra: str(r, "extra").into(), is_new_only: flag(r, "newOnly"),
             // Should the clock have been wrong, it is never further off than it would be from now.
             next: ms(r, "next").min(now.saturating_add(ms(r, "every"))), asked: ms(r, "asked").min(now), seen: ms(r, "seen").min(now), is_answering: false,
         }).filter(|s| !s.chat.is_empty() && (MINUTE..=366 * DAY).contains(&s.every) && now - s.next < FORGET).collect();
@@ -112,8 +115,8 @@ impl Schedules {
     pub fn add_project(&mut self, new: InProject) -> bool { self.projects.retain(|p| p.project != new.project); self.projects.push(new); self.save() }
     pub fn drop_project(&mut self, project: &str) -> bool { self.projects.retain(|p| p.project != project); self.save() }
 
-    /// After each read of the chats. What had its time but nothing new to tell goes on to the next time.
-    pub fn look(&mut self, shot: &Snapshot, now: Ms) {
+    /// After each read of the chats. What had its time but nothing new to tell goes on to the next time. `is_told`: the chat's last words told already how its to-do list goes.
+    pub fn look(&mut self, shot: &Snapshot, is_told: impl Fn(&Chat) -> bool, now: Ms) {
         let mut is_changed = false;
         for s in &mut self.all {
             let Some(c) = chat_of(shot, &s.chat) else { continue };
@@ -122,7 +125,7 @@ impl Schedules {
                 s.seen = s.seen.max(c.last_at);
                 if !c.is_busy && !c.is_waiting && now - s.asked > BEGINS_IN { s.is_answering = false; is_changed = true; }
             }
-            if s.next <= now && s.asked > 0 && !c.is_busy && !c.is_waiting && c.last_at <= s.seen { s.next = now + s.every; is_changed = true; }
+            if s.next <= now && s.asked > 0 && !c.is_busy && !c.is_waiting && (c.last_at <= s.seen || s.is_new_only && is_told(c)) { s.next = now + s.every; is_changed = true; }
         }
         if is_changed { self.save(); }
     }
@@ -145,7 +148,7 @@ impl Schedules {
         self.save();
     }
     fn save(&self) -> bool {
-        settings::write(&self.file, &json!({ "schedules": self.all.iter().map(|s| json!({ "chat": s.chat, "title": s.title, "every": s.every, "template": s.template, "extra": s.extra, "next": s.next, "asked": s.asked, "seen": s.seen })).collect::<Vec<_>>(),
+        settings::write(&self.file, &json!({ "schedules": self.all.iter().map(|s| json!({ "chat": s.chat, "title": s.title, "every": s.every, "template": s.template, "extra": s.extra, "newOnly": s.is_new_only, "next": s.next, "asked": s.asked, "seen": s.seen })).collect::<Vec<_>>(),
             "projects": self.projects.iter().map(|p| json!({ "project": p.project, "title": p.title, "every": p.every })).collect::<Vec<_>>() }))
     }
 }
@@ -172,10 +175,10 @@ mod tests {
     #[test]
     fn a_schedule_that_claude_keeps() {
         for (name, _) in TEMPLATES {
-            let l = set_up("every 2 hours", name, "in\n Dutch");
+            let l = set_up("every 2 hours", name, "in\n Dutch", false);
             assert!(l.contains("scheduled task named \"Progress report\"") && l.contains("every 2 hours") && l.contains(" in Dutch If there already") && !l.contains('\n') && l.len() < 550, "{l}");
         }
-        assert!(!set_up("every day", "Short", "").contains("  ") && turn_off().contains("\"Progress report\"") && !turn_off().contains('\n'));
+        assert!(!set_up("every day", "Short", "", true).contains("  ") && set_up("every day", "Short", "", true).contains("only what changed") && turn_off().contains("\"Progress report\"") && !turn_off().contains('\n'));
         let p = paths("reports-projects");
         let mut s = Schedules::new(&p, T);
         let new = |id: &str, every| InProject { project: id.into(), title: "Shop".into(), every };
@@ -205,21 +208,30 @@ mod tests {
         assert!(!is_due(&s, &shot, T + 29 * MINUTE));
         // It answers for five minutes, and rests.
         (shot.chats[0].is_busy, shot.chats[0].last_at) = (true, T + 5 * MINUTE);
-        s.look(&shot, T + 5 * MINUTE);
+        s.look(&shot, |_| false, T + 5 * MINUTE);
         shot.chats[0].is_busy = false;
-        s.look(&shot, T + 5 * MINUTE + 4000);
-        s.look(&shot, T + 30 * MINUTE);
+        s.look(&shot, |_| false, T + 5 * MINUTE + 4000);
+        s.look(&shot, |_| false, T + 30 * MINUTE);
         assert!(!is_due(&s, &shot, T + 30 * MINUTE) && s.all[0].next == T + 60 * MINUTE, "nothing new: passed over, and nothing is used");
         shot.chats[0].last_at = T + 40 * MINUTE;
-        s.look(&shot, T + 60 * MINUTE);
+        s.look(&shot, |_| false, T + 60 * MINUTE);
         assert!(is_due(&s, &shot, T + 60 * MINUTE), "it worked since");
         // Asked in the middle of its work: what comes after that is new.
         s.asked("a", true, true, T + 60 * MINUTE);
         shot.chats[0].last_at = T + 70 * MINUTE;
-        s.look(&shot, T + 90 * MINUTE);
+        s.look(&shot, |_| false, T + 90 * MINUTE);
         assert!(is_due(&s, &shot, T + 90 * MINUTE));
         s.asked("a", false, true, T + 90 * MINUTE);
         assert_eq!(s.all[0].next, T + 95 * MINUTE, "not taken: soon again");
+        // One for only what's new is passed over when the chat's own last words told it, and the others are not.
+        s.all[0].next = T + 95 * MINUTE;
+        s.look(&shot, |_| true, T + 95 * MINUTE);
+        assert!(is_due(&s, &shot, T + 95 * MINUTE));
+        s.all[0].is_new_only = true;
+        assert!(Schedules::new(&p, T).all[0].is_new_only || s.start(s.all[0].clone(), T) && Schedules::new(&p, T).all[0].is_new_only);
+        s.all[0].next = T + 95 * MINUTE;
+        s.look(&shot, |_| true, T + 95 * MINUTE);
+        assert!(!is_due(&s, &shot, T + 95 * MINUTE) && s.all[0].next == T + 125 * MINUTE);
         s.asked("gone", true, true, T);
         assert!(s.stop("a") && Schedules::new(&p, T).all.is_empty());
     }

@@ -16,6 +16,7 @@ pub mod reports;
 pub mod savepoint;
 pub mod settings;
 pub mod sha1;
+pub mod todo;
 
 pub use caps::Caps;
 pub use choices::{Choices, OwnButton};

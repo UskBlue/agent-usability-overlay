@@ -192,8 +192,12 @@ fn report(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     let c = &state.choices;
     let templates = TEMPLATES.iter().map(|(name, what)| chip(name, c.report == *name, theme, A::Pick(Pick::Report, (*name).into())).quick_tip(*what)).collect();
     let what = TEMPLATES.iter().find(|t| t.0 == c.report).map_or("", |t| t.1);
+    let left = facts.todo.as_ref().map_or(0, Todo::left);
+    let tabs = row(vec![tab("Report", !state.is_on_todo, theme, A::ReportTab { is_todo: false }), tab(&if left > 0 { format!("To-do list ({left})") } else { "To-do list".into() }, state.is_on_todo, theme, A::ReportTab { is_todo: true })]);
+    if state.is_on_todo { return menu(column(vec![tabs, todo(state, facts, theme)]), 340.0, theme); }
     let mut all = vec![
-        strong("Ask for a progress report", theme.text, 12.0),
+        tabs,
+        strong("Ask for a progress report", theme.text, 12.0).gap(11.0),
         wrapped("In plain words, with no code or big words.", theme.dim).gap(3.0),
         pick("How it looks", templates, theme),
         dim(what, theme).gap(4.0),
@@ -209,13 +213,16 @@ fn report(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     all.push(pick("Or ask again and again, every", parts, theme));
     let (picked, every_ms) = (c.picked_every(), c.every(facts.here.is_none()));
     if picked != every_ms { all.push(dim(format!("The {} is {}", if picked < every_ms { "shortest" } else { "longest" }, if every_ms == time::HOUR { "1 hour".into() } else { every(every_ms).replace("every ", "") }), theme).gap(4.0)); }
+    all.push(check("new-only", c.is_new_only, "Tell only what's new", theme, A::NewOnly).high(15.0).gap(11.0));
     let has_one = facts.asks.iter().any(|a| a.is_here);
     // The overlay can't tell before it looks whether a project is on screen. Only Claude has them.
     let is_maybe_project = facts.here.is_none() && facts.app == overlay_model::App::Claude;
     if facts.here.is_some() || is_maybe_project { all.push(go(&format!("{} {}", if has_one { "Change it to" } else { "Ask" }, every(every_ms)), A::StartAsking)); }
     if is_maybe_project {
         all.push(wrapped("In a project's main chat, one line goes in the chat to set it up. Claude then keeps the schedule itself and you see only the reports, also while this PC is off. It can't look at your 5-hour limit first.", theme.dim).gap(7.0));
+        if c.is_new_only { all.push(wrapped("The first report is whole. The ones after it tell only what changed.", theme.dim).gap(4.0)); }
     } else {
+        if c.is_new_only { all.push(wrapped(format!("No whole report each time: {} only names what is done, and the To-do list page shows it.", facts.app.name()), theme.dim).gap(7.0)); }
         all.push(wrapped(format!("{} Each report uses a little of your limit. It skips a turn when the chat did nothing new, and waits while over 90% of your 5-hour limit is used.", if has_one { "" } else { "The first one comes now." }).trim_start(), theme.dim).gap(7.0));
     }
     if !facts.asks.is_empty() {
@@ -231,6 +238,33 @@ fn report(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
         all.push(scroll("asks", column(list.collect()), 170.0));
     }
     menu(column(all), 340.0, theme)
+}
+
+/// The page with the list the overlay keeps. Claude is asked for the whole list once, and after that only for numbers.
+fn todo(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
+    let app = facts.app.name();
+    let Some(here) = &facts.here else { return column(vec![strong(format!("Open {} first", facts.a_chat()), theme.text, 12.0).gap(11.0), wrapped("The list is for one chat on this PC. The overlay can't read the main chat of a project.", theme.dim).gap(4.0)]) };
+    let mut all = vec![strong(if here.title.is_empty() { "New chat" } else { &here.title }, theme.text, 12.0).gap(11.0)];
+    let list = facts.todo.as_ref().filter(|t| !t.tasks.is_empty());
+    let is_coming = facts.todo.as_ref().is_some_and(|t| t.is_coming);
+    let Some(list) = list else {
+        all.push(wrapped(format!("{app} writes down once what has to be done, and the overlay keeps it. After that {app} only names what is done, so it never writes the list again. That uses far less of your limit."), theme.dim).gap(4.0));
+        if is_coming { all.push(wrapped(format!("{app} was asked. The list shows here once it is written."), theme.text).gap(9.0)); }
+        all.push(go(if is_coming { "Ask again" } else { "Make the list" }, A::AskTodo { is_whole: true }));
+        return column(all);
+    };
+    let done = list.tasks.len() - list.left();
+    all.push(dim(format!("{done} of {} done", list.tasks.len()), theme).gap(2.0));
+    // What is left goes first.
+    let (left, over): (Vec<_>, Vec<_>) = list.tasks.iter().partition(|t| !t.is_done);
+    let rows = left.into_iter().chain(over).map(|t| check(("task", t.number as usize), t.is_done, &t.name, theme, A::TurnTask(list.chat.clone(), t.number)).tip(t.name.clone()).tip_width(300.0).gap(6.0)).collect();
+    all.push(scroll("tasks", column(rows), 260.0).gap(4.0));
+    if is_coming { all.push(wrapped(format!("{app} was asked for a new list. It takes the place of this one once it is written."), theme.text).gap(9.0)); }
+    all.push(go("Ask what's done", A::AskTodo { is_whole: false }));
+    all.push(wrapped(format!("{app} ticks things off by itself when it finishes them, for almost nothing. Asking makes it read the chat again, which uses more. You can tick them yourself, too."), theme.dim).gap(7.0));
+    let is_sure = state.asked == Some(Asked::Todo(list.chat.clone()));
+    all.push(row(vec![small("Write a new list", BLUE, A::AskTodo { is_whole: true }).tip(format!("{app} writes the whole list again")), small(if is_sure { "Sure? Click again" } else { "Remove" }, RED, A::DropTodo(list.chat.clone()))]).margin(-6.0, 6.0, 0.0, 0.0));
+    column(all)
 }
 
 // ---- Save points ----

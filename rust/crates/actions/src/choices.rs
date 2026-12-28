@@ -68,6 +68,8 @@ pub struct Choices {
     pub report_extra: String,
     pub often: String,
     pub unit: String,
+    /// On a schedule, only what changed is told: by the to-do list the overlay keeps.
+    pub is_new_only: bool,
     pub own: Vec<OwnButton>,
     pub keys: Keys,
     /// The styles picked. None means random.
@@ -97,7 +99,7 @@ impl Choices {
             agents: one_of(&map, "agents", &SIZES, "Short"), action: one_of(&map, "action", &ACTIONS, "Next step"), new_extra: str(&map, "newExtra").into(),
             idea: str(&map, "projectIdea").into(), project_name: str(&map, "projectName").into(), project_prompt: str(&map, "projectPrompt").into(),
             github: if map.get("projectGitHub").and_then(Value::as_str) == Some("") { String::new() } else { one_of(&map, "projectGitHub", &GITHUBS, "Ask me") }, start: one_of(&map, "projectStart", &STARTS, "New project"),
-            report: one_of(&map, "report", &crate::reports::TEMPLATES.map(|t| t.0), "Sorted"), report_extra: str(&map, "reportExtra").into(), often: "30".into(), unit: one_of(&map, "reportUnit", &UNITS, "Minutes"),
+            report: one_of(&map, "report", &crate::reports::TEMPLATES.map(|t| t.0), "Sorted"), report_extra: str(&map, "reportExtra").into(), often: "30".into(), unit: one_of(&map, "reportUnit", &UNITS, "Minutes"), is_new_only: map.get("reportNewOnly").and_then(Value::as_bool).unwrap_or(true),
             own: items(&map, "own").iter().take(OwnButton::MOST).filter(|r| !str(r, "name").is_empty() && !str(r, "text").is_empty())
                 .map(|r| OwnButton { name: str(r, "name").into(), icon: str(r, "icon").into(), text: str(r, "text").into() }).collect(),
             keys: Keys::of(&map), picked: STYLES.iter().filter(|s| picks("styles", s.0)).map(|s| s.0.into()).collect(),
@@ -119,7 +121,7 @@ impl Choices {
             "count": self.count, "level": self.level, "styles": self.picked, "walkExtra": self.walk_extra, "remember": self.is_remembering, "hidden": self.hidden,
             "detail": self.detail, "agents": self.agents, "action": self.action, "newExtra": self.new_extra,
             "projectIdea": self.idea, "projectName": self.project_name, "projectPrompt": self.project_prompt, "projectGitHub": self.github, "projectStart": self.start,
-            "report": self.report, "reportExtra": self.report_extra, "reportOften": self.often, "reportUnit": self.unit,
+            "report": self.report, "reportExtra": self.report_extra, "reportOften": self.often, "reportUnit": self.unit, "reportNewOnly": self.is_new_only,
             "galleryLook": self.look, "galleryShort": self.is_short, "galleryPlain": self.is_plain, "galleryColors": self.has_colors,
             "helpers": LEVELS.iter().zip(&self.help).map(|(l, h)| (l.to_string(), json!({ "count": h.count, "model": h.model }))).collect::<serde_json::Map<_, _>>(),
             "own": self.own.iter().map(|o| json!({ "name": o.name, "icon": o.icon, "text": o.text })).collect::<Vec<_>>(), "keys": self.keys.json() });
@@ -186,10 +188,12 @@ mod tests {
         fs::write(&p, r#"{"projectStart":"New chat","projectGitHub":7}"#).unwrap();
         assert_eq!((Choices::new(&p).start.as_str(), Choices::new(&p).github.as_str()), ("New project", "Ask me"), "of version 27");
         kept.save();
+        assert!(kept.is_new_only);
         assert_eq!([&kept.report, &kept.report_extra, &kept.often, &kept.unit], ["Sorted", "", "30", "Minutes"]);
-        let mut r = kept.clone(); (r.report, r.report_extra, r.often, r.unit) = ("Table".into(), "x".into(), "2".into(), "Days".into()); r.save();
+        let mut r = kept.clone(); (r.report, r.report_extra, r.often, r.unit, r.is_new_only) = ("Table".into(), "x".into(), "2".into(), "Days".into(), false); r.save();
         let r = Choices::new(&p);
         assert_eq!([&r.report, &r.report_extra, &r.often, &r.unit], ["Table", "x", "2", "Days"]);
+        assert!(!r.is_new_only);
         let mut g = Choices::new(&p);
         assert_eq!((g.look.as_str(), g.is_short || g.is_plain || g.has_colors, g.help[2].count.as_str()), ("Wall", false, "4"), "new choices begin as it was");
         (g.look, g.is_plain, g.level) = ("Minimal".into(), true, "Deep".into()); g.help_mut().model = "Haiku".into(); g.save();

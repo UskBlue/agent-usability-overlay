@@ -45,6 +45,8 @@ pub struct Chat {
     /// Chats of its agents that the app counts as chats of their own: they stop with it.
     pub helpers: Vec<String>,
     pub doing: Vec<String>,
+    /// What Claude told of the chat's to-do list, and when.
+    pub said: Vec<(Ms, crate::todo::Said)>,
 }
 
 /// A file chats made or changed in the last 24 hours. `chats` are ids.

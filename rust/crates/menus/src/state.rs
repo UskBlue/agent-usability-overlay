@@ -162,6 +162,8 @@ pub struct Choices {
     pub report_extra: String,
     pub often: String,
     pub unit: String,
+    /// On a schedule, only what changed is told.
+    pub is_new_only: bool,
     pub own: Vec<OwnButton>,
     pub keys: Keys,
     pub hidden: Vec<String>,
@@ -174,7 +176,7 @@ impl Default for Choices {
         Choices {
             count: "50".into(), level: "Normal".into(), picked: vec!["Visual".into(), "Function".into()], walk_extra: String::new(), is_remembering: true,
             look: "Wall".into(), is_short: false, is_plain: false, has_colors: false, help: ["0", "0", "4"].map(|n| Help { count: n.into(), model: "Same".into() }),
-            detail: "Medium".into(), agents: "Short".into(), action: "Next step".into(), new_extra: String::new(), idea: String::new(), project_name: String::new(), project_prompt: String::new(), github: "Ask me".into(), start: "New project".into(), report: "Sorted".into(), report_extra: String::new(), often: "30".into(), unit: "Minutes".into(), own: vec![], keys: Keys::default(), hidden: vec![],
+            detail: "Medium".into(), agents: "Short".into(), action: "Next step".into(), new_extra: String::new(), idea: String::new(), project_name: String::new(), project_prompt: String::new(), github: "Ask me".into(), start: "New project".into(), report: "Sorted".into(), report_extra: String::new(), often: "30".into(), unit: "Minutes".into(), is_new_only: true, own: vec![], keys: Keys::default(), hidden: vec![],
             is_auto_sync: true, touched_auto_sync: false,
         }
     }
@@ -219,6 +221,13 @@ pub struct Here {
 /// A chat that is asked for a report again and again. `next` is by the clock on the wall; `waits`: its time has come, but it waits for this.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Asks { pub chat: String, pub title: String, pub every: Ms, pub next: Ms, pub waits: String, pub is_here: bool, /** Claude keeps this one, in the main chat of a project. `chat` is the project. */ pub is_in_project: bool }
+
+/// A chat's to-do list, which the overlay keeps. `is_coming`: Claude was asked for the whole list and it is not there yet.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Todo { pub chat: String, pub tasks: Vec<Task>, pub is_coming: bool }
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Task { pub number: u32, pub name: String, pub is_done: bool }
+impl Todo { pub fn left(&self) -> usize { self.tasks.iter().filter(|t| !t.is_done).count() } }
 
 /// What the person can say of an old idea, and how that is put to the app.
 pub const MARKS: [(&str, &str); 3] = [("Picked", "picked"), ("Built", "built"), ("Not for me", "no")];
@@ -298,6 +307,8 @@ pub struct Facts {
     pub saves: Vec<SavePoint>,
     /// The chats that are asked for a report by themselves.
     pub asks: Vec<Asks>,
+    /// The to-do list of the open chat; None when it was never asked for.
+    pub todo: Option<Todo>,
     /// The clock on the wall now, as in SavePoint.
     pub local_now: Ms,
     /// The GitHub link of the open chat's folder; empty when it has none.
