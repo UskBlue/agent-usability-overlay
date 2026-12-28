@@ -19,7 +19,7 @@ A small overlay in the title bar of the Claude app on Windows: see your usage pe
 | **Continue with New** | Writes a `HANDOFF.md` from the open chat and opens a new chat that reads it. It can also have `AGENTS.md` and `CLAUDE.md` set up. |
 | **New project** | Makes a new project in the Claude app and starts its first chat. Your rules go into the project's context as "Project rules.md", and Claude is asked to save them as its instructions: each task in its own named thread, and each feature tested. Under the arrow you can give it a name, say what you want to make and whether it goes on GitHub, and change the prompt itself. **Reset** brings the default prompt back. It can also go to the open chat, or be copied. |
 | **Progress** | Asks the open chat for a progress report in plain words. Under the arrow, choose a ready-made structure, such as a checklist, a table or only what needs you. It can also ask again by itself, every so many minutes, hours or days. In the main chat of a Claude project it asks once, with one short line, and not while something is typed there. |
-| **Save point** | Saves a copy of the open chat's project. Put it back with a click if something goes wrong. |
+| **Save point** | Saves a copy of the open chat's project. Put it back with a click if something goes wrong. The last 8 are kept. The newest is a whole zip, and older ones keep only what was different, so please don't delete single files in "Claude save points": older save points need the newer ones. |
 | **+** | Your own overlay buttons: a name, an icon and a prompt. The keyboard shortcuts are here too. |
 | **Sync** | Gets the latest version of the overlay with one click. A red dot means there is one. You can also paste the link of another public GitHub project under the arrow, to get its newest files into the open chat's folder. |
 | **Three dots** | Settings, next to Sync. Choose which overlay buttons show in the title bar. |
@@ -46,7 +46,7 @@ Install does not need administrator rights.
 
 The overlay starts when the Claude app starts and closes when it closes. Nothing runs while Claude is closed, unless you connected Antigravity. With both apps open there is still one overlay: it goes to the one you click on, and closes with the last of the two. Install adds a small Windows task for that, called "Claude Usability Overlay". Closing only the window can leave Claude itself running beside the clock. The overlay is then hidden, and closes once you quit Claude there.
 
-To remove everything, double-click **Uninstall**. Your save points are kept.
+To remove everything, double-click **Uninstall**. Your save points are kept. The newest of each project is a normal zip that you can open without the overlay.
 
 **Do you have version 25 or older?** Those can't get this one with Sync. Open the Start menu, type `cmd`, press Enter, and paste this line once. It installs the newest version over the one you have and keeps your settings. After that, Sync works.
 
