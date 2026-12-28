@@ -51,6 +51,7 @@ A page can't reach the overlay, only the clipboard. So its button copies `Galler
 `choices::{SIZES, ACTIONS}` for `detail`, `agents`, `action`; `menu::{detail_hint, agents_hint, action_hint}`; `menu::agents_there(folder)` stands in place of the AGENTS.md sizes when it is `Some`.
 
 ## Save points menu
+On the disk only the newest is a whole zip. An older one is a `.changes` file with what was different and a list of the rest, which is in the next newer one (`shrink`). `save.file` is always the name with `.zip`, also when only the `.changes` file is there: don't look for it on the disk yourself. Whole zips of versions before this stay as they are.
 `SavePoint::list`, `save.when()`, `save.label`. "Put back" needs a second click ("Sure? Click again"). Then, if `list` still has it: "Putting back...", slow `SavePoint::restore(&paths, folder, &save.file)`, `menu::put_back(n)`.
 
 ## My overlay buttons, and Keys

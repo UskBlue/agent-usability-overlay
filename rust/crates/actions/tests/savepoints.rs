@@ -1,6 +1,6 @@
 //! The checks of tests/GuardTest.cs and ExtraTests.cs that are about save points. All in a folder of their own.
 use overlay_actions::{paths::{self, *}, Paths, SavePoint};
-use std::{collections::HashSet, fs::{self, File}, io::{Read, Write}, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering}, thread, time::{Duration, Instant, SystemTime}};
+use std::{collections::{BTreeMap, HashSet}, fs::{self, File}, io::{Read, Write}, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering}, thread, time::{Duration, Instant, SystemTime}};
 
 struct Shop { paths: Paths, dir: PathBuf, root: PathBuf }
 impl Shop {
@@ -31,6 +31,12 @@ impl Shop {
 }
 impl Drop for Shop { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.dir); } }
 
+/// An older save point is a smaller ".changes" file, under the same name.
+fn on_disk(file: &Path) -> PathBuf { if file.exists() { file.into() } else { file.with_extension("changes") } }
+fn size(p: &SavePoint) -> u64 { fs::metadata(on_disk(&p.file)).unwrap().len() }
+/// Bytes that can't be packed.
+fn noise(size: usize, mut n: u64) -> Vec<u8> { (0..size / 8).flat_map(|_| { n ^= n << 13; n ^= n >> 7; n ^= n << 17; n.to_le_bytes() }).collect() }
+
 #[cfg(windows)]
 fn link(at: &Path, to: &Path) { assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(at).arg(to).output().unwrap().status.success()); }
 #[cfg(unix)]
@@ -53,7 +59,7 @@ fn changed_deleted_and_new_files() {
     for _ in 0..9 { s.save(); }
     assert_eq!(s.list().len(), 8, "keeps the last 8");
     let oldest = s.list().pop().unwrap().file;
-    assert!(s.restore(&oldest) == 0 && oldest.exists(), "the oldest can be put back without being cleaned away");
+    assert!(s.restore(&oldest) == 0 && s.list().iter().any(|p| p.file == oldest), "the oldest can be put back without being cleaned away");
 }
 
 /// As the C# version names it: the sum of the whole path in small letters.
@@ -114,7 +120,7 @@ fn links_are_never_followed() {
 #[test]
 fn the_clock_went_back() {
     let s = Shop::new("clock"); s.w("a", "1"); for _ in 0..8 { s.save(); }
-    for p in s.list() { let name = p.file.file_name().unwrap().to_str().unwrap(); let y: i32 = name[..4].parse().unwrap(); fs::rename(&p.file, p.file.with_file_name(format!("{}{}", y + 1, &name[4..]))).unwrap(); }
+    for p in s.list() { let file = on_disk(&p.file); let name = file.file_name().unwrap().to_str().unwrap(); let y: i32 = name[..4].parse().unwrap(); fs::rename(&file, file.with_file_name(format!("{}{}", y + 1, &name[4..]))).unwrap(); }
     s.w("a", "2"); let n = s.save(); s.w("a", "3"); let m = s.save();
     assert!(n.file.exists() && m.file.exists() && s.list()[0].file == m.file && s.list().len() == 8);
     s.w("a", "work");
@@ -135,7 +141,7 @@ fn files_in_use() {
     s.w("a", "3"); File::options().write(true).open(s.root.join("a")).unwrap().set_modified(SystemTime::now() + Duration::from_secs(60)).unwrap();
     assert_eq!((s.restore(&p.file), s.r("a").unwrap().as_str()), (1, "3"), "counted when it was changed since");
     while s.list().len() < 8 { s.save(); }
-    let _held = hold(&s.list()[7].file, 1); s.save();
+    let _held = hold(&on_disk(&s.list()[7].file), 1); s.save();
     assert_eq!(s.list().len(), 9, "an old save point that is open elsewhere does not stop saving");
 }
 
@@ -270,4 +276,159 @@ fn cloud_files_are_not_silently_skipped() {
     assert!(unsafe { DeviceIoControl(f.as_raw_handle(), 0x900A4, b.as_ptr(), 28, null_mut(), 0, &mut got, null_mut()) } != 0);
     drop(f);
     assert_eq!(s.save().left, ["c.txt"]);
+}
+
+// ---- Smaller save points ----
+
+/// Every file of the project, to compare the whole of it.
+fn all_of(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime)> {
+    let mut all = BTreeMap::new();
+    for e in fs::read_dir(dir).unwrap().flatten() {
+        if e.path().is_dir() { all.extend(all_of(&e.path())); } else {
+            // A zip keeps every second second.
+            let secs = e.metadata().unwrap().modified().unwrap().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs() / 2 * 2;
+            all.insert(e.path(), (fs::read(e.path()).unwrap(), SystemTime::UNIX_EPOCH + Duration::from_secs(secs)));
+        }
+    }
+    all
+}
+
+#[test]
+fn eight_take_little_more_room_than_one() {
+    let s = Shop::new("small"); fs::write(s.root.join("photo.jpg"), noise(1 << 20, 7)).unwrap();
+    for i in 0..10 { s.w("a.txt", &format!("version {i}")); s.save(); }
+    let list = s.list();
+    assert_eq!(list.len(), 8);
+    assert!(list[0].file.exists() && list[1..].iter().all(|p| !p.file.exists() && size(p) < 5000), "only the newest is whole");
+    assert!(size(&list[0]) > 1 << 20 && list[1..].iter().map(size).sum::<u64>() < 20_000);
+    assert!(s.saved("photo.jpg.txt").is_none() && zip::ZipArchive::new(File::open(&list[0].file).unwrap()).unwrap().file_names().count() == 2, "the newest is a plain zip of the project");
+}
+
+/// Many random changes; then every save point must give exactly what was there, whatever was cleaned away.
+#[test]
+fn each_gives_back_all_of_the_project() {
+    for seed in 1..=6u64 {
+        let s = Shop::new(&format!("all{seed}"));
+        let mut n = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut roll = |most: u64| { n ^= n << 13; n ^= n >> 7; n ^= n << 17; n % most };
+        let mut then = Vec::new();
+        s.w("always", "here");
+        for step in 0..14 {
+            for _ in 0..roll(6) {
+                let at = format!("d{}/f{}", roll(3), roll(5));
+                match roll(4) { 0 => { let _ = fs::remove_file(s.root.join(&at)); } 1 => s.w(&at, "one of a few"), _ => s.w(&at, &format!("{step} {}", roll(1000)).repeat(1 + roll(200) as usize)) }
+                // The time goes with the words: a file that is the same already is left alone, also when only its time is another.
+                if let Ok(f) = File::options().write(true).open(s.root.join(&at)) { f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + 2 * fs::read(s.root.join(&at)).unwrap().iter().fold(7, |a, b| (a * 31 + *b as u64) % 9_000_000))).unwrap(); }
+            }
+            then.push((s.save().file, all_of(&s.root)));
+            // Now and then one is put back, which makes a save point too and must not harm the others.
+            if roll(4) == 0 {
+                let (file, was) = &then[then.len() - 1 - roll(4.min(then.len() as u64)) as usize];
+                if s.list().iter().any(|p| p.file == *file) { assert_eq!(s.restore(file), 0); assert!(all_of(&s.root) == *was, "seed {seed}, step {step}"); }
+            }
+        }
+        let mut n = 0;
+        for (file, was) in &then {
+            if !s.list().iter().any(|p| p.file == *file) { continue; }
+            assert_eq!(s.restore(file), 0, "seed {seed}"); assert!(all_of(&s.root) == *was, "seed {seed}, {file:?}"); n += 1;
+        }
+        assert!(n >= 3, "seed {seed}: {n}");
+    }
+}
+
+/// Those of the versions before: whole zips without a mark. They are never changed, and count among the 8.
+#[test]
+fn the_ones_from_before_stay_as_they_are() {
+    let s = Shop::new("before"); s.w("a", "now"); s.w("same", "same");
+    let place = SavePoint::place(&s.paths, s.folder()).unwrap(); fs::create_dir_all(&place).unwrap();
+    let mut old = Vec::new();
+    for i in 0..5 {
+        let file = place.join(format!("2026-01-0{} 10.00.00.000{}.zip", i + 1, if i == 2 { " before sync" } else { "" }));
+        let mut z = zip::ZipWriter::new(File::create(&file).unwrap());
+        for (at, text) in [("a", format!("old {i}")), ("same", "same".into())] { z.start_file(at, zip::write::SimpleFileOptions::default()).unwrap(); z.write_all(text.as_bytes()).unwrap(); }
+        z.finish().unwrap().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_760_000_000 + i)).unwrap();
+        old.push((fs::read(&file).unwrap(), file));
+    }
+    s.save(); s.save();
+    assert_eq!(s.list().len(), 7);
+    for (bytes, file) in &old { assert!(fs::read(file).unwrap() == *bytes); }
+    assert_eq!((s.restore(&old[2].1), s.r("a").unwrap().as_str(), s.r("same").unwrap().as_str()), (0, "old 2", "same"));
+    for (bytes, file) in &old { assert!(fs::read(file).unwrap() == *bytes); }
+    s.save();
+    assert!(s.list().len() == 8 && !old[0].1.exists() && old[1].1.exists(), "the oldest goes first");
+}
+
+#[test]
+fn cut_off_while_getting_smaller() {
+    let s = Shop::new("cut"); s.w("a", "1"); s.w("b", "1"); let p = s.save();
+    let whole = fs::read(&p.file).unwrap();
+    s.w("a", "2"); s.save();
+    assert!(!p.file.exists());
+    fs::write(&p.file, whole).unwrap(); // As if the overlay was closed right before it took the whole one away.
+    assert_eq!(s.list().len(), 2, "listed once");
+    s.w("a", "3"); s.save();
+    assert!(s.list().len() == 3 && !p.file.exists(), "and done again the next time");
+    assert_eq!((s.restore(&p.file), s.r("a").unwrap().as_str(), s.r("b").unwrap().as_str()), (0, "1", "1"));
+}
+
+#[test]
+fn a_newer_one_that_is_gone_or_has_another_name() {
+    let s = Shop::new("gone"); s.w("a", "1"); s.w("b", "1"); let p = s.save(); s.w("a", "2"); let q = s.save();
+    let named = q.file.with_file_name(format!("{} my good one.zip", q.file.file_stem().unwrap().to_str().unwrap()));
+    fs::rename(&q.file, &named).unwrap();
+    s.w("b", "2");
+    assert_eq!((s.restore(&p.file), s.r("a").unwrap().as_str(), s.r("b").unwrap().as_str()), (0, "1", "1"), "found under its new name");
+    for p in s.list().iter().filter(|o| o.file != p.file) { fs::remove_file(on_disk(&p.file)).unwrap(); }
+    s.w("a", "3"); s.w("b", "3");
+    let lost = s.restore(&p.file);
+    assert_eq!((lost, s.r("a").unwrap().as_str(), s.r("b").unwrap().as_str()), (1, "1", "3"), "what is not there is counted, and the file stays as it is");
+}
+
+/// The clock of the PC went back, so a new one that others lean on looks like the oldest.
+#[test]
+fn one_that_is_needed_is_not_cleaned_away() {
+    let s = Shop::new("needed"); s.w("a", "1"); s.w("b", "1"); let p = s.save(); s.w("a", "2"); let q = s.save();
+    File::options().write(true).open(&q.file).unwrap().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)).unwrap();
+    for i in 0..7 { s.w("a", &format!("n{i}")); s.w("b", &format!("n{i}")); s.save(); }
+    assert!(s.list().iter().any(|o| o.file == q.file) && s.list().len() == 9);
+    assert_eq!((s.restore(&p.file), s.r("a").unwrap().as_str(), s.r("b").unwrap().as_str()), (0, "1", "1"));
+}
+
+#[test]
+fn one_that_can_not_be_replaced_stays_whole() {
+    let s = Shop::new("stays"); s.w("a", "1"); s.w("b", "1"); let p = s.save();
+    let was = fs::metadata(&p.file).unwrap().permissions(); let mut no = was.clone(); no.set_readonly(true); fs::set_permissions(&p.file, no).unwrap();
+    s.w("a", "2"); s.save();
+    assert!(p.file.exists() && !p.file.with_extension("changes").exists() && s.list().len() == 2);
+    fs::set_permissions(&p.file, was).unwrap(); s.w("a", "3"); s.save();
+    assert!(!p.file.exists(), "it is done later");
+    assert_eq!((s.restore(&p.file), s.r("a").unwrap().as_str(), s.r("b").unwrap().as_str()), (0, "1", "1"));
+}
+
+#[cfg(windows)]
+#[test]
+fn one_that_is_open_elsewhere_stays_whole() {
+    let s = Shop::new("open"); s.w("a", "1"); s.w("b", "1"); let p = s.save(); s.w("a", "2");
+    { let _held = hold(&p.file, 1); s.save(); }
+    assert!(p.file.exists() && !p.file.with_extension("changes").exists() && s.list().len() == 2);
+    assert_eq!((s.restore(&p.file), s.r("a").unwrap().as_str()), (0, "1"));
+}
+
+#[test]
+fn a_damaged_file_is_not_copied_on() {
+    let s = Shop::new("rot"); s.w("a", "qqqqq 0f8fad5b-d9cb-469f-a165-70867728950e"); let p = s.save();
+    let mut z = fs::read(&p.file).unwrap(); z[30 + 1 + 20] ^= 4; fs::write(&p.file, z).unwrap();
+    let q = s.save(); s.w("a", "now");
+    assert_eq!((s.restore(&q.file), s.r("a").unwrap().as_str()), (0, "qqqqq 0f8fad5b-d9cb-469f-a165-70867728950e"));
+}
+
+/// How long it takes and how much room, in a middling project.
+#[test]
+fn room_and_time() {
+    let s = Shop::new("room"); for i in 0..1500 { s.w(&format!("{}/{i}.txt", i / 100), &format!("line {i} of a text\n").repeat(200)); }
+    fs::write(s.root.join("big"), noise(20 << 20, 3)).unwrap();
+    for i in 0..4 { s.w("0/1.txt", &format!("{i}")); let t = Instant::now(); let p = s.save(); println!("save {i} {:?}, {} bytes", t.elapsed(), size(&p)); }
+    println!("older: {:?}", s.list()[1..].iter().map(size).collect::<Vec<_>>());
+    let last = s.list().pop().unwrap(); let t = Instant::now(); assert_eq!(s.restore(&last.file), 0); println!("put back {:?}", t.elapsed());
+    assert_eq!(s.r("0/1.txt").unwrap(), "0");
 }

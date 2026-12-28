@@ -4,7 +4,7 @@ Done means: ported, with a test. "Same bytes" was checked against the C# code it
 
 | Behaviour | State |
 |---|---|
-| Save points: names, places, left-out list, last 8, half-made ones cleared, 100 MB and 1 GB limits, skipped folders | Done. Each version put back what the other saved |
+| Save points: names, places, left-out list, last 8, half-made ones cleared, 100 MB and 1 GB limits, skipped folders | Done. Each version put back what the other saved. Since then older ones are smaller (`shrink`): versions before this only see the whole zips |
 | Putting back: saves first, undo, read-only files, times, swapped files and folders, damaged bytes, files in use, links, odd and long names, cloud files | Done |
 | Never a drive, home, system folder or the save points | Done |
 | Paths that leave the folder, short names (`CLAUDE~1`), devices, streams | Done |
