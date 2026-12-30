@@ -42,14 +42,13 @@ impl Desk for Pretend {
 struct Told(Arc<Mutex<Snapshot>>);
 impl Provider for Told { fn app(&self) -> App { App::Claude } fn read(&mut self, _: &[serde_json::Value]) -> Snapshot { self.0.lock().unwrap().clone() } }
 
-/// What went quietly (task, token as it was kept, words), and how the next one ends.
-type Quietly = Arc<Mutex<(net::fire::Fired, Vec<(String, String)>)>>;
-struct Rig { quietly: Quietly, /** The project on screen, for those that only look. */ project: Arc<Mutex<Option<String>>>, /** How the next line to a project's main chat ends, and those sent. */ asked: Arc<Mutex<(overlay_titlebar::chat::Asked, Vec<(u64, String)>)>>, core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>>, /** How the next new project ends, and those that were asked for. */ made: Arc<Mutex<(overlay_titlebar::project::Made, Vec<(u64, overlay_titlebar::project::NewProject)>)>>, walked: Arc<Mutex<Found>> }
+struct Rig { /** The project on screen, for those that only look. */ project: Arc<Mutex<Option<String>>>, /** How the next line to a project's main chat ends, and those sent. */ asked: Arc<Mutex<(overlay_titlebar::chat::Asked, Vec<(u64, String)>)>>, core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>>, /** How the next new project ends, and those that were asked for. */ made: Arc<Mutex<(overlay_titlebar::project::Made, Vec<(u64, overlay_titlebar::project::NewProject)>)>>, walked: Arc<Mutex<Found>> }
 impl Drop for Rig { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.dir); } }
 
 static N: AtomicU32 = AtomicU32::new(0);
 fn rig() -> Rig { rig_for(App::Claude, None) }
-fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
+fn rig_for(app: App, dir: Option<PathBuf>) -> Rig { rig_with(app, dir, Together::default()) }
+fn rig_with(app: App, dir: Option<PathBuf>, together: Together) -> Rig {
     let dir = dir.unwrap_or_else(|| std::env::temp_dir().join(format!("overlay-app-{}-{}", std::process::id(), N.fetch_add(1, SeqCst))));
     let folder = dir.join("projects").join("Shop");
     for d in [&folder, &dir.join("data"), &dir.join("home")] { fs::create_dir_all(d).unwrap(); }
@@ -71,24 +70,21 @@ fn rig_for(app: App, dir: Option<PathBuf>) -> Rig {
     let m = made.clone();
     let asked = Arc::new(Mutex::new((overlay_titlebar::chat::Asked::Sent, vec![])));
     let a = asked.clone();
-    let quietly: Quietly = Arc::new(Mutex::new((net::fire::Fired::Sent, vec![])));
     let project = Arc::new(Mutex::new(Some("p1".to_string())));
-    let (q, p) = (quietly.clone(), project.clone());
-    let turned: fn(&[u8]) -> Option<Vec<u8>> = |b| Some(b.iter().map(|b| b ^ 0x5A).collect());
+    let p = project.clone();
     let outside = Outside {
-        fire: Arc::new(move |task, token, words| { assert_eq!(token.bare(), TOKEN.as_bytes()); let mut q = q.lock().unwrap(); q.1.push((task.into(), words.into())); q.0 }),
-        project_here: Arc::new(move |_| p.lock().unwrap().clone()), vault: Vault { seal: turned, open: turned },
+        project_here: Arc::new(move |_| p.lock().unwrap().clone()),
         // The project on screen is always "p1".
         ask_project: Arc::new(move |w, line, only| { let mut a = a.lock().unwrap(); if only.is_some_and(|o| o != "p1") { return (overlay_titlebar::chat::Asked::Elsewhere, "p1".into()); } a.1.push((w, line.to_string())); (a.0, if a.0 == overlay_titlebar::chat::Asked::Elsewhere { "" } else { "p1" }.into()) }),
         make_project: Arc::new(move |w, new| { let mut m = m.lock().unwrap(); m.1.push((w, new.clone())); m.0 }),
-        readers: vec![(app, Box::new(Told(shot.clone())))], plugin: Arc::new(|_| Ok(())), paths: actions::Paths::below(&dir),
+        app, reader: Box::new(Told(shot.clone())), together, plugin: Arc::new(|_| Ok(())), paths: actions::Paths::below(&dir),
         open: Box::new(move |p| { o.borrow_mut().push(match p { Page::Web(l) => l.clone(), Page::Reveal(p) => format!("reveal {}", p.display()) }); true }),
         title: { let t = title.clone(); Box::new(move |_| t.borrow().clone()) }, is_in_front: Box::new(|_| true), is_shift: Box::new(|| false), watch: Box::new(|_| Box::new(|_| ())),
         download: Arc::new(move |_| { let z = z.lock().unwrap().clone(); if z.is_empty() { Err(Trouble::new("Couldn't reach GitHub")) } else { Ok(z) } }),
         published: Arc::new(|| Ok("1".into())), update: Arc::new(move || u.lock().unwrap().clone()), can_update: true, bad_version: 0,
         hand_over: Box::new(move || { *b.borrow_mut() += 1; None }), stands: Box::new(|| ()), walked: { let w = walked.clone(); Arc::new(move |_| w.lock().unwrap().clone()) }, pcs: None, is_updated: false, tries: false,
     };
-    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update, made, walked, asked, quietly, project };
+    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update, made, walked, asked, project };
     r.tell(Event::Start);
     r.tell(Event::Window(Some(7)));
     r.look("Holiday plan");
@@ -446,177 +442,38 @@ fn a_walk_in_a_project() {
     assert!(r.core.says.walk == "Open the project's chat" && r.core.waiting.is_some() && sent(&mut r).is_empty());
 }
 
-const TOKEN: &str = "sk-ant-oat01-made-up-for-a-test-only-0000";
-fn fire_url(n: u32) -> String { format!("https://api.anthropic.com/v1/claude_code/routines/trig_01MADEUPFORTEST{n}/fire") }
-fn copies(r: &mut Rig, text: &str) { r.desk.pasteboard = Some(text.into()); r.tell(Event::Copied); }
-fn quiet_menu(r: &mut Rig) { r.press(Menu::Mine); r.choose("Send without typing (advanced)"); }
-/// Links the project on screen, as a person does it.
-fn link(r: &mut Rig, n: u32) {
-    quiet_menu(r);
-    r.choose("Set up the project on screen");
-    r.until("the project", |r| r.core.setup.is_some());
-    copies(r, &fire_url(n));
-    copies(r, TOKEN);
-    assert!(r.core.setup.is_none(), "{}", r.core.state.quiet_words);
-}
-
 #[test]
-fn a_project_is_linked_by_copying() {
+fn an_own_button_in_a_project() {
     use overlay_titlebar::chat::Asked;
     let mut r = rig();
     r.look("My project");
-    copies(&mut r, TOKEN);
-    assert!(!r.desk.is_watching && r.core.quiet.all().is_empty(), "nothing is looked at before");
-    quiet_menu(&mut r);
-    r.choose("Set up the project on screen");
-    r.until("the project", |r| r.core.setup.is_some());
-    assert!(r.desk.is_watching && r.all().contains("Setting up: My project"));
-
-    r.asked.lock().unwrap().0 = Asked::Draft;
-    r.choose("Ask Claude to make it");
-    r.until("no", |r| !r.core.is_sending);
-    assert!(r.all().contains("something in the chat box") && r.all().contains("Ask Claude to make it"));
-    r.asked.lock().unwrap().0 = Asked::Sent;
-    r.choose("Ask Claude to make it");
-    r.until("yes", |r| !r.core.is_sending);
-    let line = r.asked.lock().unwrap().1.pop().unwrap().1;
-    assert!(line.contains("Make one scheduled task") || line.contains("make one scheduled task") && !line.contains('\n'));
-    assert!(r.all().contains("Asked. Wait"));
-    r.choose("Open the page");
-    assert_eq!(r.opened.borrow().last().unwrap(), "https://claude.ai/code/routines");
-
-    // Only those two, in any order, and the token goes from the clipboard at once.
-    r.desk.copied = "mine".into();
-    copies(&mut r, "my password");
-    assert!(r.desk.copied == "mine" && r.all().contains("Token, waiting"));
-    copies(&mut r, TOKEN);
-    assert!(r.desk.copied.is_empty() && r.all().contains("Token, got it") && r.all().contains("Fire URL, waiting") && r.core.says.own == "Now the Fire URL");
-    copies(&mut r, &fire_url(1));
-    assert!(r.core.setup.is_none() && !r.desk.is_watching && r.core.says.own == "Project linked" && r.all().contains("My project is linked"));
-    let kept = fs::read_to_string(r.core.paths.quiet()).unwrap();
-    assert!(kept.contains("trig_01MADEUPFORTEST1") && !kept.contains(TOKEN));
-
-    r.choose("Send a test");
-    r.until("the test", |r| !r.core.is_sending);
-    assert_eq!(r.quietly.lock().unwrap().1, [("trig_01MADEUPFORTEST1".to_string(), actions::quiet::TRY.to_string())]);
-    assert!(r.all().contains("Claude took it"));
-
-    // The task of one project is never used for another.
-    *r.project.lock().unwrap() = Some("p2".into());
-    r.look("Another");
-    r.choose("Set up the project on screen");
-    r.until("the project", |r| r.core.setup.is_some());
-    copies(&mut r, &fire_url(1));
-    assert!(r.all().contains("That Fire URL is of the task of My project") && r.core.setup.as_ref().unwrap().task.is_none());
-    // Pasted in the box, both at once.
-    r.act(menus::MenuAction::Typed(menus::Slot::Fire, format!("{}\n{TOKEN}", fire_url(2))));
-    assert!(r.core.setup.is_none() && !r.all().contains(TOKEN));
-    assert_eq!(r.core.quiet.of("p2").map(|l| l.task.as_str()), Some("trig_01MADEUPFORTEST2"));
-    r.act(menus::MenuAction::Unlink("p2".into()));
-    r.choose("Sure? Click again");
-    assert!(r.core.quiet.of("p2").is_none() && r.core.quiet.of("p1").is_some());
-}
-
-#[test]
-fn a_setup_ends_by_itself() {
-    let mut r = rig();
-    quiet_menu(&mut r);
-    r.choose("Set up the project on screen");
-    assert!(r.all().contains("main chat first") && r.core.setup.is_none(), "a Code chat is on screen");
-    r.look("My project");
-    for ends in ["Cancel", ""] {
-        r.choose("Set up the project on screen");
-        r.until("the project", |r| r.core.setup.is_some());
-        copies(&mut r, TOKEN);
-        if ends.is_empty() { r.tick(SETUP_FOR as u64); } else { r.choose(ends); }
-        assert!(r.core.setup.is_none() && !r.desk.is_watching);
-    }
-    copies(&mut r, &fire_url(1));
-    assert!(r.core.quiet.all().is_empty());
-}
-
-#[test]
-fn a_linked_project_gets_words_quietly() {
-    use net::fire::Fired;
-    let mut r = rig();
-    r.look("My project");
-    link(&mut r, 1);
-    r.tell(Event::Key { menu: id_of(Menu::Mine), key: platform::Key::Escape, held: Default::default() });
-    let done = |r: &mut Rig| { r.until("the answer", |r| !r.core.is_sending); let all = (std::mem::take(&mut r.quietly.lock().unwrap().1), std::mem::take(&mut r.asked.lock().unwrap().1)); r.tick(5000); (all.0.len(), all.1.len(), all.0.first().map(|q| q.1.clone()).unwrap_or_default()) };
-    let ends = [(Fired::Sent, 0, "Sent to Claude"), (Fired::Unsure, 0, "Maybe sent, look there"), (Fired::NotNow, 1, "Sent to Claude"), (Fired::Refused, 1, "Sent to Claude")];
-    for (end, typed, says) in ends {
-        r.quietly.lock().unwrap().0 = end;
-        r.click(Part::Middle, "bar report", Button::Left);
+    let press = |r: &mut Rig, text: &str, end| {
+        r.asked.lock().unwrap().0 = end;
+        r.desk.copied.clear();
+        r.core.send_own(text.into(), Says::Own, &mut r.desk);
         r.until("the answer", |r| !r.core.is_sending);
-        assert_eq!(r.core.says.report, says, "{end:?}");
-        let (quiet, line, words) = done(&mut r);
-        assert_eq!((quiet, line), (1, typed), "{end:?}: typed only when it surely did not go");
-        assert!(!words.is_empty() && r.core.says.report.is_empty());
-    }
-    assert!(r.core.state.quiet_words.starts_with("Claude no longer takes the token for My project"));
-
-    r.quietly.lock().unwrap().0 = Fired::Sent;
-    r.click(Part::Middle, "bar walk", Button::Left);
-    let (quiet, line, words) = done(&mut r);
-    assert!((quiet, line) == (1, 0) && words.starts_with("GalleryWalk, 50 ideas") && r.desk.is_watching, "its picks are waited for");
-
-    // The person's own buttons, with their lines as they are; and never typed.
-    r.core.send_own("one\ntwo".into(), Says::Own, &mut r.desk);
-    assert_eq!(done(&mut r), (1, 0, "one\ntwo".into()));
-    r.quietly.lock().unwrap().0 = Fired::NotNow;
-    r.core.send_own("one\ntwo".into(), Says::Own, &mut r.desk);
-    r.until("the answer", |r| !r.core.is_sending);
-    assert_eq!(r.core.says.own, "Didn't go, try again");
-    assert_eq!(done(&mut r).1, 0);
-
-    // Another project, that was not linked.
-    *r.project.lock().unwrap() = Some("p2".into());
-    r.core.send_own("x".into(), Says::Own, &mut r.desk);
-    r.until("the answer", |r| !r.core.is_sending);
-    assert_eq!(r.core.says.own, "Open a Code chat first");
-    assert_eq!(done(&mut r).0, 0);
-}
-
-#[test]
-fn picks_go_quietly_to_a_linked_project() {
-    use net::fire::Fired;
-    use overlay_titlebar::chat::Asked;
-    let mut r = rig();
-    r.look("My project");
-    link(&mut r, 1);
-    let code = "ABCDEFGHJKMNPQRSTUVW";
-    r.core.walks.add_project(code, "2026-12-25-a3f1", "p1", time::now());
-    // Another project is on screen, and it needs nothing typed.
-    *r.project.lock().unwrap() = Some("p2".into());
-    r.asked.lock().unwrap().0 = Asked::Elsewhere;
-    let gone = |r: &mut Rig| (std::mem::take(&mut r.quietly.lock().unwrap().1), std::mem::take(&mut r.asked.lock().unwrap().1).len());
-    let press = |r: &mut Rig, end, id| { r.quietly.lock().unwrap().0 = end; picked(r, code, id); assert_eq!(r.core.says.walk, "Sending picks..."); r.until("the answer", |r| !r.core.is_sending); };
-    press(&mut r, Fired::Sent, "abcdefgh1");
-    let (quiet, typed) = gone(&mut r);
-    assert!(r.core.says.walk == "Picks sent" && r.core.waiting.is_none() && typed == 0 && quiet.len() == 1);
-    assert!(quiet[0].1.starts_with("GalleryWalk: my picks from \"T\".") && quiet[0].1.contains('\n') && !quiet[0].1.contains(code), "{}", quiet[0].1);
-
-    // They may have come: never again by themselves, only when the person says so.
-    press(&mut r, Fired::Unsure, "abcdefgh2");
-    assert_eq!(r.core.says.walk, "Maybe sent, look there");
-    r.tick(60_000);
-    let (quiet, typed) = gone(&mut r);
-    assert!((quiet.len(), typed) == (1, 0) && r.core.waiting.is_some() && !r.core.is_sending);
-    r.quietly.lock().unwrap().0 = Fired::Sent;
-    r.press(Menu::Walk);
-    r.choose("Send my picks");
-    r.until("the picks", |r| !r.core.is_sending);
-    assert!(r.core.waiting.is_none() && gone(&mut r).0.len() == 1);
-
-    // They surely did not go: typed once that project shows, and not tried quietly again and again.
-    press(&mut r, Fired::NotNow, "abcdefgh3");
-    r.until("typing", |r| r.core.says.walk == "Open the project's chat");
-    r.asked.lock().unwrap().0 = Asked::Sent;
-    *r.project.lock().unwrap() = Some("p1".into());
-    r.tick(2000);
-    r.until("typed", |r| !r.core.is_sending);
-    assert!(r.core.says.walk == "Picks sent" && r.core.waiting.is_none());
-    assert_eq!(gone(&mut r).0.len(), 1);
+        let all = (r.core.says.own.clone(), std::mem::take(&mut r.asked.lock().unwrap().1), r.desk.copied.clone());
+        r.tick(5000);
+        all
+    };
+    let is = |got: (String, Vec<(u64, String)>, String), says: &str, typed: &[&str], copied: &str| {
+        assert_eq!((got.0.as_str(), got.1.iter().map(|a| a.1.as_str()).collect::<Vec<_>>(), got.2.as_str()), (says, typed.to_vec(), copied));
+    };
+    is(press(&mut r, "Run the tests\n", Asked::Sent), "Sent to Claude", &["Run the tests"], "");
+    is(press(&mut r, "x", Asked::Draft), "Chat box isn't empty", &["x"], "");
+    is(press(&mut r, "x", Asked::No), "Copied, paste it in", &["x"], "x");
+    let long = "x".repeat(8001);
+    for text in ["one\ntwo", long.as_str()] { is(press(&mut r, text, Asked::Sent), "Sent to Claude", &[text], ""); }
+    is(press(&mut r, "one\ntwo", Asked::No), "Copied, paste it in", &["one\ntwo"], "one\ntwo");
+    // The chat takes no file: a thread is asked to read it on this PC. When that can't be typed either, it is copied.
+    let (says, typed, copied) = press(&mut r, &long, Asked::No);
+    assert!(says == "Copied, paste it in" && copied == long && typed.len() == 2 && typed[0].1 == long && typed[1].1.contains("Start a thread"), "{typed:?}");
+    assert_eq!(fs::read_to_string(typed[1].1.split('"').find(|s| s.ends_with(".md")).unwrap()).unwrap(), long);
+    assert_eq!(press(&mut r, &long, Asked::Left).1.len(), 1, "it may be there already");
+    // No project on screen.
+    *r.project.lock().unwrap() = None;
+    is(press(&mut r, "x", Asked::Elsewhere), "Open a chat or a project", &["x"], "");
+    is(press(&mut r, "one\ntwo", Asked::Elsewhere), "Open a chat or a project", &["one\ntwo"], "");
 }
 
 #[test]
@@ -783,78 +640,137 @@ fn a_progress_report_in_a_project() {
         assert_eq!(r.core.says.report, says);
         assert_eq!(r.desk.copied != copied, end == Asked::No);
         let sent = std::mem::take(&mut r.asked.lock().unwrap().1);
-        assert_eq!(sent, [(7, actions::reports::line("Sorted", ""))]);
+        assert_eq!(sent, [(7, actions::reports::Wish::default().line(false))]);
         r.tick(4000);
     }
     assert!(request(&r).is_empty() && r.core.schedules.all.is_empty());
 }
 
+/// The overlay keeps the time and types the line itself, only while the project's chat can take it.
 #[test]
 fn a_schedule_in_a_project() {
     use overlay_titlebar::chat::Asked;
     let mut r = rig();
     r.look("My project");
-    let sent = |r: &Rig| std::mem::take(&mut r.asked.lock().unwrap().1);
-    let begin = |r: &mut Rig, end| { r.asked.lock().unwrap().0 = end; r.press(Menu::Report); r.choose("Ask every hour"); r.until("the answer", |r| !r.core.is_sending); r.tick(4000); };
-    // Not sure that it arrived anywhere: nothing on the list.
-    for end in [Asked::Elsewhere, Asked::Draft, Asked::Many] {
-        begin(&mut r, end);
-        assert!(r.core.schedules.projects.is_empty(), "{end:?}");
-        r.tell(Event::Key { menu: id_of(Menu::Report), key: Key::Escape, held: Held::default() });
-    }
-    sent(&r);
-    begin(&mut r, Asked::Sent);
-    assert_eq!(sent(&r), [(7, actions::reports::set_up("every hour", "Sorted", "", true))], "30 minutes is too short there");
-    assert!(r.core.schedules.all.is_empty() && r.all().contains("My project") && r.all().contains("every hour, kept by Claude"), "{}", r.all());
-    assert_eq!(Schedules::new(&r.core.paths, time::now()).projects, r.core.schedules.projects, "kept");
-    // The overlay never types there by itself.
-    r.read();
-    assert!(!r.core.is_sending && sent(&r).is_empty());
+    let sent = |r: &Rig| std::mem::take(&mut r.asked.lock().unwrap().1).into_iter().map(|a| a.1).collect::<Vec<_>>();
+    let wish = actions::reports::Wish { is_new_only: true, ..Default::default() };
+    // Its time has come, and it is looked at again.
+    let again = |r: &mut Rig| { let s = &mut r.core.schedules.all[0]; s.next = s.next.min(time::now() - 1); if let Some(h) = &mut s.held { h.1 = 0; } r.tick(4000); r.read(); };
+    // No project on screen: nothing to keep.
+    *r.project.lock().unwrap() = None;
+    r.press(Menu::Report);
+    r.choose("Ask every 30 minutes");
+    r.until("the answer", |r| !r.core.says.report.is_empty());
+    assert!(r.core.says.report == "Open a Code chat first" && r.core.schedules.all.is_empty());
+    r.tick(4000);
 
+    // Something is typed in the box: it waits, says why, and nothing is copied.
+    *r.project.lock().unwrap() = Some("p1".into());
+    let copied = r.desk.copied.clone();
+    for (end, why) in [(Asked::Draft, "waits for an empty chat box"), (Asked::Many, "waits, two chats on screen"), (Asked::Elsewhere, "waits until it's on screen")] {
+        r.asked.lock().unwrap().0 = end;
+        if r.core.schedules.all.is_empty() { r.choose("Ask every 30 minutes"); } else { again(&mut r); }
+        r.until(why, |r| !r.core.is_sending && !r.asked.lock().unwrap().1.is_empty() && r.all().contains(why));
+        assert_eq!((sent(&r), r.core.schedules.all[0].asked), (vec![wish.line(false)], 0), "{end:?}");
+    }
+    assert!(r.all().contains("My project") && r.core.says.report.is_empty() && r.desk.copied == copied);
+
+    // It can take it now.
+    r.asked.lock().unwrap().0 = Asked::Sent;
+    again(&mut r);
+    r.until("the report is asked for", |r| r.core.says.report == "Asked");
+    assert_eq!(sent(&r), [wish.line(false)]);
+    assert!(r.all().contains("every 30 minutes, next ") && r.all().contains("Change it to every 30 minutes"), "{}", r.all());
+    r.tick(4000);
+    r.read();
+    assert!(!r.core.is_sending && sent(&r).is_empty(), "not before its time");
+
+    // Another project, or a Code chat, is on screen when its time comes: not there.
+    *r.project.lock().unwrap() = Some("p2".into());
+    again(&mut r);
+    thread::sleep(Duration::from_millis(100));
+    r.tell(Event::Woken);
+    assert!(!r.core.is_sending && sent(&r).is_empty() && r.all().contains("waits until it's on screen"), "{}", r.all());
+    // Back again: only what is new, once. Left in the box it is not typed a second time.
+    *r.project.lock().unwrap() = Some("p1".into());
+    r.asked.lock().unwrap().0 = Asked::Left;
+    again(&mut r);
+    r.until("the line", |r| r.core.says.report == "Look in the chat box");
+    assert!(sent(&r) == [wish.line(true)] && r.core.schedules.all[0].next > time::now());
+    // The box does not work: later again, and what was copied stays.
+    r.asked.lock().unwrap().0 = Asked::No;
+    again(&mut r);
+    r.until("the line", |r| r.core.says.report == "Asks again soon");
+    assert!(r.desk.copied == copied && r.core.schedules.all[0].next > time::now() + 4 * time::MINUTE);
+    sent(&r);
+
+    // Kept after a new start, and stopped without a word to Claude.
+    assert_eq!(Schedules::new(&r.core.paths, time::now()).all.len(), 1);
+    r.choose("Stop");
+    r.read();
+    assert!(!r.all().contains("On a schedule") && r.core.schedules.all.is_empty() && sent(&r).is_empty());
+}
+
+#[test]
+fn reports_as_the_person_wants_them() {
+    let mut r = rig();
+    r.chats(|c| c.can_take_own = true);
+    r.read();
+    r.press(Menu::Report);
+    r.choose("My own");
+    r.act(menus::MenuAction::Typed(menus::Slot::ReportOwn, "Only the weather\nplease".into()));
+    r.choose("Never");
+    r.choose("Skip a turn when nothing happened");
+    r.act(menus::MenuAction::Typed(menus::Slot::Often, "1".into()));
+    r.shot.lock().unwrap().limits[0].percent = 99.0;
+    r.read();
+    r.choose("Ask every minute");
+    assert!(r.core.is_sending && request(&r).contains("Only the weather\\nplease") && !request(&r).contains("to-do"), "{}", request(&r));
+    mod_answers(&mut r, true);
+    let wish = r.core.schedules.all[0].wish.clone();
+    assert_eq!((wish.is_skipping, wish.most_used, wish.own.as_str()), (false, 0, "Only the weather\nplease"));
+    r.tick(4000);
+    // Nothing happened since, and it asks all the same.
+    r.core.schedules.all[0].is_answering = false;
+    r.core.schedules.all[0].next = time::now() - 1;
+    r.read();
+    assert!(r.core.is_sending);
+}
+
+/// A scheduled task that version 29 had Claude make: it can still be stopped, and does not go on beside a schedule of the overlay.
+#[test]
+fn a_schedule_that_claude_keeps() {
+    use overlay_titlebar::chat::Asked;
+    let old = |id: &str| actions::reports::InProject { project: id.into(), title: "My project".into(), every: time::HOUR };
+    let mut r = rig();
+    r.look("My project");
+    let sent = |r: &Rig| std::mem::take(&mut r.asked.lock().unwrap().1).into_iter().map(|a| a.1).collect::<Vec<_>>();
+    r.core.schedules.projects = vec![old("p2")];
+    r.press(Menu::Report);
+    assert!(r.all().contains("every hour, kept by Claude"), "{}", r.all());
     // Stopping goes to that project only, and it stays on the list until Claude was told.
-    r.core.schedules.projects[0].project = "p2".into();
     r.act(menus::MenuAction::StopAsking("p2".into()));
     r.until("the answer", |r| !r.core.is_sending);
     assert!(r.core.says.report == "Open that project first" && sent(&r).is_empty() && r.core.schedules.projects.len() == 1);
     r.tick(4000);
-    r.core.schedules.projects[0].project = "p1".into();
+    r.core.schedules.projects = vec![old("p1")];
     for (end, left) in [(Asked::Draft, 1), (Asked::No, 1), (Asked::Sent, 0)] {
         r.asked.lock().unwrap().0 = end;
         r.act(menus::MenuAction::StopAsking("p1".into()));
         r.until("the answer", |r| !r.core.is_sending);
-        assert_eq!((r.core.schedules.projects.len(), sent(&r)), (left, vec![(7, actions::reports::turn_off())]), "{end:?}");
+        assert_eq!((r.core.schedules.projects.len(), sent(&r)), (left, vec![actions::reports::turn_off()]), "{end:?}");
         r.tick(4000);
     }
     assert!(!r.all().contains("On a schedule"));
-}
 
-/// A linked project gets its schedule quietly, and is told to stop the same way, also while another one is on screen.
-#[test]
-fn a_schedule_goes_quietly_to_a_linked_project() {
-    use net::fire::Fired;
-    let mut r = rig();
-    r.look("My project");
-    link(&mut r, 1);
-    r.tell(Event::Key { menu: id_of(Menu::Mine), key: Key::Escape, held: Held::default() });
-    let went = |r: &mut Rig| { r.until("the answer", |r| !r.core.is_sending); let quiet: Vec<_> = std::mem::take(&mut r.quietly.lock().unwrap().1).into_iter().map(|q| q.1).collect(); (quiet, std::mem::take(&mut r.asked.lock().unwrap().1).len()) };
-    let line = actions::reports::set_up("every hour", "Sorted", "", true);
-    // Without an answer it may be there, so it can be stopped; and it is not typed as well.
-    for (end, says) in [(Fired::Sent, "Sent to Claude"), (Fired::Unsure, "Maybe sent, look there")] {
-        r.quietly.lock().unwrap().0 = end;
-        r.core.schedules.projects.clear();
-        r.core.start_asking(time::HOUR, &mut r.desk);
-        assert_eq!(went(&mut r), (vec![line.clone()], 0), "{end:?}");
-        assert!(r.core.says.report == says && r.core.schedules.projects.len() == 1 && r.core.schedules.projects[0].project == "p1", "{end:?}");
-        r.tick(4000);
-    }
-    *r.project.lock().unwrap() = Some("p2".into());
-    for (end, left) in [(Fired::Unsure, 1), (Fired::Sent, 0)] {
-        r.quietly.lock().unwrap().0 = end;
-        r.core.stop_in_project("p1".into(), &mut r.desk);
-        assert_eq!(went(&mut r), (vec![actions::reports::turn_off()], 0), "{end:?}");
-        assert_eq!(r.core.schedules.projects.len(), left, "{end:?}: on the list until Claude was told");
-        r.tick(4000);
-    }
+    // One of the overlay takes its place.
+    r.core.schedules.projects = vec![old("p1")];
+    *r.project.lock().unwrap() = Some("p1".into());
+    r.choose("Ask every 30 minutes");
+    r.until("the report is asked for", |r| r.core.says.report == "Asked");
+    let all = sent(&r);
+    assert!(all.len() == 1 && all[0].starts_with(&actions::reports::turn_off()) && all[0].contains("Progress report, please"), "{all:?}");
+    assert!(r.core.schedules.projects.is_empty() && r.core.schedules.all.len() == 1);
 }
 
 #[test]
@@ -972,6 +888,34 @@ fn own_button() {
     for _ in 0..12 { r.tick(1000); }
     assert_eq!((r.core.says.own.as_str(), r.core.is_sending), ("Copied, paste it in", false));
     assert!(!r.desk.copied.is_empty());
+}
+
+#[test]
+fn a_long_own_button_goes_as_a_file() {
+    let mut r = rig();
+    let long = "Do this å\n".repeat(1000);
+    let request = r.core.paths.home.join(".claude/usage-button/request.json");
+    r.chats(|c| c.can_take_own = true);
+    r.read();
+    r.core.send_own("Short one".into(), Says::Own, &mut r.desk);
+    assert!(fs::read_to_string(&request).unwrap().contains("\"Short one\"") && !r.folder.join("overlay-prompts").exists(), "sent as it is");
+    for _ in 0..12 { r.tick(1000); }
+    r.core.send_own(long.clone(), Says::Own, &mut r.desk);
+    assert_eq!((r.core.says.own.as_str(), r.core.is_sending), ("Sending...", true));
+    let sent: serde_json::Value = serde_json::from_slice(&fs::read(&request).unwrap()).unwrap();
+    let file = sent["text"].as_str().unwrap().split('"').nth(1).unwrap().to_string();
+    assert!(sent["chat"] == "abc" && sent["kind"] == "own" && fs::read_to_string(file).unwrap() == long);
+    // Nobody takes it: the person gets the whole prompt to paste, not the line.
+    r.desk.copied.clear();
+    for _ in 0..12 { r.tick(1000); }
+    assert!(r.core.says.own == "Copied, paste it in" && r.desk.copied == long);
+    // Without a folder for the file it is copied at once.
+    r.tick(4000);
+    r.desk.copied.clear();
+    r.chats(|c| c.folder = None);
+    r.read();
+    r.core.send_own(long.clone(), Says::Own, &mut r.desk);
+    assert!(!r.core.is_sending && r.desk.copied == long);
 }
 
 #[test]
@@ -1147,101 +1091,154 @@ fn antigravity_shows_only_what_works_there() {
     assert!(r.opened.borrow().is_empty() && r.core.says == ui::Says::default());
 }
 
-/// Claude with one chat, and Antigravity with another.
-fn two() -> (Rig, Arc<Mutex<Snapshot>>, Arc<Mutex<Vec<bool>>>) {
-    let mut r = rig();
-    let mut shot = Snapshot::default();
-    (shot.app, shot.needs_plugin) = (App::Antigravity, true);
-    let (shot, asked) = (Arc::new(Mutex::new(shot)), Arc::new(Mutex::new(vec![])));
-    let caps = actions::Caps::new(&r.core.paths, App::Antigravity);
-    r.core.others.push(Side::new(App::Antigravity, Box::new(Told(shot.clone())), None, caps, r.core.post.clone()));
-    r.core.apps.push(App::Antigravity);
-    let a = asked.clone();
-    r.core.plugin = Arc::new(move |is_on| { a.lock().unwrap().push(is_on); if is_on { Err(Trouble::new("Not today")) } else { Ok(()) } });
-    r.tell(Event::Timer(REFRESH));
-    r.until("both are read", |r| !r.core.others[0].shot.is_reading && !r.core.side.is_reading);
-    (r, shot, asked)
-}
-fn list_words(r: &Rig, n: usize) -> String { let Body::List(d) = &r.core.torn[n].body else { panic!() }; words(d.view.tree()) }
-
-#[test]
-fn goes_along_to_the_other_app() {
-    let (mut r, agy, asked) = two();
-    r.press(Menu::Usage);
-    assert!(r.all().contains("Shop"));
-    r.tell(Event::App(1));
-    assert_eq!((r.menu(), r.desk.open, r.core.side.app, r.core.window), (None, None, App::Antigravity, None), "the menu was about the other app");
-    r.tell(Event::Window(Some(8)));
-    assert!(!r.core.shown().walk && r.core.shown().usage);
-    // A look at Claude's window that comes too late.
-    let late = Look { window: 7, title: "Holiday plan - Claude".into(), is_read: true, wide: 1500, names: vec!["Holiday plan".into()], ..Default::default() };
-    r.core.looked(late, &mut r.desk);
-    assert!(r.core.side.names.is_none());
-
-    r.press(Menu::Usage);
-    assert!(r.all().contains("Connect Antigravity") && !r.all().contains("Shop"), "{}", r.all());
-    r.core.list_action(ListAction::SetPlugin(true), &mut r.desk);
-    r.until("the answer", |r| r.all().contains("Not today"));
-    { let mut s = agy.lock().unwrap(); s.needs_plugin = false; s.chats = vec![Chat { app: App::Antigravity, id: "g".into(), title: "Fix the login".into(), project: Some("Bank".into()), folder: Some("/x".into()), tokens: 7, last_at: time::now(), ..Default::default() }]; }
-    r.read();
-    assert!(r.all().contains("Bank") && r.all().contains("Disconnect Antigravity") && !r.all().contains("Connect Antigravity |"), "{}", r.all());
-    r.core.list_action(ListAction::SetPlugin(false), &mut r.desk);
-    r.until("both asks", |_| asked.lock().unwrap().len() == 2);
-    assert_eq!(*asked.lock().unwrap(), [true, false]);
-    r.press(Menu::Usage);
-
-    // An own button: ready to paste, as it is not known which chat is open.
-    r.press(Menu::Mine);
-    r.act(menus::MenuAction::AddStarter(0));
-    r.press(Menu::Mine);
-    r.tell(Event::Shortcut(6));
-    assert_eq!((r.core.says.own.as_str(), r.desk.copied.is_empty()), ("Copied, paste it in", false));
-
-    r.tell(Event::App(0));
-    r.tell(Event::Window(Some(7)));
-    r.look("Holiday plan");
-    assert_eq!((r.core.side.app, r.core.here().map(|c| c.id.as_str())), (App::Claude, Some("abc")), "all is there at once");
-    r.press(Menu::Usage);
-    assert!(r.all().contains("Shop") && !r.all().contains("Antigravity"));
-    r.tell(Event::App(5));
-    assert_eq!(r.core.side.app, App::Claude, "one that is not there changes nothing");
+/// The overlays of Claude and of Antigravity, as they run together.
+fn two() -> (Rig, Rig) {
+    let claude = rig();
+    let agy = rig_with(App::Antigravity, Some(claude.dir.clone()), claude.core.together.clone());
+    (claude, agy)
 }
 
 #[test]
-fn a_torn_list_goes_along() {
-    let (mut r, ..) = two();
-    r.press(Menu::Usage);
-    let (on, w) = (Place::Menu(id_of(Menu::Usage)), r.desk.picture.w);
-    for what in [Mouse::Move { x: w / 2, y: 6 }, Mouse::Down { x: w / 2, y: 6, button: Button::Left, at: 1 }, Mouse::Move { x: w / 2 + 40, y: 30 }] { r.tell(Event::Mouse { on, what }); }
-    assert!(list_words(&r, 0).contains("Shop"));
-    r.tell(Event::App(1));
-    assert!(r.core.torn.len() == 1 && r.core.side.lists.is_usage_torn && list_words(&r, 0).contains("Connect Antigravity"));
-    r.tell(Event::Window(Some(8)));
-    r.press(Menu::Usage);
-    r.tell(Event::App(0));
-    assert!(r.core.torn.is_empty() && !r.core.side.lists.is_usage_torn, "put away there is put away here");
+fn each_app_has_its_own_overlay() {
+    let (mut c, mut a) = two();
+    { let mut s = a.shot.lock().unwrap(); s.chats = vec![Chat { app: App::Antigravity, id: "g".into(), title: "Fix the login".into(), project: Some("Bank".into()), tokens: 7, last_at: time::now(), ..Default::default() }]; }
+    a.read();
+    // Both are open at once, each with its own chats.
+    c.press(Menu::Usage);
+    a.press(Menu::Usage);
+    assert!(c.all().contains("Shop") && !c.all().contains("Bank") && !c.all().contains("Antigravity"), "{}", c.all());
+    assert!(a.all().contains("Bank") && !a.all().contains("Shop") && a.all().contains("Disconnect Antigravity"), "{}", a.all());
+    assert_eq!((c.core.shown().walk, a.core.shown().walk, a.core.shown().usage), (true, false, true), "the buttons that work with that app");
+    // What went wrong with the plugin is told where it was asked for.
+    a.core.plugin = Arc::new(|_| Err(Trouble::new("Not today")));
+    a.shot.lock().unwrap().needs_plugin = true;
+    a.read();
+    a.core.list_action(ListAction::SetPlugin(true), &mut a.desk);
+    a.until("the answer", |r| r.all().contains("Not today"));
+    c.tell(Event::Woken);
+    assert_eq!(c.menu(), Some(Menu::Usage), "a menu here stays open whatever happens there");
 }
 
 #[test]
-fn claude_is_looked_after_from_the_other_app() {
-    let (mut r, ..) = two();
-    r.chats(|c| { c.can_take_own = true; c.can_take_prompts = true; });
-    r.read();
-    r.core.start_asking(time::MINUTE, &mut r.desk);
-    let is_asked = |r: &Rig| fs::read_dir(r.dir.join("home")).is_ok() && r.core.is_sending;
-    r.core.is_sending = false;
-    r.tell(Event::App(1));
-    r.tell(Event::Window(Some(8)));
-    r.core.schedules.all.iter_mut().for_each(|s| s.next = time::now() - 1);
-    // Read only now and then, as nobody sees it.
-    let at = |r: &Rig| r.core.others.iter().find(|s| s.app == App::Claude).unwrap().read_at;
-    let before = at(&r);
-    r.tell(Event::Timer(REFRESH));
-    assert_eq!(at(&r), before);
-    r.core.others[0].read_at -= 31_000;
-    r.tell(Event::Timer(REFRESH));
-    r.until("the report is asked for", is_asked);
-    assert_eq!(r.core.says.report, "Asking...");
+fn what_is_known_of_an_app_stays_apart() {
+    let (mut c, mut a) = two();
+    let files = |r: &Rig| { let p = &r.core.paths; [p.caps(), p.walks(), p.reports(), p.todos(), p.sync()] };
+    let (of_c, of_a) = (files(&c), files(&a));
+    assert!(of_c.iter().all(|f| !of_a.contains(f)) && c.core.paths.choices() == a.core.paths.choices());
+    a.core.list_action(ListAction::SetMax(overlay_model::Cap { is_project: false, id: "abc".into(), name: "x".into(), max: 10, tokens: 0 }), &mut a.desk);
+    c.read();
+    assert!(a.core.side.caps.all.len() == 1 && of_a[0].exists() && c.core.side.caps.all.is_empty() && !of_c[0].exists(), "a max there is none here");
+    // Reports are asked for in Claude's own overlay alone.
+    c.chats(|c| { c.can_take_own = true; c.can_take_prompts = true; });
+    c.read();
+    c.look("Holiday plan");
+    c.core.start_asking(time::MINUTE, &mut c.desk);
+    a.read();
+    assert!(c.core.is_sending && !a.core.is_sending && a.core.schedules.all.is_empty() && !of_a[2].exists());
+}
+
+#[test]
+fn what_is_changed_carries_over() {
+    let (mut c, mut a) = two();
+    c.press(Menu::Mine);
+    c.act(menus::MenuAction::AddStarter(0));
+    c.press(Menu::Settings);
+    c.act(menus::MenuAction::TurnShown("Logistics".into()));
+    a.tell(Event::Woken);
+    assert_eq!((a.core.state.choices.own.len(), a.core.shown().logistics, a.core.shown().usage), (1, false, true));
+    // Each sends the same button in its own way: Antigravity takes no prompts, so there the words are ready to paste.
+    a.tell(Event::Shortcut(6));
+    assert_eq!((a.core.says.own.as_str(), a.desk.copied.is_empty()), ("Copied, paste it in", false));
+    assert!(!a.dir.join("home/.claude/usage-button/request.json").exists(), "nothing goes to Claude's mod from there");
+    c.chats(|c| c.can_take_own = true);
+    c.read();
+    c.look("Holiday plan");
+    c.tell(Event::Shortcut(6));
+    assert_eq!(c.core.says.own, "Sending...");
+    mod_answers(&mut c, true);
+    assert_eq!(c.core.says.own, "Sent to Claude");
+    // And back, also while words are half typed here: those stay, and nothing of either is lost.
+    c.press(Menu::New);
+    c.act(menus::MenuAction::Typed(menus::Slot::NewExtra, "in Dutch".into()));
+    a.press(Menu::Settings);
+    a.act(menus::MenuAction::TurnShown("Logistics".into()));
+    c.tell(Event::Woken);
+    assert!(c.core.state.choices.new_extra == "in Dutch" && !c.core.shown().logistics, "it waits");
+    c.press(Menu::New);
+    c.tick(1000);
+    a.tell(Event::Woken);
+    assert_eq!((c.core.state.choices.new_extra.as_str(), a.core.state.choices.new_extra.as_str()), ("in Dutch", "in Dutch"));
+    // A button that is being changed here, and goes away there.
+    c.press(Menu::Mine);
+    c.act(menus::MenuAction::Change(0));
+    a.tell(Event::Woken);
+    let mut new = a.core.state.choices.clone();
+    new.own.insert(0, menus::OwnButton { name: "First".into(), icon: "x".into(), text: "y".into() });
+    c.core.state.take_choices(new.clone());
+    assert_eq!(c.core.state.editing.as_ref().unwrap().at, Some(1), "still the same button");
+    new.own.clear();
+    c.core.state.take_choices(new);
+    assert_eq!(c.core.state.editing.as_ref().unwrap().at, None);
+}
+
+#[test]
+fn they_end_and_update_together() {
+    let (mut c, mut a) = two();
+    // One app closes: its overlay waits for it, and the other one goes on.
+    c.tell(Event::AppEnded);
+    a.tell(Event::Woken);
+    assert!(!c.desk.is_over && !a.desk.is_over);
+    c.tell(Event::AppBack);
+    a.tell(Event::AppEnded);
+    assert!(!a.desk.is_over, "Claude is back");
+    // A new version waits for both.
+    a.press(Menu::Mine);
+    a.act(menus::MenuAction::MakeOwn);
+    a.act(menus::MenuAction::Typed(menus::Slot::OwnName, "Half made".into()));
+    *c.update.lock().unwrap() = Ok(true);
+    c.click(Part::Left, "bar sync", Button::Left);
+    a.click(Part::Left, "bar sync", Button::Left);
+    c.until("the update", |r| r.core.says.sync == "Updating...");
+    a.tell(Event::Woken);
+    assert_eq!((a.core.says.sync.as_str(), a.core.is_replaced, *c.begun.borrow()), ("Updating already", true, 0));
+    c.tick(1000);
+    assert_eq!(*c.begun.borrow(), 0, "a button is half made in the other one");
+    a.act(menus::MenuAction::BackOwn);
+    a.press(Menu::Mine);
+    a.tick(5000);
+    c.tick(1000);
+    a.tell(Event::Woken);
+    assert!(*c.begun.borrow() == 1 && *a.begun.borrow() == 0 && c.desk.is_over && a.desk.is_over, "one new program for both");
+}
+
+#[test]
+fn the_program_closes_with_the_last_app() {
+    let (mut c, mut a) = two();
+    a.tell(Event::AppEnded);
+    c.click(Part::Middle, "bar save", Button::Left);
+    c.tell(Event::AppEnded);
+    assert!(!c.desk.is_over, "not while files are written");
+    c.until("the save", |r| r.core.says.save == "Saved");
+    c.tick(5000);
+    a.tell(Event::AppEnded);
+    c.tell(Event::Woken);
+    assert!(c.desk.is_over && a.desk.is_over);
+    // Closed by the person, from either.
+    let (mut c, mut a) = two();
+    a.core.bar_action(BarAction::Quit, &mut a.desk);
+    c.tell(Event::Woken);
+    assert!(c.desk.is_over && a.desk.is_over);
+    let late = rig_with(App::Antigravity, Some(c.dir.clone()), c.core.together.clone());
+    assert!(late.desk.is_over, "also one that starts only then");
+}
+
+#[test]
+fn only_one_looks_for_a_new_version() {
+    let (mut c, mut a) = two();
+    assert!(c.core.together.is_first(App::Claude) && !c.core.together.is_first(App::Antigravity));
+    c.core.set_new(true);
+    a.tell(Event::Woken);
+    assert!(a.core.has_new, "but both show it");
 }
 
 #[test]
@@ -1258,6 +1255,8 @@ fn setup_knows_every_file_of_the_overlay() {
     for file in [p.choices(), p.walks(), p.reports(), p.todos(), p.caps(), p.sync()] {
         assert!(file.parent() == Some(&p.data) && overlay_setup::files::SETTINGS.iter().any(|s| file.ends_with(s)), "{}", file.display());
     }
+    let p = (**p).clone().of(App::Antigravity);
+    for file in [p.walks(), p.reports(), p.todos(), p.caps(), p.sync()] { assert!(file.parent() == Some(&p.data) && overlay_setup::files::ANTIGRAVITY.iter().any(|s| file.ends_with(s)), "{}", file.display()); }
 }
 
 #[test]
@@ -1283,10 +1282,9 @@ fn never_to_the_chat_before() {
     // Another chat was opened, and the title bar was not looked at since.
     *r.title.borrow_mut() = "Game - Claude".into();
     r.asked.lock().unwrap().0 = overlay_titlebar::chat::Asked::Elsewhere;
-    for n in [1, 2, 6, 0] { r.tell(Event::Shortcut(n)); }
-    r.until("the walk", |r| !r.core.is_sending);
+    for n in [1, 2, 6, 0] { r.tell(Event::Shortcut(n)); r.until("the answer", |r| !r.core.is_sending); }
     let s = &r.core.says;
-    assert_eq!([&s.walk, &s.new, &s.save, &s.own], ["Open a chat or a project", "Open a Code chat first", "Open a Code chat first", "Open a Code chat first"]);
+    assert_eq!([&s.walk, &s.new, &s.save, &s.own], ["Open a chat or a project", "Open a Code chat first", "Open a Code chat first", "Open a chat or a project"]);
     assert!(!r.core.is_sending && r.opened.borrow().is_empty());
     r.look("Holiday plan");
     assert!(r.core.here().is_some());
@@ -1756,4 +1754,16 @@ fn cut_copy_and_paste_with_the_right_button() {
     left(&mut r, on, at);
     r.tell(Event::Key { menu: id_of(Menu::Usage) + TORN, key: Key::Enter, held: Held::default() });
     assert!(!r.desk.is_typed && r.core.side.caps.all.iter().any(|c| c.tokens == 2_000_000));
+}
+
+/// What version 29 kept for sending with a token goes away by itself, and nothing else in that folder does.
+#[test]
+fn old_tokens_are_deleted() {
+    let dir = std::env::temp_dir().join(format!("overlay-app-tokens-{}", std::process::id()));
+    let folder = actions::Paths::below(&dir).app_data.join("Agent Usability Overlay");
+    fs::create_dir_all(&folder).unwrap();
+    for name in ["quiet.json", "quiet.json.new", "mine.txt"] { fs::write(folder.join(name), "x").unwrap(); }
+    let _r = rig_for(App::Claude, Some(dir));
+    let left: Vec<_> = fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left, ["mine.txt"]);
 }

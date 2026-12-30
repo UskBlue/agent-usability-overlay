@@ -1,4 +1,4 @@
-// tests/LinkTest.cs, on 127.0.0.1 only.
+// On 127.0.0.1 only.
 use super::*;
 use crate::testing::*;
 use serde_json::json;

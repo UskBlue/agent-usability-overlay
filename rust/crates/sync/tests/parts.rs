@@ -1,4 +1,4 @@
-//! tests/PartsTest.cs: choosing what Sync takes from a project that is not the overlay's own.
+//! Choosing what Sync takes from a project that is not the overlay's own.
 mod common;
 use common::*;
 use overlay_model::Trouble;

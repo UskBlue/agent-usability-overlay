@@ -1,10 +1,11 @@
 //! Folders and files: which may be written to, and reading, writing and deleting that loses nothing.
-use overlay_model::Trouble;
+use overlay_model::{App, Trouble};
 use std::{collections::HashSet, fs::{self, File, OpenOptions}, io::{self, Read, Write}, path::{Path, PathBuf}};
 
-/// Where everything is. Tests give their own, so they never touch the real ones.
+/// Where everything is, for the overlay of one app: Claude's, unless `of` says another. Tests give their own, so they never touch the real ones.
 #[derive(Debug, Clone)]
 pub struct Paths {
+    pub app: App,
     /// The person's own folder.
     pub home: PathBuf,
     /// Where apps keep their settings.
@@ -21,7 +22,7 @@ pub struct Paths {
 impl Paths {
     /// All below one folder, for tests.
     pub fn below(dir: &Path) -> Paths {
-        Paths { home: dir.join("home"), app_data: dir.join("home").join("appdata"), data: dir.join("data"), temp: dir.join("temp"), saves: dir.join("saves"), system: Vec::new() }
+        Paths { app: App::Claude, home: dir.join("home"), app_data: dir.join("home").join("appdata"), data: dir.join("data"), temp: dir.join("temp"), saves: dir.join("saves"), system: Vec::new() }
     }
     pub fn real() -> Paths {
         let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
@@ -34,16 +35,25 @@ impl Paths {
             let share = var("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
             (share.clone(), share.join("claude-usage"), ["/usr", "/etc", "/var", "/opt", "/bin", "/boot"].map(PathBuf::from).to_vec())
         };
-        Paths { saves: home.join("Claude save points"), temp: std::env::temp_dir(), home, app_data, data, system }
+        Paths { app: App::Claude, saves: home.join("Claude save points"), temp: std::env::temp_dir(), home, app_data, data, system }
     }
+    pub fn of(self, app: App) -> Paths { Paths { app, ..self } }
+    /// What is known of one app's chats is in files of that app alone. Claude's have the names they always had.
+    fn own(&self, folder: &Path, name: &str) -> PathBuf { folder.join(match self.app { App::Claude => name.to_string(), App::Antigravity => format!("antigravity-{name}") }) }
+    /// The only one that the overlays of all apps share: what the person chose, own buttons and the look.
     pub fn choices(&self) -> PathBuf { self.data.join("choices.json") }
-    pub fn walks(&self) -> PathBuf { self.data.join("walks.json") }
+    pub fn walks(&self) -> PathBuf { self.own(&self.data, "walks.json") }
     /// The encrypted tokens. Away from the program, which can lie in a folder that save points copy.
-    pub fn quiet(&self) -> PathBuf { self.app_data.join("Agent Usability Overlay").join("quiet.json") }
-    pub fn reports(&self) -> PathBuf { self.data.join("reports.json") }
-    pub fn todos(&self) -> PathBuf { self.data.join("todos.json") }
-    pub fn caps(&self) -> PathBuf { self.data.join("caps.json") }
-    pub fn sync(&self) -> PathBuf { self.data.join("sync.json") }
+    /// Version 29 could keep tokens of Claude's scheduled tasks here, for sending to projects. No version uses them any more.
+    pub fn forget_tokens(&self) {
+        let folder = self.app_data.join("Agent Usability Overlay");
+        for name in ["quiet.json", "quiet.json.new"] { let _ = std::fs::remove_file(folder.join(name)); }
+        let _ = std::fs::remove_dir(folder); // Only when nothing else is in it.
+    }
+    pub fn reports(&self) -> PathBuf { self.own(&self.data, "reports.json") }
+    pub fn todos(&self) -> PathBuf { self.own(&self.data, "todos.json") }
+    pub fn caps(&self) -> PathBuf { self.own(&self.data, "caps.json") }
+    pub fn sync(&self) -> PathBuf { self.own(&self.data, "sync.json") }
 
     /// Only a project's own folder is copied or written to, never a drive or the person's whole home. Gives its full path.
     pub fn check(&self, folder: &str) -> Result<PathBuf, Trouble> {

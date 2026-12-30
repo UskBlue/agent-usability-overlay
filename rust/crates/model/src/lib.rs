@@ -29,7 +29,7 @@ pub trait Provider: Send {
     fn read(&mut self, others: &[serde_json::Value]) -> Snapshot;
 }
 
-/// 950, 12k, 3.4M. Halves go to the even number, as in the C# version.
+/// 950, 12k, 3.4M. Halves go to the even number.
 pub fn tokens(n: i64) -> String {
     if n < 1000 { n.to_string() } else if n < 999_500 { format!("{}k", (n as f64 / 1000.0).round_ties_even()) } else { format!("{:.1}M", (n as f64 / 100_000.0).round() / 10.0) }
 }

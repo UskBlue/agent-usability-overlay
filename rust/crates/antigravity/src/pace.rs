@@ -1,4 +1,4 @@
-//! The last limits, and when the 5-hour one runs out at this pace. Worked out as in the C# version.
+//! The last limits, and when the 5-hour one runs out at this pace.
 use overlay_model::{json, time::{self, Ms, HOUR, MINUTE}, FullAt, Limit};
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf};

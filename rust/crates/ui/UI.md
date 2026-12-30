@@ -23,24 +23,24 @@ fn walk(state: &MyState, theme: &Theme) -> El<MenuAction> {
 }
 ```
 
-| C# | Here |
-|---|---|
-| `Draw.Text`, half bold, `Wrapped`, runs | `text(words, color, size)`, `strong(..)`, `wrapped(words, color)`, `.and(words, color, size)` for more words of another look on the line; `"\n"` in a text starts a line |
-| `StackPanel`, `WrapPanel`, `Grid`, `Row` (dock right) | `column(vec)`, `row(vec)`, `wrap(vec)`, `layers(vec)`, `ends(left, right)`; `Kind::Dock`, `Kind::Shares` for others |
-| `Gap`, `Margin`, sizes, alignment | `.gap(top)`, `.margin(l, t, r, b)` (may be negative; replaces the one before, also the one a ready-made part came with), `.wide(w)`, `.high(h)`, `.across(Align::Middle)`, `.down(..)`, `.right()` for text |
-| `Border` | `boxed(child, Skin { back, over, down, line, edge, round, pad, .. })`, `.pad(l, t, r, b)` |
-| `Frame` (a menu's panel), the thin line, empty room | `menu(child, width, theme)`, `line(theme)`, `room(height)` |
-| `Clickable` | `clickable(child, theme, tip, action)`; any element: `.on(action)`, `.tip(words)`, `.quick_tip(words)` (200 ms), `.tip_width(300.0)`. The inner of two gets the click |
-| `Scroll` | `scroll(id, child, most)`: how far it is scrolled is kept by id over redraws |
-| `Go`, `Small`, `Tab`, `Switch`, `Pick`, chips | `go(words, action)`, `small(words, color, action)`, `tab(..)`, `switch(is_on, theme, action)`, `pick(label, chips, theme)`, `chip(words, is_on, theme, action)` |
-| `CheckBox` | `check(id, is_on, words, theme, action)` |
-| `Box`, `LineBox`, the "Custom" number | `text_box(id, label, words, height, theme, told)`, `line_box(id, label, words, most, theme, told)`, `field(..)` alone, `number_chip(id, digits, hint, most, theme, told)` |
-| The key list's boxes | `key_box(id, shown, theme, Keyed { turned, pressed })` |
-| Icons | `icon(Icon::Road / Frames / Baton / Disk / Arrows / Plus, color)`, `sign("\u{E82F}", color, 14.0)` for own buttons, `ring(percent, color, 14.0)`, `three_dots(color)`, `dotted(icon, has_red_dot)`, `shape(Shape::Path{..}, w, h)` |
-| `MainPart`, `ArrowPart`, `Whole`, `Dots`, `Arrow` | `main_part`, `arrow_part`, `whole`, `dots`, `arrow` |
-| Colors | `Theme { back, raised, line, text, dim }`, `AMBER RED BLUE GREEN PICKED`, `Color::rgb(0x..)`, `Color::hex("#..")`, `.with(opacity)` |
+What there is to build with:
 
-`go`, `pick`, `text_box` and `line_box` come with the C# room above them (13 and 11); `.gap(n)` changes it.
+- `text(words, color, size)`, `strong(..)`, `wrapped(words, color)`, `.and(words, color, size)` for more words of another look on the line; `"\n"` in a text starts a line
+- `column(vec)`, `row(vec)`, `wrap(vec)`, `layers(vec)`, `ends(left, right)`; `Kind::Dock`, `Kind::Shares` for others
+- `.gap(top)`, `.margin(l, t, r, b)` (may be negative; replaces the one before, also the one a ready-made part came with), `.wide(w)`, `.high(h)`, `.across(Align::Middle)`, `.down(..)`, `.right()` for text
+- `boxed(child, Skin { back, over, down, line, edge, round, pad, .. })`, `.pad(l, t, r, b)`
+- `menu(child, width, theme)`, `line(theme)`, `room(height)`
+- `clickable(child, theme, tip, action)`; any element: `.on(action)`, `.tip(words)`, `.quick_tip(words)` (200 ms), `.tip_width(300.0)`. The inner of two gets the click
+- `scroll(id, child, most)`: how far it is scrolled is kept by id over redraws
+- `go(words, action)`, `small(words, color, action)`, `tab(..)`, `switch(is_on, theme, action)`, `pick(label, chips, theme)`, `chip(words, is_on, theme, action)`
+- `check(id, is_on, words, theme, action)`
+- `text_box(id, label, words, height, theme, told)`, `line_box(id, label, words, most, theme, told)`, `field(..)` alone, `number_chip(id, digits, hint, most, theme, told)`
+- `key_box(id, shown, theme, Keyed { turned, pressed })`
+- `icon(Icon::Road / Frames / Baton / Disk / Arrows / Plus, color)`, `sign("\u{E82F}", color, 14.0)` for own buttons, `ring(percent, color, 14.0)`, `three_dots(color)`, `dotted(icon, has_red_dot)`, `shape(Shape::Path{..}, w, h)`
+- `main_part`, `arrow_part`, `whole`, `dots`, `arrow`
+- `Theme { back, raised, line, text, dim }`, `AMBER RED BLUE GREEN PICKED`, `Color::rgb(0x..)`, `Color::hex("#..")`, `.with(opacity)`
+
+`go`, `pick`, `text_box` and `line_box` come with room above them (13 and 11); `.gap(n)` changes it.
 
 ### Fields
 `Input::Menu` (the right button let go) on a text field opens Cut, Copy and Paste there. The view does the rest by itself, through `Host`; `view.has_popup()` tells that they are open, as Esc and Enter then only close them.

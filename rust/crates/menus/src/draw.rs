@@ -1,7 +1,7 @@
-//! The menus themselves. Words and sizes are those of the C# version.
+//! The menus themselves.
 use crate::{act::MenuAction as A, act::*, state::*};
 use overlay_model::time;
-use overlay_ui::{boxed, check, chip, clickable, column, ends, field, go, icon, key_box, line, line_box, menu, number_chip, pick, ring, room, row, scroll, sign, small, strong, switch, tab, text, text_box, topped, wrap, wrapped, Align, Color, El, Icon, Id, Keyed, KeyTold, Skin, Theme, Told, BLUE, GREEN, PICKED, RED};
+use overlay_ui::{boxed, check, chip, clickable, column, ends, field, go, icon, key_box, line, line_box, long_box, menu, number_chip, pick, ring, room, row, scroll, sign, small, strong, switch, tab, text, text_box, topped, wrap, wrapped, Align, Color, El, Icon, Id, Keyed, KeyTold, Skin, Theme, Told, BLUE, GREEN, PICKED, RED};
 
 type E = El<MenuAction>;
 
@@ -195,13 +195,14 @@ fn report(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     let left = facts.todo.as_ref().map_or(0, Todo::left);
     let tabs = row(vec![tab("Report", !state.is_on_todo, theme, A::ReportTab { is_todo: false }), tab(&if left > 0 { format!("To-do list ({left})") } else { "To-do list".into() }, state.is_on_todo, theme, A::ReportTab { is_todo: true })]);
     if state.is_on_todo { return menu(column(vec![tabs, todo(state, facts, theme)]), 340.0, theme); }
+    let is_own = c.report == OWN;
     let mut all = vec![
         tabs,
         strong("Ask for a progress report", theme.text, 12.0).gap(11.0),
-        wrapped("In plain words, with no code or big words.", theme.dim).gap(3.0),
+        wrapped(if is_own { "In your own words, just as you type them." } else { "In plain words, with no code or big words." }, theme.dim).gap(3.0),
         pick("How it looks", templates, theme),
         dim(what, theme).gap(4.0),
-        text_box(Slot::ReportExtra.name(), "Add to the prompt", &c.report_extra, 44.0, theme, told()),
+        if is_own { text_box(Slot::ReportOwn.name(), "Your prompt. While it is empty, Sorted is sent.", &c.report_own, 88.0, theme, told()) } else { text_box(Slot::ReportExtra.name(), "Add to the prompt", &c.report_extra, 44.0, theme, told()) },
         go("Ask once now", A::AskReport),
         centered(facts.here.as_ref().map_or("Open a Code chat or a project first".to_string(), |h| format!("Sends to: {}", h.title)), theme),
         line(theme).gap(11.0),
@@ -211,27 +212,32 @@ fn report(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     let mut parts = vec![number_chip(Slot::Often.name(), often, "30", 3, theme, told())];
     parts.extend(UNITS.iter().map(|(name, _)| chip(name, c.unit == *name, theme, A::Pick(Pick::Unit, (*name).into()))));
     all.push(pick("Or ask again and again, every", parts, theme));
-    let (picked, every_ms) = (c.picked_every(), c.every(facts.here.is_none()));
-    if picked != every_ms { all.push(dim(format!("The {} is {}", if picked < every_ms { "shortest" } else { "longest" }, if every_ms == time::HOUR { "1 hour".into() } else { every(every_ms).replace("every ", "") }), theme).gap(4.0)); }
-    all.push(check("new-only", c.is_new_only, "Tell only what's new", theme, A::NewOnly).high(15.0).gap(11.0));
+    let (picked, every_ms) = (c.picked_every(), c.every());
+    if picked != every_ms { all.push(dim(format!("The {} is {}", if picked < every_ms { "shortest" } else { "longest" }, every(every_ms).replace("every ", "")), theme).gap(4.0)); }
+    // The person's own words say themselves what they want.
+    let is_new_only = c.is_new_only && !is_own;
+    if !is_own { all.push(check("new-only", c.is_new_only, "Tell only what's new", theme, A::NewOnly).high(15.0).gap(11.0)); }
+    // The overlay can't read the main chat of a project, so it can't tell there.
+    if facts.here.is_some() { all.push(check("skipping", c.is_skipping, "Skip a turn when nothing happened", theme, A::Skipping).high(15.0).gap(if is_own { 11.0 } else { 7.0 })); }
+    all.push(chips("Wait when this much of the 5-hour limit is used", &WAITS, &c.wait_at, theme, Pick::WaitAt));
     let has_one = facts.asks.iter().any(|a| a.is_here);
     // The overlay can't tell before it looks whether a project is on screen. Only Claude has them.
     let is_maybe_project = facts.here.is_none() && facts.app == overlay_model::App::Claude;
     if facts.here.is_some() || is_maybe_project { all.push(go(&format!("{} {}", if has_one { "Change it to" } else { "Ask" }, every(every_ms)), A::StartAsking)); }
     if is_maybe_project {
-        all.push(wrapped("In a project's main chat, one line goes in the chat to set it up. Claude then keeps the schedule itself and you see only the reports, also while this PC is off. It can't look at your 5-hour limit first.", theme.dim).gap(7.0));
-        if c.is_new_only { all.push(wrapped("The first report is whole. The ones after it tell only what changed.", theme.dim).gap(4.0)); }
+        all.push(wrapped("In a project's main chat, the overlay types one line each time. It can only do that while that chat is on screen and nothing is typed in it. Until then it waits.", theme.dim).gap(7.0));
+        if is_new_only { all.push(wrapped("The first report is whole. The ones after it tell only what changed.", theme.dim).gap(4.0)); }
     } else {
-        if c.is_new_only { all.push(wrapped(format!("No whole report each time: {} only names what is done, and the To-do list page shows it.", facts.app.name()), theme.dim).gap(7.0)); }
-        all.push(wrapped(format!("{} Each report uses a little of your limit. It skips a turn when the chat did nothing new, and waits while over 90% of your 5-hour limit is used.", if has_one { "" } else { "The first one comes now." }).trim_start(), theme.dim).gap(7.0));
+        if is_new_only { all.push(wrapped(format!("No whole report each time: {} only names what is done, and the To-do list page shows it.", facts.app.name()), theme.dim).gap(7.0)); }
+        all.push(wrapped(format!("{} Each report uses a little of your limit.", if has_one { "" } else { "The first one comes now." }).trim_start(), theme.dim).gap(7.0));
     }
     if !facts.asks.is_empty() {
         all.push(strong("On a schedule", theme.text, 12.0).gap(11.0));
         let list = facts.asks.iter().map(|a| {
-            let next = if a.is_in_project { "kept by Claude".into() } else if a.waits.is_empty() { format!("next {}", when(a.next, facts.local_now).replace("Today ", "at ")) } else { a.waits.clone() };
+            let next = if a.is_by_claude { "kept by Claude".into() } else if a.waits.is_empty() { format!("next {}", when(a.next, facts.local_now).replace("Today ", "at ")) } else { a.waits.clone() };
             let words = column(vec![text(if a.title.is_empty() { "New chat" } else { &a.title }, theme.text, 12.0), dim(format!("{}, {next}", every(a.every)), theme)]);
             let stop = small("Stop", RED, A::StopAsking(a.chat.clone()));
-            if !a.is_in_project { return ends(words, stop.down(Align::Middle)).gap(5.0); }
+            if !a.is_by_claude { return ends(words, stop.down(Align::Middle)).gap(5.0); }
             let hide = small("Hide", theme.dim, A::HideAsking(a.chat.clone())).tip("Takes it off this list, for when you already stopped it in Claude. It does not stop it.");
             ends(words, row(vec![hide, stop.tip("Open that project's main chat first. One line goes in it to stop the reports.")]).down(Align::Middle)).gap(5.0)
         });
@@ -459,16 +465,11 @@ fn settings(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
 
 fn mine(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
     let c = &state.choices;
-    // Only Claude has projects.
-    let on_quiet = state.is_on_quiet && facts.caps.project;
-    let on_keys = !on_quiet && facts.caps.keys && (state.is_on_keys || !facts.caps.own);
+    let on_keys = facts.caps.keys && (state.is_on_keys || !facts.caps.own);
     let mut tabs = vec![];
-    if facts.caps.own { tabs.push(tab("My overlay buttons", !on_keys && !on_quiet, theme, A::OwnTab { is_keys: false })); }
+    if facts.caps.own { tabs.push(tab("My overlay buttons", !on_keys, theme, A::OwnTab { is_keys: false })); }
     if facts.caps.keys { tabs.push(tab("Keys", on_keys, theme, A::OwnTab { is_keys: true })); }
-    // An extra that few need: the buttons type in a project's chat without any setup. So the tab is there only once it was asked for.
-    if on_quiet { tabs.push(tab("Projects", true, theme, A::QuietTab)); }
     let mut all = vec![row(tabs)];
-    if on_quiet { all.push(quiet(state, facts, theme)); return menu(column(all), 340.0, theme); }
     if on_keys { all.push(key_list(c, facts, theme)); return menu(column(all), 340.0, theme); }
     if let Some(e) = &state.editing { all.extend(edit(e, theme)); return menu(column(all), 340.0, theme); }
 
@@ -487,44 +488,8 @@ fn mine(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
         }
     }
     if c.own.len() < MOST_OWN { all.push(go("Make an overlay button", A::MakeOwn)); }
-    all.push(centered(facts.here.as_ref().map_or(format!("Open {} to use them", facts.a_chat()), |h| format!("Sends to: {}", h.title)), theme));
-    if facts.caps.project { all.push(row(vec![small("Send without typing (advanced)", theme.dim, A::QuietTab)]).margin(-7.0, 6.0, -7.0, 0.0)); }
+    all.push(centered(facts.here.as_ref().map_or(if facts.caps.project { "Sends to the project on screen".into() } else { format!("Open {} to use them", facts.a_chat()) }, |h| format!("Sends to: {}", h.title)), theme));
     menu(column(all), 340.0, theme)
-}
-
-/// Sending to a project's main chat without typing in it.
-fn quiet(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
-    let mut all = vec![
-        strong("Send quietly to a project", theme.text, 12.0),
-        wrapped("The overlay buttons reach the project's main chat without typing in it, also when it isn't on screen. Claude gets it as passed on by your overlay, not as your own message, and each send uses a bit more of your limit.", theme.dim).gap(3.0),
-    ];
-    if let Some(l) = &facts.linking {
-        let step = |n: &str, words: &str| wrapped(format!("{n}. {words}"), theme.text).gap(10.0);
-        let mark = |name: &str, is: bool| row(vec![sign(if is { "\u{E8FB}" } else { "\u{E739}" }, if is { GREEN } else { theme.dim }, 11.0), text(format!("{name}{}", if is { ", got it" } else { ", waiting for you to copy it" }), if is { theme.text } else { theme.dim }, 11.0).margin(7.0, 0.0, 0.0, 0.0)]).gap(4.0);
-        all.push(strong(format!("Setting up: {}", l.name), theme.text, 12.0).gap(11.0));
-        all.push(step("1", "Claude makes a scheduled task for it. Keep the project's main chat open for this."));
-        all.push(if l.is_asked { dim("Asked. Wait until Claude says it's there.", theme).gap(4.0) } else { go("Ask Claude to make it", A::AskTask).gap(6.0) });
-        all.push(step("2", "On Claude's page, open that task and press Edit. Press + at Trigger and pick API."));
-        all.push(small("Open the page", BLUE, A::OpenTasks).across(Align::Start).margin(-6.0, 2.0, 0.0, 0.0));
-        all.push(step("3", "Copy the Fire URL there. Then press Generate token and copy that. The overlay picks up both by itself."));
-        all.push(mark("Fire URL", l.has_url));
-        all.push(mark("Token", l.has_token));
-        all.push(line_box((Slot::Fire.name(), state.fire_turn), "If it doesn't, paste them here", "", 2000, theme, told()));
-        all.push(wrapped("Only while this is open, for 30 minutes at most, the overlay looks at what you copy, and takes only these two. Never paste the token in a chat.", theme.dim).gap(8.0));
-        if !state.quiet_words.is_empty() { all.push(wrapped(&state.quiet_words, theme.text).gap(8.0)); }
-        all.push(small("Cancel", theme.dim, A::StopLinking).across(Align::Middle).gap(7.0));
-        return column(all).gap(8.0);
-    }
-    let list: Vec<E> = facts.linked.iter().map(|l| {
-        let is_asked = state.asked == Some(Asked::Unlink(l.project.clone()));
-        let right = row(vec![small("Send a test", BLUE, A::TryLink(l.project.clone())), small(if is_asked { "Sure? Click again" } else { "Remove" }, if is_asked { RED } else { theme.dim }, A::Unlink(l.project.clone()))]);
-        ends(text(&l.name, theme.text, 12.0), right).gap(4.0)
-    }).collect();
-    if !list.is_empty() { all.push(line(theme).gap(11.0)); all.push(scroll("linked", column(list), 170.0).gap(5.0)); }
-    if !state.quiet_words.is_empty() { all.push(wrapped(&state.quiet_words, theme.text).gap(8.0)); }
-    all.push(go("Set up the project on screen", A::LinkProject));
-    all.push(wrapped("You don't need this: without it, or when it fails, the buttons type in the chat.", theme.dim).gap(7.0));
-    column(all).gap(8.0)
 }
 
 fn edit(e: &Editing, theme: &Theme) -> Vec<E> {
@@ -537,7 +502,7 @@ fn edit(e: &Editing, theme: &Theme) -> Vec<E> {
     vec![
         line_box(Slot::OwnName.name(), "Name", &e.draft.name, LONGEST_NAME, theme, told()),
         column(vec![dim("Icon", theme), wrap(icons.collect()).gap(4.0)]).gap(11.0),
-        text_box(Slot::OwnText.name(), "Prompt it sends", &e.draft.text, 110.0, theme, told()),
+        long_box(Slot::OwnText.name(), "Prompt it sends", &e.draft.text, LONGEST_TEXT, 110.0, theme, told()),
         text(if e.is_missing { "Give it a name and a prompt first" } else { "" }, RED, 11.0).gap(5.0),
         go("Save", A::SaveOwn).gap(6.0),
         ends(small("Back", theme.dim, A::BackOwn).across(Align::Start), delete).gap(6.0),

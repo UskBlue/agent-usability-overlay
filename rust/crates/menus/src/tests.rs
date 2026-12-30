@@ -1,4 +1,4 @@
-//! What the C# tests check about these menus, and what each menu says and does.
+//! What each menu says and does.
 use crate::{Effect as E, MenuAction as A, *};
 use overlay_model::{time, App};
 use overlay_ui::{El, Theme};
@@ -39,37 +39,6 @@ fn my_pcs_makes_a_code_and_asks_before_replacing_it() {
     assert_eq!(press(Menu::Sync, &mut s, &f, "Copy"), [E::CopyCode, E::Redraw]);
     s.copied(true);
     assert!(has(Menu::Sync, &s, &f, "Copied. Paste it here on the other PC, under Sync, My PCs."));
-}
-
-#[test]
-fn sending_quietly() {
-    let (mut s, mut f) = (MenuState::default(), facts());
-    assert!(!has(Menu::Mine, &s, &f, "Projects"), "out of sight until it is asked for");
-    press(Menu::Mine, &mut s, &f, "Send without typing (advanced)");
-    assert!(has(Menu::Mine, &s, &f, "Projects"));
-    assert_eq!(press(Menu::Mine, &mut s, &f, "Set up the project on screen"), [E::LinkProject]);
-    f.linking = Some(Linking { name: "Shop".into(), ..Default::default() });
-    assert_eq!(press(Menu::Mine, &mut s, &f, "Ask Claude to make it"), [E::AskTask]);
-    assert_eq!(press(Menu::Mine, &mut s, &f, "Open the page"), [E::OpenTasks]);
-    let turn = s.fire_turn;
-    assert_eq!(s.act(A::Typed(Slot::Fire, "both".into()), &f), [E::Pasted("both".into())]);
-    assert!(!format!("{s:?}").contains("both"), "it is not kept here");
-    s.act(A::Left(Slot::Fire), &f);
-    assert!(s.fire_turn != turn && !has(Menu::Mine, &s, &f, "both"), "the box is empty again");
-    s.closed(Menu::Mine, &f);
-    assert!(has(Menu::Mine, &s, &f, "Setting up: Shop"), "still there after a look at Claude's page");
-    f.linking.as_mut().unwrap().has_url = true;
-    assert!(has(Menu::Mine, &s, &f, "Fire URL, got it") && has(Menu::Mine, &s, &f, "Token, waiting for you to copy it"));
-    assert_eq!(press(Menu::Mine, &mut s, &f, "Cancel"), [E::StopLinking, E::Redraw]);
-    f.linking = None;
-    f.linked = vec![Linked { project: "p1".into(), name: "Shop".into() }];
-    assert_eq!(press(Menu::Mine, &mut s, &f, "Send a test"), [E::TryLink("p1".into())]);
-    assert_eq!(press(Menu::Mine, &mut s, &f, "Remove"), [E::Redraw], "asks first");
-    assert_eq!(press(Menu::Mine, &mut s, &f, "Sure? Click again"), [E::Unlink("p1".into()), E::Redraw]);
-    s.closed(Menu::Mine, &f);
-    assert!(!has(Menu::Mine, &s, &f, "Projects") && has(Menu::Mine, &s, &f, "Send without typing (advanced)"));
-    f.caps.project = false;
-    assert!(!has(Menu::Mine, &s, &f, "Send without typing (advanced)"), "only where there are projects");
 }
 
 #[test]
@@ -282,10 +251,19 @@ fn progress_report() {
         assert_eq!(press(Menu::Report, &mut s, &f, name), [E::Save, E::Redraw]);
         assert!(s.choices.report == name && has(Menu::Report, &s, &f, what), "{name}");
     }
+    // The last one is the person's own prompt, and then only what goes with it shows.
+    let own = "Your prompt. While it is empty, Sorted is sent.";
+    assert!(has(Menu::Report, &s, &f, own) && !has(Menu::Report, &s, &f, "Tell only what's new") && !has(Menu::Report, &s, &f, "Add to the prompt"));
+    s.act(A::Typed(Slot::ReportOwn, "Mine".into()), &f);
+    press(Menu::Report, &mut s, &f, "Table");
+    assert!(s.choices.report_own == "Mine" && !has(Menu::Report, &s, &f, own) && has(Menu::Report, &s, &f, "Tell only what's new"));
+    for w in WAITS { assert_eq!(press(Menu::Report, &mut s, &f, w), [E::Save, E::Redraw]); assert_eq!(s.choices.wait_at, w); }
+    assert_eq!(press(Menu::Report, &mut s, &f, "Skip a turn when nothing happened"), [E::Save, E::Redraw]);
+    assert!(!s.choices.is_skipping);
     assert_eq!(press(Menu::Report, &mut s, &f, "Ask once now"), [E::Save, E::Report]);
     assert_eq!(press(Menu::Report, &mut s, &f, "Ask every 30 minutes"), [E::Save, E::StartAsking(1_800_000), E::Redraw]);
     s.act(A::Typed(Slot::Often, "2".into()), &f);
-    assert!(has(Menu::Report, &s, &f, "The shortest is 5 minutes") && has(Menu::Report, &s, &f, "Ask every 5 minutes"));
+    assert!(has(Menu::Report, &s, &f, "Ask every 2 minutes"));
     press(Menu::Report, &mut s, &f, "Hours");
     assert_eq!(press(Menu::Report, &mut s, &f, "Ask every 2 hours"), [E::Save, E::StartAsking(7_200_000), E::Redraw]);
     press(Menu::Report, &mut s, &f, "Days");
@@ -305,11 +283,10 @@ fn progress_report() {
     assert_eq!(press(Menu::Report, &mut s, &f, "Stop"), [E::StopAsking("x".into()), E::Redraw]);
     f.here = None;
     f.asks.clear();
-    assert!(has(Menu::Report, &s, &f, "Open a Code chat or a project first") && has(Menu::Report, &s, &f, "Ask every day") && words(Menu::Report, &s, &f).iter().any(|w| w.contains("Claude then keeps the schedule")), "it may be a project");
+    assert!(has(Menu::Report, &s, &f, "Open a Code chat or a project first") && has(Menu::Report, &s, &f, "Ask every day") && words(Menu::Report, &s, &f).iter().any(|w| w.contains("the overlay types one line each time")) && !has(Menu::Report, &s, &f, "Skip a turn when nothing happened"), "it may be a project");
     press(Menu::Report, &mut s, &f, "Minutes");
-    assert!(has(Menu::Report, &s, &f, "The shortest is 1 hour"));
-    assert_eq!(press(Menu::Report, &mut s, &f, "Ask every hour"), [E::Save, E::StartAsking(3_600_000), E::Redraw]);
-    f.asks = vec![Asks { chat: "p".into(), title: "Shop".into(), every: 7_200_000, is_in_project: true, ..Default::default() }];
+    assert_eq!(press(Menu::Report, &mut s, &f, "Ask every minute"), [E::Save, E::StartAsking(60_000), E::Redraw]);
+    f.asks = vec![Asks { chat: "p".into(), title: "Shop".into(), every: 7_200_000, is_by_claude: true, ..Default::default() }];
     assert!(has(Menu::Report, &s, &f, "every 2 hours, kept by Claude"));
     assert_eq!(press(Menu::Report, &mut s, &f, "Stop"), [E::StopAsking("p".into()), E::Redraw]);
     assert_eq!(press(Menu::Report, &mut s, &f, "Hide"), [E::HideAsking("p".into()), E::Redraw]);
@@ -451,6 +428,15 @@ fn choosing_parts() {
     assert!(s.choice.is_none() && has(Menu::Sync, &s, &f, "Sync now"));
     s.choice = Some(Choice { folder: here().folder, url: f.link.clone(), parts: vec![Part { is_new: true, ..part("CLAUDE.md", 0, &[], false) }] });
     assert!(has(Menu::Sync, &s, &f, "Sync what is on") && has(Menu::Sync, &s, &f, "It has something new since you last chose.") && has(Menu::Sync, &s, &f, "Instructions for Claude  New"));
+}
+
+#[test]
+fn an_own_button_takes_a_long_prompt() {
+    let (mut s, f) = (MenuState::default(), facts());
+    press(Menu::Mine, &mut s, &f, "Make an overlay button");
+    let tree = draw(Menu::Mine, &s, &f, &Theme::DARK);
+    let most = tree.all().into_iter().find_map(|e| match &e.kind { overlay_ui::Kind::Field(x) if x.id == Slot::OwnText.name().into() => Some(x.most), _ => None });
+    assert_eq!(most, Some(LONGEST_TEXT));
 }
 
 #[test]
@@ -601,7 +587,7 @@ fn an_address_typed_for_real() {
     let a = h.view.tree().unwrap().click("Connect").unwrap();
     assert_eq!(h.s.act(a, &h.f), [E::AddPc("MY-PC".into()), E::Redraw]);
     h.redraw();
-    assert!(!h.shown().contains(&"MY-PC".to_string()), "emptied, as in the C# version");
+    assert!(!h.shown().contains(&"MY-PC".to_string()), "emptied");
 }
 
 /// Several menus can be open at once, once they are dragged off their buttons.

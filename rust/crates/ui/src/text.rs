@@ -126,7 +126,7 @@ fn is_turned(c: char) -> bool { matches!(c as u32, 0x0590..=0x08FF | 0x200F | 0x
 /// Written without spaces: a line may end after any of them.
 fn is_free(c: char) -> bool { matches!(c as u32, 0x2E80..=0x9FFF | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFF00..=0xFF60 | 0x20000..=0x3FFFF) }
 
-/// How heavy letters are drawn: under 1 is heavier. Light ones on dark and dark ones on light differ, measured against the C# version's picture.
+/// How heavy letters are drawn: under 1 is heavier. Light ones on dark and dark ones on light differ.
 const LIGHT: f32 = 0.85;
 const DARK: f32 = 0.82;
 fn curve(to: f32) -> [u8; 256] { std::array::from_fn(|i| ((i as f32 / 255.0).powf(to) * 255.0).round() as u8) }
@@ -192,7 +192,6 @@ impl Text {
     }
 }
 
-/// One letter of all spans.
 struct Letter { span: u16, run: Rc<Run>, n: usize, from: usize }
 impl Letter {
     fn c(&self) -> &Cluster { &self.run.clusters[self.n] }

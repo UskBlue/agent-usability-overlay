@@ -1,14 +1,11 @@
-<!-- Version 29 -->
-**Please note: this version still has bugs.** We are working on fixing them, to make the interface properly usable again. If something goes wrong, tell us on the [issues page](https://github.com/UskBlue/agent-usability-overlay/issues). One we are looking into, not confirmed yet: after you stop a chat, one of your own buttons may say "Sent to Claude" while nothing arrives.
+<!-- Version 30 -->
+- **Claude and Antigravity each have their own overlay.** Both show at once, each on its own app. Your own buttons, shortcuts and order are shared. Chats, limits and maxes stay apart.
+- **Progress reports your way.** Write your own prompt, pick any time from 1 minute, and choose when a report waits for your limit. In a Claude project the overlay now keeps the time itself: it writes the line for you when that chat is on screen and its box is empty. A schedule that version 29 made can still be stopped in the menu.
+- **Long prompts on your own buttons**, up to 20,000 letters. In a Code chat, a long one goes along as a text file.
+- **"Sent to Claude" only when it was.** After you stopped a Code chat, one of your own buttons could say so while Claude Code had refused the words. Now they are copied for you to paste.
+- **Sending with a token is gone.** The overlay deletes the token it kept on your PC. If you had set this up, you can also delete the scheduled task "Overlay button: ..." in Claude.
 
-- **A to-do list in Progress.** Claude writes the list for a Code chat once, and after that only names what is done. **Ask what's done** checks it, and **Tell only what's new** makes a schedule ask just that. This uses less of your limit than whole reports.
-- **Reports on a schedule in Claude projects.** Start one from a project's main chat and Claude keeps the schedule itself, once an hour at most.
-- **Your buttons, your order.** Drag the buttons in the title bar to any place. **Icons only**, under the three dots, takes the names off them.
-- **GalleryWalk works in Claude projects.** You can comment on every idea and drag what you chose into the order it should be done in. **Send my picks** sends by itself.
-- **Smaller save points.** Older ones keep only what was different, so please don't delete single files in "Claude save points": older save points need the newer ones. Version 28 and older can't put those smaller ones back.
-- **Google Antigravity, the documented way.** Click **Connect Antigravity** in the Usage menu to see your chats and their tokens. For your limits you also need [Google's Antigravity CLI](https://antigravity.google/docs/cli/install), version 1.5.22 or newer, with you signed in to it once.
-
-**Do you have version 26, 27 or 28?** Press **Sync**. With Auto sync on, it comes by itself when you open Claude.
+**Do you have version 26, 27, 28 or 29?** Press **Sync**. With Auto sync on, it comes by itself when you open Claude.
 
 **Do you have version 25 or older?** Those can't get this one with Sync. Open the Start menu, type `cmd`, press Enter, and paste this line once. Your settings are kept, and after that Sync works:
 

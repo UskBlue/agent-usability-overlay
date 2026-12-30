@@ -27,7 +27,7 @@ pub fn shot(now: Ms) -> Snapshot {
 }
 pub fn lists() -> Lists { let mut l = Lists::default(); l.unfolded.insert("|Holiday".into()); l }
 
-/// Everything of this crate on one page, in the places the C# picture has it. `more`: the other menus, one after the other.
+/// Everything of this crate on one page. `more`: the other menus, one after the other.
 pub fn page(theme: &Theme, clock: &Clock, more: Vec<El<()>>) -> El<()> {
     let s = shot(clock.now);
     let apart = |mut e: El<()>| { if matches!(&e.kind, Kind::Box(s, _) if s.round[0] > 0.0) { e = e.margin(8.0, 0.0, 0.0, 0.0); } e };

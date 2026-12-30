@@ -1,7 +1,8 @@
 //! All that the overlay reaches outside of itself. Tests give their own.
+use crate::together::Together;
 use overlay_actions::{menu::Page, Paths};
 use overlay_model::{App, Provider, Trouble};
-use overlay_net::{fire::{Fired, Token}, Link, Pcs};
+use overlay_net::{Link, Pcs};
 use overlay_claude::walks::{Found, Walks};
 use overlay_titlebar::{chat::Asked, project::{Made, NewProject}, Look};
 use std::{path::{Path, PathBuf}, sync::{Arc, Mutex}};
@@ -17,23 +18,22 @@ pub type MakeProject = Arc<dyn Fn(u64, &NewProject) -> Made + Send + Sync>;
 pub type AskProject = Arc<dyn Fn(u64, &str, Option<&str>) -> (Asked, String) + Send + Sync>;
 /// The id of the project that this window shows, without doing anything there.
 pub type ProjectHere = Arc<dyn Fn(u64) -> Option<String> + Send + Sync>;
-/// Starts a scheduled task with these words, once.
-pub type Fire = Arc<dyn Fn(&str, &Token, &str) -> Fired + Send + Sync>;
-/// Encrypts and decrypts for this person on this PC only.
-#[derive(Clone, Copy)]
-pub struct Vault { pub seal: fn(&[u8]) -> Option<Vec<u8>>, pub open: fn(&[u8]) -> Option<Vec<u8>> }
 pub type StartWatch = Box<dyn FnOnce(Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)>>;
 
+/// For the overlay of one app.
 pub struct Outside {
-    /// The apps it can sit on, each with what reads its chats, in the order of the platform's targets. It begins with the first.
-    pub readers: Vec<(App, Box<dyn Provider>)>,
+    /// The app this overlay is for, and what reads its chats.
+    pub app: App,
+    pub reader: Box<dyn Provider>,
+    /// The same one for the overlays of all apps.
+    pub together: Together,
     pub paths: Paths,
     /// Puts the overlay's plugin in Antigravity, or takes it away. Only when the person asks for it.
     pub plugin: Arc<dyn Fn(bool) -> Result<(), Trouble> + Send + Sync>,
     /// Opens a link, or shows a file in its folder. False when that failed.
     pub open: Box<dyn Fn(&Page) -> bool>,
     pub title: Box<dyn Fn(u64) -> String>,
-    /// Whether the app's window, or one of the overlay's own, is in front.
+    /// Whether the app's window, or one of this overlay's own, is in front.
     pub is_in_front: Box<dyn Fn(Option<u64>) -> bool>,
     /// Whether Shift is held down, for marking text with a click.
     pub is_shift: Box<dyn Fn() -> bool>,
@@ -41,8 +41,6 @@ pub struct Outside {
     pub make_project: MakeProject,
     pub ask_project: AskProject,
     pub project_here: ProjectHere,
-    pub fire: Fire,
-    pub vault: Vault,
     pub download: Download,
     /// The text on GitHub that tells the newest version.
     pub published: Read<String>,
@@ -67,26 +65,24 @@ pub struct Outside {
 /// The file with the number of a version that did not work here.
 pub const BAD: &str = "bad-version.txt";
 
-/// The real things, for the overlay that runs.
-pub fn real(apps: &[App], paths: Paths) -> Outside {
+/// The real things, for the overlay of one app.
+pub fn real(app: App, paths: Paths, together: Together) -> Outside {
     use overlay_net::{get::system, repo::Repo, update};
     let folder = paths.data.clone();
     let (walks, home) = (Mutex::new(Walks::default()), paths.home.clone());
-    let reader = |app| -> Box<dyn Provider> { match app {
+    let reader: Box<dyn Provider> = match app {
         App::Claude => Box::new(overlay_claude::ClaudeReader::new(&paths.home, &paths.app_data, std::env::var_os("APPDATA").unwrap_or_default(), &folder)),
         // What it may read, and how: see docs/ANTIGRAVITY.md.
         App::Antigravity => Box::new(overlay_antigravity::AntigravityReader::new(overlay_antigravity::default_home(), folder.join(overlay_setup::files::NOTES), overlay_antigravity::usage::find).remember_in(folder.join("antigravity-limits.json"))),
-    } };
-    let readers = apps.iter().map(|app| (*app, reader(*app))).collect();
-    let pcs = apps.contains(&App::Claude).then(|| {
+    };
+    let pcs = (app == App::Claude).then(|| {
         let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "This PC".into());
         (Arc::new(Pcs::new(folder.join("pcs.json"), &name)), Link::new(overlay_net::Net::from_tailscale, Link::PORT, folder.join(overlay_setup::files::LINKING_OFF)))
     });
     let bad_version = std::fs::read_to_string(folder.join(BAD)).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
     let to = folder.clone();
     Outside {
-        readers, paths, plugin: Arc::new(|_| Err(Trouble::new(overlay_actions::DIDNT_WORK))), open: Box::new(open), title: Box::new(title), is_in_front: Box::new(is_in_front), is_shift: Box::new(is_shift), watch: Box::new(watch), make_project: Arc::new(make_project), ask_project: Arc::new(ask_project), project_here: Arc::new(project_here),
-        fire: Arc::new(|task, token, words| overlay_net::fire::fire(&system(), task, token, words)), vault: Vault { seal: overlay_net::vault::seal, open: overlay_net::vault::open },
+        app, reader, together, paths, plugin: Arc::new(|_| Err(Trouble::new(overlay_actions::DIDNT_WORK))), open: Box::new(open), title: Box::new(title), is_in_front: Box::new(is_in_front), is_shift: Box::new(is_shift), watch: Box::new(watch), make_project: Arc::new(make_project), ask_project: Arc::new(ask_project), project_here: Arc::new(project_here),
         download: Arc::new(|r| Repo { owner: r.owner.clone(), name: r.name.clone(), branch: r.branch.clone() }.download(&system())),
         published: Arc::new(|| update::read_published(&system())),
         update: Arc::new(move || update::run_if_newer(&to, &system())),
@@ -128,7 +124,7 @@ pub(crate) fn may_open(link: &str) -> bool { link.starts_with("https://claude.ai
 mod system {
     use super::*;
     use std::ptr::{null, null_mut};
-    use windows_sys::Win32::{Foundation::HWND, UI::{Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT}, Shell::ShellExecuteW, WindowsAndMessaging::*}};
+    use windows_sys::Win32::{Foundation::HWND, System::Threading::GetCurrentThreadId, UI::{Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT}, Shell::ShellExecuteW, WindowsAndMessaging::*}};
 
     fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
     /// Only links that `may_open` lets through, and only folders: a file is never opened itself.
@@ -154,9 +150,7 @@ mod system {
     pub fn is_in_front(window: Option<u64>) -> bool {
         unsafe {
             let front = GetForegroundWindow();
-            let mut pid = 0;
-            GetWindowThreadProcessId(front, &mut pid);
-            !front.is_null() && (window == Some(front as usize as u64) || pid == std::process::id())
+            !front.is_null() && (window == Some(front as usize as u64) || GetWindowThreadProcessId(front, null_mut()) == GetCurrentThreadId())
         }
     }
 }

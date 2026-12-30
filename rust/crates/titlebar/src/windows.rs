@@ -174,9 +174,23 @@ impl Buttons {
             (0..found.Length().ok()?).filter_map(|i| found.GetElement(i).ok()).find(is_right)
         })
     }
+    /// Makes the file, and drops it on what `on` gives.
+    fn drop_file(&self, name: &str, words: &str, on: impl Fn() -> Option<IUIAutomationElement>) -> bool {
+        let folder = Lent(std::env::temp_dir().join("overlay-new-project"));
+        let file = folder.0.join(name);
+        if std::fs::create_dir_all(&folder.0).and_then(|_| std::fs::write(&file, words)).is_err() { return false; }
+        self.lent.replace(Some(folder));
+        let shows = || unsafe {
+            let ask = self.reader.CreatePropertyConditionEx(UIA_NamePropertyId, &VARIANT::from(BSTR::from(name)), PropertyConditionFlags(PropertyConditionFlags_IgnoreCase.0 | PropertyConditionFlags_MatchSubstring.0))?;
+            self.window.FindFirst(TreeScope_Descendants, &ask)
+        };
+        let Some(at) = on().and_then(|e| unsafe { e.CurrentBoundingRectangle() }.ok()).map(|r| ((r.left + r.right) / 2, (r.top + r.bottom) / 2)) else { return false };
+        crate::drag::file(&file, self.id, at) && (0..100).any(|_| shows().is_ok() || { self.pause(20); false })
+    }
 }
 impl crate::chat::Chats for Buttons {
     fn boxes(&self) -> usize { self.all(UIA_EditControlTypeId).map_or(0, |all| all.iter().filter(|e| unsafe { e.CachedName() }.is_ok_and(|n| Part::Prompt.is_called(&n.to_string())) && self.is_own(e)).count()) }
+    fn add_file(&self, name: &str, words: &str) -> bool { self.drop_file(name, words, || self.find(Part::Prompt)) }
 }
 fn value(e: &IUIAutomationElement) -> Option<IUIAutomationValuePattern> { unsafe { e.GetCurrentPatternAs(UIA_ValuePatternId) }.ok() }
 fn invoke(e: &IUIAutomationElement) -> Option<IUIAutomationInvokePattern> { unsafe { e.GetCurrentPatternAs(UIA_InvokePatternId) }.ok() }
@@ -202,22 +216,10 @@ impl Hands for Buttons {
     fn write(&self, part: Part, words: &str) -> bool { self.find(part).and_then(|e| value(&e)).is_some_and(|p| unsafe { p.SetValue(&BSTR::from(words)) }.is_ok()) }
     fn words(&self, part: Part) -> Option<String> { self.find(part).and_then(|e| value(&e)).and_then(|p| unsafe { p.CurrentValue() }.ok()).map(|b| b.to_string()) }
     fn attach(&self, name: &str, words: &str) -> bool {
-        let folder = Lent(std::env::temp_dir().join("overlay-new-project"));
-        let file = folder.0.join(name);
-        if std::fs::create_dir_all(&folder.0).and_then(|_| std::fs::write(&file, words)).is_err() { return false; }
-        self.lent.replace(Some(folder));
-        let place = || unsafe {
-            let named = self.reader.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from("Add context")))?;
-            let on = self.window.FindFirst(TreeScope_Descendants, &named).or_else(|e| self.find(Part::Name).ok_or(e))?;
-            let r = on.CurrentBoundingRectangle()?;
-            Ok::<_, Error>(((r.left + r.right) / 2, (r.top + r.bottom) / 2))
-        };
-        let shows = || unsafe {
-            let ask = self.reader.CreatePropertyConditionEx(UIA_NamePropertyId, &VARIANT::from(BSTR::from(name)), PropertyConditionFlags(PropertyConditionFlags_IgnoreCase.0 | PropertyConditionFlags_MatchSubstring.0))?;
-            self.window.FindFirst(TreeScope_Descendants, &ask)
-        };
-        let Ok(at) = place() else { return false };
-        crate::drag::file(&file, self.id, at) && (0..100).any(|_| shows().is_ok() || { self.pause(20); false })
+        self.drop_file(name, words, || unsafe {
+            let named = self.reader.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from("Add context"))).ok()?;
+            self.window.FindFirst(TreeScope_Descendants, &named).ok().or_else(|| self.find(Part::Name))
+        })
     }
     fn pause(&self, ms: u64) { std::thread::sleep(std::time::Duration::from_millis(ms)); }
 }

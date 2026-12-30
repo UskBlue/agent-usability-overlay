@@ -39,7 +39,7 @@ pub fn clock(at: Ms) -> String {
 
 impl Caps {
     pub fn new(paths: &Paths, app: App) -> Caps {
-        let file = if app == App::Claude { paths.caps() } else { paths.data.join("antigravity-caps.json") };
+        let file = paths.clone().of(app).caps();
         let map = settings::read(&file).map_or(Value::Null, Value::Object);
         let all = items(&map, "caps").iter().map(|c| Cap { is_project: str(c, "what") == "project", id: str(c, "id").into(), name: str(c, "name").into(), max: num(c, "max") as u8, tokens: num(c, "tokens") as i64 }).filter(|c| !c.id.is_empty() && c.max <= 100 && c.tokens >= 0 && c.is_set()).collect();
         let told = stops_file(paths, app);

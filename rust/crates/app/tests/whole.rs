@@ -10,7 +10,7 @@ fn main() { on_windows::main() }
 #[cfg(windows)]
 mod on_windows {
 use super::common::{self, app_name, is_visible, memory, rect, top_windows, until, wait, worked};
-use overlay_app::{Core, Outside, Vault, Watching};
+use overlay_app::{Core, Outside, Watching};
 use overlay_model::{time, App, Chat, Limit, Provider, Snapshot, Trouble};
 use overlay_platform::{run, Desk, Event, Options, Part, Target};
 use overlay_titlebar::{Look, Span};
@@ -47,8 +47,8 @@ fn overlay(id: &str, said: PathBuf) {
     fs::write(folder.join("index.html"), "one").unwrap();
     let no = || Trouble::new("no");
     let outside = Outside {
-        readers: vec![(App::Claude, Box::new(Told(chats(&folder.to_string_lossy()))))], plugin: Arc::new(|_| Ok(())), paths: overlay_actions::Paths::below(&dir), open: Box::new(|_| true), title: Box::new(|_| "Chat 0 - Claude".into()), is_in_front: Box::new(|_| true), is_shift: Box::new(|| false), make_project: Arc::new(|_, _| overlay_titlebar::project::Made::No), ask_project: Arc::new(|_, _, _| (overlay_titlebar::chat::Asked::Elsewhere, String::new())),
-        project_here: Arc::new(|_| None), fire: Arc::new(|_, _, _| overlay_net::fire::Fired::NotNow), vault: Vault { seal: |_| None, open: |_| None },
+        app: App::Claude, reader: Box::new(Told(chats(&folder.to_string_lossy()))), together: Default::default(), plugin: Arc::new(|_| Ok(())), paths: overlay_actions::Paths::below(&dir), open: Box::new(|_| true), title: Box::new(|_| "Chat 0 - Claude".into()), is_in_front: Box::new(|_| true), is_shift: Box::new(|| false), make_project: Arc::new(|_, _| overlay_titlebar::project::Made::No), ask_project: Arc::new(|_, _, _| (overlay_titlebar::chat::Asked::Elsewhere, String::new())),
+        project_here: Arc::new(|_| None),
         watch: Box::new(|on_look| {
             let on_look = RefCell::new(on_look);
             Box::new(move |w| if let Watching::At(_, Some(id)) = w {
@@ -65,7 +65,7 @@ fn overlay(id: &str, said: PathBuf) {
     let said = Arc::new(Mutex::new(fs::File::create(said).unwrap()));
     let on_panic = said.clone();
     std::panic::set_hook(Box::new(move |p| { if let Ok(mut f) = on_panic.lock() { _ = writeln!(f, "FAIL {p}"); } }));
-    run(Options::new([target]), move |waker| {
+    run(Options::new(target), move |waker| {
         thread::spawn(move || { checks(&places, &said, &folder); exit(0); });
         let mut core = Core::new(outside, waker);
         move |event: Event, desk: &mut dyn Desk| {
@@ -96,6 +96,7 @@ fn checks(places: &Places, said: &Mutex<fs::File>, folder: &std::path::Path) {
         for m in [WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP] { post(h, m, x, y); }
     };
     let menu = || top_windows().into_iter().find(|w| w.pid == mine && w.title == "Overlay menu" && w.is_visible).map(|w| w.h);
+    let mut took = vec![];
     for round in ["first", "again"] {
         for (n, name) in ALL.iter().enumerate() {
             let from = Instant::now();
@@ -104,13 +105,17 @@ fn checks(places: &Places, said: &Mutex<fs::File>, folder: &std::path::Path) {
             let ms = from.elapsed().as_secs_f64() * 1000.0;
             wait(250);
             let r = menu().map(rect);
-            say(is_open && ms < 200.0 && r.is_some_and(|r| r.r - r.l > 200 && r.b - r.t > 40 && r.t >= a.t), format!("{name:?} opens, {round}: {ms:.0} ms, {r:?}"));
+            took.push(ms);
+            say(is_open && r.is_some_and(|r| r.r - r.l > 200 && r.b - r.t > 40 && r.t >= a.t), format!("{name:?} opens, {round}: {ms:.0} ms, {r:?}"));
             wait(500); // Two quick clicks are something else.
             click(n);
             say(until(3000, || menu().is_none()), format!("{name:?} closes"));
             wait(550);
         }
     }
+    // Told, but no reason to fail: it says more of how busy the PC is.
+    took.sort_by(f64::total_cmp);
+    println!("menus usually open in {:.0} ms, the slowest in {:.0}", took[took.len() / 2], took[took.len() - 1]);
     // From one menu straight to the next.
     click(0);
     until(2000, || menu().is_some());

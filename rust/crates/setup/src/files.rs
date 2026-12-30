@@ -22,7 +22,7 @@ pub const SETTINGS: [&str; 9] = ["choices.json", "caps.json", "sync.json", "pcs.
 /// The folder with a small note of each Antigravity chat, from the overlay's plugin there.
 pub const NOTES: &str = "antigravity-chats";
 /// What it keeps for Antigravity.
-pub const ANTIGRAVITY: [&str; 3] = ["antigravity-caps.json", "antigravity-stops.json", "antigravity-limits.json"];
+pub const ANTIGRAVITY: [&str; 7] = ["antigravity-caps.json", "antigravity-stops.json", "antigravity-limits.json", "antigravity-sync.json", "antigravity-walks.json", "antigravity-reports.json", "antigravity-todos.json"];
 /// What the C# version consists of.
 pub const PROGRAM: [&str; 10] = [EXE, "ClaudeUsage.exe.config", "app.manifest", "build.ps1", "ClaudeUsage.cs", "Buttons.cs", "Look.cs", "Extras.cs", "Update.cs", "Pcs.cs"];
 

@@ -1,4 +1,4 @@
-//! The checks of tests/GuardTest.cs and ExtraTests.cs that are about save points. All in a folder of their own.
+//! Save points. All in a folder of their own.
 use overlay_actions::{paths::{self, *}, Paths, SavePoint};
 use std::{collections::{BTreeMap, HashSet}, fs::{self, File}, io::{Read, Write}, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering}, thread, time::{Duration, Instant, SystemTime}};
 

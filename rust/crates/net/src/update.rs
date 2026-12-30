@@ -1,5 +1,5 @@
 //! Gets the newest version of these buttons from their own GitHub project, when the person presses Sync.
-//! The C# version builds itself on the PC. This one takes finished files: a signed list of them, the manifest, tells how big each is and its SHA-256.
+//! It takes finished files: a signed list of them, the manifest, tells how big each is and its SHA-256.
 use crate::{get::{get, GetError, Limits, Over, Transport}, repo::Repo};
 use overlay_model::Trouble;
 use serde::Deserialize;
