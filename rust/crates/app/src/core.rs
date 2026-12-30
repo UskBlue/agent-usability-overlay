@@ -930,7 +930,7 @@ impl Core {
     /// `then` gets the chat's id once the chat took the words, or the person has them to paste.
     fn send_own_then(&mut self, text: String, on: Says, desk: &mut dyn Desk, then: impl FnOnce(&mut Core, &str) + 'static) {
         if self.is_sending { return; }
-        let Some((id, can)) = self.here().map(|c| (c.id.clone(), c.can_take_own)) else {
+        let Some((id, can, folder)) = self.here().map(|c| (c.id.clone(), c.can_take_own, c.folder.clone())) else {
             // Only one line can be typed in a project's main chat; longer words are copied there.
             let is_own = matches!(on, Says::Own);
             if let (App::Claude, Some(window), true) = (self.side.app, self.window, is_own || !self.quiet.all().is_empty()) {
@@ -953,7 +953,9 @@ impl Core {
             return;
         };
         let copy = move |c: &mut Core, d: &mut dyn Desk, text: &str| { let words = if d.copy(text).is_ok() { "Copied, paste it in" } else { DIDNT_WORK }; c.say(on, words, true, d); };
-        if !can || self.courier.send(&id, &text, Kind::Own).is_err() { copy(self, desk, &text); then(self, &id); return; }
+        // Copied, it is the whole text: a paste has no limit.
+        let is_on_its_way = can && actions::long::fit(&self.paths, folder.as_deref(), &text).is_some_and(|words| self.courier.send(&id, &words, Kind::Own).is_ok());
+        if !is_on_its_way { copy(self, desk, &text); then(self, &id); return; }
         self.say(on, "Sending...", false, desk);
         self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| { if is_sent { c.say(on, "Sent to Claude", true, d); } else { copy(c, d, &text); } then(c, &id); }));
     }

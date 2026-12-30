@@ -996,6 +996,34 @@ fn own_button() {
 }
 
 #[test]
+fn a_long_own_button_goes_as_a_file() {
+    let mut r = rig();
+    let long = "Do this å\n".repeat(1000);
+    let request = r.core.paths.home.join(".claude/usage-button/request.json");
+    r.chats(|c| c.can_take_own = true);
+    r.read();
+    r.core.send_own("Short one".into(), Says::Own, &mut r.desk);
+    assert!(fs::read_to_string(&request).unwrap().contains("\"Short one\"") && !r.folder.join("overlay-prompts").exists(), "sent as it is");
+    for _ in 0..12 { r.tick(1000); }
+    r.core.send_own(long.clone(), Says::Own, &mut r.desk);
+    assert_eq!((r.core.says.own.as_str(), r.core.is_sending), ("Sending...", true));
+    let sent: serde_json::Value = serde_json::from_slice(&fs::read(&request).unwrap()).unwrap();
+    let file = sent["text"].as_str().unwrap().split('"').nth(1).unwrap().to_string();
+    assert!(sent["chat"] == "abc" && sent["kind"] == "own" && fs::read_to_string(file).unwrap() == long);
+    // Nobody takes it: the person gets the whole prompt to paste, not the line.
+    r.desk.copied.clear();
+    for _ in 0..12 { r.tick(1000); }
+    assert!(r.core.says.own == "Copied, paste it in" && r.desk.copied == long);
+    // Without a folder for the file it is copied at once.
+    r.tick(4000);
+    r.desk.copied.clear();
+    r.chats(|c| c.folder = None);
+    r.read();
+    r.core.send_own(long.clone(), Says::Own, &mut r.desk);
+    assert!(!r.core.is_sending && r.desk.copied == long);
+}
+
+#[test]
 fn without_a_chat_nothing_is_sent() {
     let mut r = rig();
     r.look("Something else");
