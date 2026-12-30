@@ -1,4 +1,4 @@
-//! JSON read as leniently as the C# version did: the last of two equal keys wins, and signs that are not valid text do not stop a line.
+//! JSON read leniently: the last of two equal keys wins, and signs that are not valid text do not stop a line.
 use serde::de::{self, IgnoredAny, MapAccess, Visitor};
 use serde_json::{value::RawValue, Deserializer, Value};
 use std::{borrow::Cow, fmt};
@@ -45,7 +45,6 @@ pub fn text(json: &str) -> Option<Cow<'_, str>> {
 }
 /// A string, or "" for no or another value.
 pub fn string(json: Option<&str>) -> Cow<'_, str> { json.and_then(text).unwrap_or_default() }
-/// A number, or 0.
 pub fn number(json: Option<&str>) -> f64 { json.filter(|j| j.starts_with(|c: char| c == '-' || c.is_ascii_digit())).and_then(|j| j.parse().ok()).unwrap_or(0.0) }
 pub fn is_true(json: Option<&str>) -> bool { json == Some("true") }
 
@@ -70,7 +69,7 @@ pub fn mend(json: &str) -> String {
     out
 }
 
-/// A whole file as JSON. An empty one is null, as in the C# version; None when it is broken, such as while it is being written.
+/// A whole file as JSON. An empty one is null; None when it is broken, such as while it is being written.
 pub fn whole(bytes: &[u8]) -> Option<Value> {
     let text = String::from_utf8_lossy(bytes);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
@@ -78,5 +77,5 @@ pub fn whole(bytes: &[u8]) -> Option<Value> {
     serde_json::from_str(text).or_else(|_| serde_json::from_str(&mend(text))).ok()
 }
 
-/// A number written without decimals when it has none, as .NET does.
+/// A number written without decimals when it has none.
 pub fn plain(n: f64) -> Value { if n.fract() == 0.0 && n.abs() < 9e15 { Value::from(n as i64) } else { Value::from(n) } }

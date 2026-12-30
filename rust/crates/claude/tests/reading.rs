@@ -1,4 +1,4 @@
-//! What the reader makes of made-up chats, in a new temporary folder for each test. From NumTest.cs and ProjectTest.cs.
+//! What the reader makes of made-up chats, in a new temporary folder for each test.
 use overlay_claude::{answer, ClaudeReader};
 use overlay_model::{time, Chat, FullAt, Project, Provider, Snapshot};
 use serde_json::{json, Value};
@@ -28,11 +28,9 @@ impl Play {
     }
     fn app(&self, app: &str, id: &str, row: Value) { let d = self.root.join("local").join(app).join("claude-code-sessions/a/b"); fs::create_dir_all(&d).unwrap(); fs::write(d.join(format!("local_{id}.json")), row.to_string()).unwrap(); }
 }
-/// Minutes from now.
 fn ms(minutes: f64) -> i64 { time::now() + (minutes * 60_000.0) as i64 }
 fn t(minutes: f64) -> String { time::text(ms(minutes)) }
 fn limits(at: f64, percent: f64, reset: f64) -> Value { json!({ "limitsAt": ms(at), "limits": [{ "kind": "five_hour", "percentUsed": percent, "resetsAt": t(reset) }] }) }
-/// A reply of n tokens.
 fn r(id: &str, min: f64, n: i64) -> String { format!("{{\"type\":\"assistant\",\"message\":{{\"id\":\"{id}\",\"content\":[],\"usage\":{{\"input_tokens\":1,\"cache_read_input_tokens\":{},\"output_tokens\":1}}}},\"uuid\":\"u\",\"timestamp\":\"{}\"}}\n", n - 2, t(min)) }
 fn u(min: f64, extra: &str, text: &str) -> String { format!("{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":\"{text}\"}}{extra},\"uuid\":\"u\",\"timestamp\":\"{}\"}}\n", t(min)) }
 fn find<'a>(s: &'a Snapshot, id: &str) -> Option<&'a Chat> { s.chats.iter().find(|c| c.id == id) }
@@ -269,7 +267,7 @@ fn odd_rows() {
     assert_eq!((total(&s, "x"), s.chats[0].title.as_str()), (5, "half \u{fffd} \u{fffd}"));
 }
 
-/// A line of over 32 MB is passed over, once. The C# version then went through the whole file again on each read.
+/// A line of over 32 MB is passed over, once.
 #[test]
 fn a_line_that_is_far_too_long() {
     let p = Play::new();

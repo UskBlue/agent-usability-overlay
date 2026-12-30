@@ -1,4 +1,4 @@
-//! What the C# tests check about these menus, and what each menu says and does.
+//! What each menu says and does.
 use crate::{Effect as E, MenuAction as A, *};
 use overlay_model::{time, App};
 use overlay_ui::{El, Theme};
@@ -601,7 +601,7 @@ fn an_address_typed_for_real() {
     let a = h.view.tree().unwrap().click("Connect").unwrap();
     assert_eq!(h.s.act(a, &h.f), [E::AddPc("MY-PC".into()), E::Redraw]);
     h.redraw();
-    assert!(!h.shown().contains(&"MY-PC".to_string()), "emptied, as in the C# version");
+    assert!(!h.shown().contains(&"MY-PC".to_string()), "emptied");
 }
 
 /// Several menus can be open at once, once they are dragged off their buttons.

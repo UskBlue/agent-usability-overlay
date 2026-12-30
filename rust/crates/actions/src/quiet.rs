@@ -17,7 +17,6 @@ pub fn setup() -> String {
 }
 /// Where the person makes the token.
 pub const PAGE: &str = "https://claude.ai/code/routines";
-/// What the button for trying it sends.
 pub const TRY: &str = "Test of my overlay's quiet sending. Just answer: it works.";
 
 #[derive(Clone, PartialEq, Eq)]

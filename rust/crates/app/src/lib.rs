@@ -1,4 +1,4 @@
-//! Puts the parts of the overlay together: what a click, a key, a new reading or a timer leads to. From `Bar` and `Program` in C#.
+//! Puts the parts of the overlay together: what a click, a key, a new reading or a timer leads to.
 mod core;
 mod outside;
 mod sheet;

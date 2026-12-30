@@ -1,4 +1,4 @@
-//! The Sync checks of tests/ExtraTests.cs, and the one of MineTest.cs.
+//! Links, words and the file of Sync.
 mod common;
 use common::*;
 use std::fs;

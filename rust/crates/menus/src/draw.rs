@@ -1,4 +1,4 @@
-//! The menus themselves. Words and sizes are those of the C# version.
+//! The menus themselves.
 use crate::{act::MenuAction as A, act::*, state::*};
 use overlay_model::time;
 use overlay_ui::{boxed, check, chip, clickable, column, ends, field, go, icon, key_box, line, line_box, menu, number_chip, pick, ring, room, row, scroll, sign, small, strong, switch, tab, text, text_box, topped, wrap, wrapped, Align, Color, El, Icon, Id, Keyed, KeyTold, Skin, Theme, Told, BLUE, GREEN, PICKED, RED};
@@ -487,7 +487,7 @@ fn mine(state: &MenuState, facts: &Facts, theme: &Theme) -> E {
         }
     }
     if c.own.len() < MOST_OWN { all.push(go("Make an overlay button", A::MakeOwn)); }
-    all.push(centered(facts.here.as_ref().map_or(format!("Open {} to use them", facts.a_chat()), |h| format!("Sends to: {}", h.title)), theme));
+    all.push(centered(facts.here.as_ref().map_or(if facts.caps.project { "Sends to the project on screen".into() } else { format!("Open {} to use them", facts.a_chat()) }, |h| format!("Sends to: {}", h.title)), theme));
     if facts.caps.project { all.push(row(vec![small("Send without typing (advanced)", theme.dim, A::QuietTab)]).margin(-7.0, 6.0, -7.0, 0.0)); }
     menu(column(all), 340.0, theme)
 }

@@ -188,7 +188,7 @@ impl Bar {
             }
             Item::Own => {
                 for (i, (name, glyph)) in self.own.iter().take(2).enumerate() {
-                    add(if i > 0 { 8.0 } else { 0.0 }, whole(sign(glyph, t, 14.0), &words(if glyph.is_empty() { name } else { "" }, name), theme, false), ("bar own", i).into(), here.map_or(name.clone(), |c| format!("{name}. Sends to: {}", c.title)), BarAction::PressOwn(i));
+                    add(if i > 0 { 8.0 } else { 0.0 }, whole(sign(glyph, t, 14.0), &words(if glyph.is_empty() { name } else { "" }, name), theme, false), ("bar own", i).into(), match here { Some(c) => format!("{name}. Sends to: {}", c.title), None if self.shot.app == App::Claude => format!("{name}. Sends to the project on screen"), None => name.clone() }, BarAction::PressOwn(i));
                 }
                 add(if self.own.is_empty() { 0.0 } else { 8.0 }, whole(icon(Icon::Plus, t), &words(&self.says.own, ""), theme, is(Menu::Mine)), anchor(Menu::Mine), if is(Menu::Mine) { String::new() } else { "My overlay buttons and keys".into() }, BarAction::Turn(Menu::Mine));
             }

@@ -560,21 +560,42 @@ fn a_linked_project_gets_words_quietly() {
     let (quiet, line, words) = done(&mut r);
     assert!((quiet, line) == (1, 0) && words.starts_with("GalleryWalk, 50 ideas") && r.desk.is_watching, "its picks are waited for");
 
-    // The person's own buttons, with their lines as they are; and never typed.
+    // The person's own buttons, with their lines as they are.
     r.core.send_own("one\ntwo".into(), Says::Own, &mut r.desk);
     assert_eq!(done(&mut r), (1, 0, "one\ntwo".into()));
     r.quietly.lock().unwrap().0 = Fired::NotNow;
     r.core.send_own("one\ntwo".into(), Says::Own, &mut r.desk);
     r.until("the answer", |r| !r.core.is_sending);
-    assert_eq!(r.core.says.own, "Didn't go, try again");
+    assert_eq!((r.core.says.own.as_str(), r.desk.copied.as_str()), ("Copied, paste it in", "one\ntwo"));
     assert_eq!(done(&mut r).1, 0);
+}
 
-    // Another project, that was not linked.
-    *r.project.lock().unwrap() = Some("p2".into());
-    r.core.send_own("x".into(), Says::Own, &mut r.desk);
-    r.until("the answer", |r| !r.core.is_sending);
-    assert_eq!(r.core.says.own, "Open a Code chat first");
-    assert_eq!(done(&mut r).0, 0);
+#[test]
+fn an_own_button_in_a_project() {
+    use overlay_titlebar::chat::Asked;
+    let mut r = rig();
+    r.look("My project");
+    let press = |r: &mut Rig, text: &str, end| {
+        r.asked.lock().unwrap().0 = end;
+        r.desk.copied.clear();
+        r.core.send_own(text.into(), Says::Own, &mut r.desk);
+        r.until("the answer", |r| !r.core.is_sending);
+        let all = (r.core.says.own.clone(), std::mem::take(&mut r.asked.lock().unwrap().1), r.desk.copied.clone());
+        r.tick(5000);
+        all
+    };
+    let is = |got: (String, Vec<(u64, String)>, String), says: &str, typed: &[&str], copied: &str| {
+        assert_eq!((got.0.as_str(), got.1.iter().map(|a| a.1.as_str()).collect::<Vec<_>>(), got.2.as_str()), (says, typed.to_vec(), copied));
+    };
+    is(press(&mut r, "Run the tests\n", Asked::Sent), "Sent to Claude", &["Run the tests"], "");
+    is(press(&mut r, "x", Asked::Draft), "Chat box isn't empty", &["x"], "");
+    is(press(&mut r, "x", Asked::No), "Copied, paste it in", &["x"], "x");
+    let long = "x".repeat(8001);
+    for text in ["one\ntwo", long.as_str()] { is(press(&mut r, text, Asked::Sent), "Copied, paste it in", &[], text); }
+    // No project on screen.
+    *r.project.lock().unwrap() = None;
+    is(press(&mut r, "x", Asked::Elsewhere), "Open a chat or a project", &["x"], "");
+    is(press(&mut r, "one\ntwo", Asked::Elsewhere), "Open a chat or a project", &[], "");
 }
 
 #[test]
@@ -1283,10 +1304,9 @@ fn never_to_the_chat_before() {
     // Another chat was opened, and the title bar was not looked at since.
     *r.title.borrow_mut() = "Game - Claude".into();
     r.asked.lock().unwrap().0 = overlay_titlebar::chat::Asked::Elsewhere;
-    for n in [1, 2, 6, 0] { r.tell(Event::Shortcut(n)); }
-    r.until("the walk", |r| !r.core.is_sending);
+    for n in [1, 2, 6, 0] { r.tell(Event::Shortcut(n)); r.until("the answer", |r| !r.core.is_sending); }
     let s = &r.core.says;
-    assert_eq!([&s.walk, &s.new, &s.save, &s.own], ["Open a chat or a project", "Open a Code chat first", "Open a Code chat first", "Open a Code chat first"]);
+    assert_eq!([&s.walk, &s.new, &s.save, &s.own], ["Open a chat or a project", "Open a Code chat first", "Open a Code chat first", "Open a chat or a project"]);
     assert!(!r.core.is_sending && r.opened.borrow().is_empty());
     r.look("Holiday plan");
     assert!(r.core.here().is_some());

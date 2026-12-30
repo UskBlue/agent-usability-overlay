@@ -1,4 +1,4 @@
-// tests/PcsTest.cs, on 127.0.0.1 only.
+// On 127.0.0.1 only.
 use super::*;
 use crate::{menu::Menu, testing::*};
 use std::{fs, net::TcpListener, sync::atomic::{AtomicU32, Ordering::SeqCst}};
@@ -233,7 +233,6 @@ fn bad_luck() {
     assert!(says(lap.add("0.0.0.0")).starts_with("Couldn't reach it"), "an address nobody can have says so");
     lap.remove(lap.all().last().unwrap().id());
 
-    // The listener breaks by itself.
     home.0.listener.lock().unwrap().as_ref().unwrap().break_it();
     assert!(until(2.0, || is_closed(pa)));
     home.turn();

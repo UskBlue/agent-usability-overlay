@@ -54,7 +54,7 @@ pub struct Tally {
 
 /// Two spellings of one path: Windows does not tell capitals from small letters.
 pub fn same_path(path: &str) -> String { if cfg!(windows) { fold(path) } else { path.into() } }
-/// Letter by letter to capitals, as .NET compares.
+/// Letter by letter to capitals, to compare.
 pub fn fold(s: &str) -> String {
     if s.is_ascii() { return s.to_ascii_uppercase(); }
     s.chars().map(|c| { let mut up = c.to_uppercase(); match (up.next(), up.next()) { (Some(u), None) => u, _ => c } }).collect()
@@ -157,7 +157,7 @@ impl Tally {
             return is_found;
         }
         if let Some(r) = row(&line) { self.count_row(kind, r); return true; }
-        // Broken, or it has bare control characters, which the C# version let pass.
+        // Broken, or it has bare control characters.
         let mended = mend(&line);
         if mended != line { if let Some(r) = row(&mended) { self.count_row(kind, r); return true; } }
         false
@@ -284,7 +284,7 @@ mod tests {
         format!("{} {} {:?} {:?} {}\n{:?}\n{:?}", t.title, t.own_title, t.folder, t.project, t.asked_at, t.replies.iter().map(|r| (r.id, r.at, r.tokens, r.cost.to_bits())).collect::<Vec<_>>(), t.files)
     }
 
-    /// From RamTest.cs: a chat with very long lines is counted as if every line was looked at in full.
+    /// A chat with very long lines is counted as if every line was looked at in full.
     #[test]
     fn long_lines() {
         let at = "\"cwd\":\"C:\\\\Shop\",\"timestamp\":\"2026-12-01T10:00:00Z\"";
@@ -327,7 +327,7 @@ mod tests {
         assert_eq!(t.said, [(at(1), Said::List(vec![(1, "A \"door\"".into(), false), (2, "B".into(), true)])), (at(5), Said::Done(vec![1]))]);
     }
 
-    /// A line's kind from its bytes is what it is from its text, by the C# version's own rule.
+    /// A line's kind from its bytes is what it is from its text.
     #[test]
     fn kinds() {
         const PARTS: [&str; 12] = ["\"type\":\"assistant\"", "\"usage\"", "\"type\":\"user\"", "\"type\":\"tool_result\"", "\"toolUseResult\":{", "\"structuredPatch\"", "{\"type\":\"custom-title\"", "{\"type\":\"ai-title\"", "\"systemPrompt\":[", "\"type\":\"", "\u{e5}\"", "{"];

@@ -931,14 +931,19 @@ impl Core {
     fn send_own_then(&mut self, text: String, on: Says, desk: &mut dyn Desk, then: impl FnOnce(&mut Core, &str) + 'static) {
         if self.is_sending { return; }
         let Some((id, can)) = self.here().map(|c| (c.id.clone(), c.can_take_own)) else {
-            // A project that was linked takes them quietly. They are never typed there, as they can be long.
-            if let (App::Claude, Some(window), false) = (self.side.app, self.window, self.quiet.all().is_empty()) {
+            // Only one line can be typed in a project's main chat; longer words are copied there.
+            let is_own = matches!(on, Says::Own);
+            if let (App::Claude, Some(window), true) = (self.side.app, self.window, is_own || !self.quiet.all().is_empty()) {
                 self.is_sending = true;
                 self.say(on, "Sending...", false, desk);
-                let road = self.road();
-                self.work(move || Ok(road.send(Some(window), &text, None, None)), move |c, d, done| match done {
+                let (road, line) = (self.road(), Some(text.trim()).filter(|t| is_own && !t.contains('\n') && t.len() <= MOST_LINE).map(String::from));
+                self.work(move || Ok((road.send(Some(window), &text, line.as_deref(), None), text)), move |c, d, done| match done {
                     Err(_) => { c.is_sending = false; c.say(on, DIDNT_WORK, true, d); }
-                    Ok(r) => { let nowhere = if c.quiet.of(&r.project).is_some() { "Didn't go, try again" } else { c.no_chat() }; c.end_reach(on, &r, "", nowhere, d); }
+                    Ok((mut r, text)) => {
+                        if is_own && r.way == Way::None && !r.project.is_empty() { r.way = Way::Typed(Asked::No); }
+                        let nowhere = if is_own { NO_CHAT_OR_PROJECT } else { c.no_chat() };
+                        c.end_reach(on, &r, &text, nowhere, d);
+                    }
                 });
                 return;
             }
@@ -984,7 +989,7 @@ impl Core {
         let here = self.here().cloned();
         // The main chat of a project is not one of the chats that are read here.
         if let (None, App::Claude, Some(window)) = (&here, self.side.app, self.window) { return self.walk_in_project(window, desk); }
-        // The page goes in the project's folder. Without it Claude makes one itself, as it always did.
+        // The page goes in the project's folder. Without it Claude makes one itself.
         let code = net::Pcs::new_code();
         let ready = here.as_ref().and_then(|c| c.folder.as_deref()).filter(|f| self.paths.check(f).is_ok()).and_then(|f| gallery::prepare(f, &self.choices, &code).ok());
         let text = ready.as_ref().map_or_else(|| ask::walk(&self.choices), |r| gallery::walk(&self.choices, r));

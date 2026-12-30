@@ -31,7 +31,7 @@ pub(crate) fn clean_at(list: &Value, now: Ms) -> Value {
     json!({ "pc": str(list, "pc"), "at": num(list, "at"), "chats": chats, "counts": cut(str(list, "counts"), 10), "limitsAt": if is_known { limits_at } else { 0.0 }, "limits": limits })
 }
 
-/// The start of a text, counted as .NET does.
+/// The start of a text, counted in UTF-16.
 pub(crate) fn cut(s: &str, most: usize) -> &str {
     let mut n = 0;
     for (at, c) in s.char_indices() { n += c.len_utf16(); if n > most { return &s[..at]; } }
