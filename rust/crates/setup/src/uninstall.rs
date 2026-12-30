@@ -29,7 +29,7 @@ pub fn uninstall(s: &dyn System) -> bool {
         let name = e.file_name().to_string_lossy().into_owned();
         if name.starts_with("usage-button-feed_") && name.ends_with(".json") { is_gone &= s.delete(&e.path()).is_ok(); }
     }
-    // The encrypted tokens for sending quietly.
+    // The encrypted tokens that version 29 could keep.
     let quiet = places.local.join("Agent Usability Overlay");
     for name in ["quiet.json", "quiet.json.new", "antigravity-quiet.json", "antigravity-quiet.json.new"] { is_gone &= s.delete(&quiet.join(name)).is_ok(); }
     for folder in [&quiet, &app, &target, &asked, &places.antigravity_plugin()] { let _ = s.delete_empty(folder); }

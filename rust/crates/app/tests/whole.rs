@@ -10,7 +10,7 @@ fn main() { on_windows::main() }
 #[cfg(windows)]
 mod on_windows {
 use super::common::{self, app_name, is_visible, memory, rect, top_windows, until, wait, worked};
-use overlay_app::{Core, Outside, Vault, Watching};
+use overlay_app::{Core, Outside, Watching};
 use overlay_model::{time, App, Chat, Limit, Provider, Snapshot, Trouble};
 use overlay_platform::{run, Desk, Event, Options, Part, Target};
 use overlay_titlebar::{Look, Span};
@@ -48,7 +48,7 @@ fn overlay(id: &str, said: PathBuf) {
     let no = || Trouble::new("no");
     let outside = Outside {
         app: App::Claude, reader: Box::new(Told(chats(&folder.to_string_lossy()))), together: Default::default(), plugin: Arc::new(|_| Ok(())), paths: overlay_actions::Paths::below(&dir), open: Box::new(|_| true), title: Box::new(|_| "Chat 0 - Claude".into()), is_in_front: Box::new(|_| true), is_shift: Box::new(|| false), make_project: Arc::new(|_, _| overlay_titlebar::project::Made::No), ask_project: Arc::new(|_, _, _| (overlay_titlebar::chat::Asked::Elsewhere, String::new())),
-        project_here: Arc::new(|_| None), fire: Arc::new(|_, _, _| overlay_net::fire::Fired::NotNow), vault: Vault { seal: |_| None, open: |_| None },
+        project_here: Arc::new(|_| None),
         watch: Box::new(|on_look| {
             let on_look = RefCell::new(on_look);
             Box::new(move |w| if let Watching::At(_, Some(id)) = w {

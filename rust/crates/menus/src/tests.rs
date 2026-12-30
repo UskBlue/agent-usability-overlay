@@ -42,37 +42,6 @@ fn my_pcs_makes_a_code_and_asks_before_replacing_it() {
 }
 
 #[test]
-fn sending_quietly() {
-    let (mut s, mut f) = (MenuState::default(), facts());
-    assert!(!has(Menu::Mine, &s, &f, "Projects"), "out of sight until it is asked for");
-    press(Menu::Mine, &mut s, &f, "Send without typing (advanced)");
-    assert!(has(Menu::Mine, &s, &f, "Projects"));
-    assert_eq!(press(Menu::Mine, &mut s, &f, "Set up the project on screen"), [E::LinkProject]);
-    f.linking = Some(Linking { name: "Shop".into(), ..Default::default() });
-    assert_eq!(press(Menu::Mine, &mut s, &f, "Ask Claude to make it"), [E::AskTask]);
-    assert_eq!(press(Menu::Mine, &mut s, &f, "Open the page"), [E::OpenTasks]);
-    let turn = s.fire_turn;
-    assert_eq!(s.act(A::Typed(Slot::Fire, "both".into()), &f), [E::Pasted("both".into())]);
-    assert!(!format!("{s:?}").contains("both"), "it is not kept here");
-    s.act(A::Left(Slot::Fire), &f);
-    assert!(s.fire_turn != turn && !has(Menu::Mine, &s, &f, "both"), "the box is empty again");
-    s.closed(Menu::Mine, &f);
-    assert!(has(Menu::Mine, &s, &f, "Setting up: Shop"), "still there after a look at Claude's page");
-    f.linking.as_mut().unwrap().has_url = true;
-    assert!(has(Menu::Mine, &s, &f, "Fire URL, got it") && has(Menu::Mine, &s, &f, "Token, waiting for you to copy it"));
-    assert_eq!(press(Menu::Mine, &mut s, &f, "Cancel"), [E::StopLinking, E::Redraw]);
-    f.linking = None;
-    f.linked = vec![Linked { project: "p1".into(), name: "Shop".into() }];
-    assert_eq!(press(Menu::Mine, &mut s, &f, "Send a test"), [E::TryLink("p1".into())]);
-    assert_eq!(press(Menu::Mine, &mut s, &f, "Remove"), [E::Redraw], "asks first");
-    assert_eq!(press(Menu::Mine, &mut s, &f, "Sure? Click again"), [E::Unlink("p1".into()), E::Redraw]);
-    s.closed(Menu::Mine, &f);
-    assert!(!has(Menu::Mine, &s, &f, "Projects") && has(Menu::Mine, &s, &f, "Send without typing (advanced)"));
-    f.caps.project = false;
-    assert!(!has(Menu::Mine, &s, &f, "Send without typing (advanced)"), "only where there are projects");
-}
-
-#[test]
 fn my_pcs_lists_the_others() {
     let (mut s, mut f) = (MenuState { is_on_pcs: true, ..Default::default() }, facts());
     f.pcs = Pcs { name: "MY-LAPTOP".into(), here: "192.168.1.20".into(), all: vec![Pc { id: 7, address: "10.0.0.2".into(), name: "HOME".into(), is_near: true }, Pc { id: 8, address: "10.0.0.3".into(), ..Default::default() }], is_tailscale_on: true, found: vec!["A".into(), "B".into()], ..Default::default() };

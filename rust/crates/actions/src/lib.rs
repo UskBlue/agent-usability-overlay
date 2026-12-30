@@ -13,7 +13,6 @@ pub mod menu;
 pub mod newer;
 pub mod paths;
 pub mod picks;
-pub mod quiet;
 pub mod reports;
 pub mod savepoint;
 pub mod settings;

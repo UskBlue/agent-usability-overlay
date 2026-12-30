@@ -1,10 +1,10 @@
 //! What the overlay does. Everything here runs on one thread; slow work goes to others, which send back what to do next.
 use crate::{outside::*, sheet::*, talk::{self, Talk}, together::Together};
-use overlay_actions::{self as actions, ask, courier::{Kind, Wait}, gallery, keys::Action, menu::Page, picks::{self, Got, Walks}, quiet::{self, Kept, Quiet}, reports::{self, Schedule, Schedules, Waits, Wish}, todo, SavePoint, DIDNT_WORK};
+use overlay_actions::{self as actions, ask, courier::{Kind, Wait}, gallery, keys::Action, menu::Page, picks::{self, Got, Walks}, reports::{self, Schedule, Schedules, Waits, Wish}, todo, SavePoint, DIDNT_WORK};
 use overlay_claude::walks::{Ask, Found};
 use overlay_menus::{self as menus, Effect, Facts, MenuState};
 use overlay_model::{time::{self, Ms}, App, Chat, Provider, Snapshot, Trouble};
-use overlay_net::{self as net, fire::{self, Fired, Token}};
+use overlay_net as net;
 use overlay_platform::{self as platform, Anchor, By, Desk, Edge, Event, MenuId, Mouse, Part, Pixels, Place, Shape, Size, Taken, TimerId, Waker};
 use overlay_setup::life::{Doing, Restart};
 use overlay_sync::{self as sync, GitSync};
@@ -30,7 +30,7 @@ const MOST_FAILS: u32 = 3;
 const WAITS_FOR: [&str; 3] = ["Open the project's chat", "Empty the chat box", "Close the other chat"];
 const PASTE: &str = "Paste your picks";
 #[derive(Clone, Copy)]
-struct Tries { turn: u32, left: u32, fails: u32, /** Sent quietly already, which did not go: from here on they are only typed. */ is_quiet_over: bool }
+struct Tries { turn: u32, left: u32, fails: u32 }
 
 /// The buttons that say how it goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,37 +53,6 @@ const TWO_CLICKS: u32 = 500;
 const NO_CHAT_OR_PROJECT: &str = "Open a chat or a project";
 /// So many letters are written in the box of a project's chat at most.
 const MOST_LINE: usize = 8000;
-
-/// A project that is being linked, for sending to it without typing. What was copied for it stays here until both are there.
-struct Setup { project: String, name: String, task: Option<String>, token: Option<Token>, is_asked: bool, at: Ms }
-/// What is copied is looked at for no longer than this.
-const SETUP_FOR: Ms = 30 * time::MINUTE;
-
-/// How words got to a project.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Way { /** Through its scheduled task. */ Quiet, /** The same, but no answer came: they may be there. */ Unsure, /** Typed in its chat, or not. */ Typed(Asked), /** Nothing was linked, and typing was not wanted. */ None }
-struct Reached { way: Way, /** Its id, or "". */ project: String, /** Claude no longer takes the token. */ is_refused: bool }
-/// The ways to a project's main chat, for a thread of its own: quietly when it was linked, else by typing.
-struct Road { links: Vec<quiet::Link>, vault: Vault, fire: Fire, ask: AskProject, here: ProjectHere }
-impl Road {
-    /// `whole` goes quietly, `line` is typed. With `only`, it goes to that project, also when it is not on screen. Words that may have arrived are not sent again another way.
-    fn send(&self, window: Option<u64>, whole: &str, line: Option<&str>, only: Option<&str>) -> Reached {
-        let project = only.map(String::from).or_else(|| window.and_then(|w| (self.here)(w)));
-        let mut is_refused = false;
-        if let Some(l) = project.as_ref().and_then(|p| self.links.iter().find(|l| l.project == *p)) {
-            match (self.vault.open)(&l.sealed).and_then(|b| Token::from_bare(&b)).map_or(Fired::Refused, |t| (self.fire)(&l.task, &t, whole)) {
-                Fired::Sent => return Reached { way: Way::Quiet, project: l.project.clone(), is_refused },
-                Fired::Unsure => return Reached { way: Way::Unsure, project: l.project.clone(), is_refused },
-                Fired::Refused => is_refused = true,
-                Fired::NotNow => {}
-            }
-        }
-        let (Some(line), Some(window)) = (line, window) else { return Reached { way: Way::None, project: project.unwrap_or_default(), is_refused } };
-        // Not to another project, should the person have gone there meanwhile.
-        let (asked, id) = (self.ask)(window, line, project.as_deref());
-        Reached { way: Way::Typed(asked), project: id, is_refused }
-    }
-}
 
 /// All that is read of the overlay's app.
 struct Side {
@@ -136,7 +105,7 @@ pub struct Core {
     choices: actions::Choices, state: MenuState, sync: Arc<GitSync>,
     /** What earlier walks took, and for which chat and when that was read. */ walked: Found, walked_for: (Option<PathBuf>, Ms), read_walked: Arc<dyn Fn(Option<PathBuf>) -> Found + Send + Sync>,
     walks: Walks, /** Picks that no chat took yet: the walk they are from, and the words. */ waiting: Option<(picks::Walk, String)>, /** Goes up with each press, so that only the last one is still tried. */ picks_turn: u32, schedules: Schedules, todos: todo::Lists,
-    says: ui::Says, turns: [u32; 7], is_sending: bool, is_quitting: bool, is_alone: bool, make_project: MakeProject, ask_project: AskProject, project_here: ProjectHere, fire: Fire, vault: Vault, quiet: Quiet, setup: Option<Setup>, is_replaced: bool, has_new: bool, wants_pcs: bool,
+    says: ui::Says, turns: [u32; 7], is_sending: bool, is_quitting: bool, is_alone: bool, make_project: MakeProject, ask_project: AskProject, project_here: ProjectHere, is_replaced: bool, has_new: bool, wants_pcs: bool,
 
     text: Text, theme: Theme, scale: f32, strips: [Strip; 3], is_bar_old: bool, /** A button that is held, and maybe dragged. */ carry: Option<Carry>,
     torn: Vec<Sheet>, /** Where a menu is held to drag it. */ grab: Option<(MenuId, i32, i32)>,
@@ -162,7 +131,8 @@ impl Core {
         let looked = post.clone();
         let watch = (o.watch)(Box::new(move |look| looked.send(|c, d| c.looked(look, d))));
         let paths = Arc::new(o.paths.of(o.app));
-        let (choices, quiet) = (actions::Choices::new(&paths.choices()), Quiet::new(&paths));
+        let choices = actions::Choices::new(&paths.choices());
+        paths.forget_tokens();
         let mut big = paths.system.clone();
         big.push(paths.home.clone());
         let sync = Arc::new(GitSync::new(paths.sync(), sync::Places { big, saves: paths.saves.clone() }));
@@ -173,7 +143,7 @@ impl Core {
             can_update: o.can_update, bad_version: o.bad_version, hand_over: o.hand_over, stands: o.stands, pcs: o.pcs, is_updated: o.is_updated, tries: o.tries,
             window: None,
             state: MenuState { choices: to_menus(&choices), ..Default::default() }, choices, sync, paths,
-            says: ui::Says::default(), turns: [0; 7], is_sending: false, is_quitting: false, is_alone: false, make_project: o.make_project, ask_project: o.ask_project, project_here: o.project_here, fire: o.fire, vault: o.vault, quiet, setup: None, is_replaced: false, has_new: false, wants_pcs: false,
+            says: ui::Says::default(), turns: [0; 7], is_sending: false, is_quitting: false, is_alone: false, make_project: o.make_project, ask_project: o.ask_project, project_here: o.project_here, is_replaced: false, has_new: false, wants_pcs: false,
             text: Text::new(), theme: Theme::DARK, scale: 1.0, strips: std::array::from_fn(|_| Strip::new(1.0)), is_bar_old: true, carry: None,
             sheet: None, context: None, usage_view: None, hover: None, tip: None, cursor: ui::Cursor::Arrow, clicked_at: 0, last_down: None, later: HashMap::new(), next_later: FIRST_LATER,
         }
@@ -338,8 +308,6 @@ impl Core {
             saves: if folder.is_empty() || !self.is_drawing(Menu::Saves) { vec![] } else { SavePoint::list(&self.paths, &folder).into_iter().map(|s| menus::SavePoint { file: s.file.to_string_lossy().into_owned(), label: s.label, local: s.at.0 }).collect() },
             asks: if self.is_drawing(Menu::Report) { self.asks() } else { vec![] },
             todo: self.here().and_then(|c| self.todos.of(&c.id)).map(|l| menus::Todo { chat: l.chat.clone(), is_coming: l.asked > 0, tasks: l.items.iter().map(|i| menus::Task { number: i.number, name: i.name.clone(), is_done: i.is_done }).collect() }),
-            linked: self.quiet.all().iter().map(|l| menus::Linked { project: l.project.clone(), name: l.name.clone() }).collect(),
-            linking: self.setup.as_ref().map(|s| menus::Linking { name: s.name.clone(), is_asked: s.is_asked, has_url: s.task.is_some(), has_token: s.token.is_some() }),
             link: self.sync.url_for(&folder), left_out: if folder.is_empty() { None } else { self.sync.left_out(&folder) },
             pcs: match &self.pcs {
                 Some((pcs, link)) if self.is_drawing(Menu::Sync) => menus::Pcs {
@@ -854,13 +822,6 @@ impl Core {
                 },
                 Effect::RemovePc(id) => if let Some((pcs, _)) = &self.pcs { pcs.remove(id); },
                 Effect::KeysChanged => self.set_shortcuts(desk),
-                Effect::LinkProject => self.link_project(),
-                Effect::AskTask => self.ask_task(),
-                Effect::OpenTasks => { (self.open)(&Page::Web(quiet::PAGE.into())); }
-                Effect::StopLinking => { self.setup = None; self.watch_picks(desk); }
-                Effect::Pasted(text) => { let (task, token) = fire::find(&text); if task.is_some() || token.is_some() { self.state.took_fire(); self.take_fire(task, token, desk); } }
-                Effect::TryLink(project) => self.try_link(project),
-                Effect::Unlink(project) => self.state.quiet_words = if self.quiet.remove(&project) { "Removed from this PC. To switch the token off for good, delete it on Claude's page too." } else { DIDNT_WORK }.into(),
             }
         }
     }
@@ -922,26 +883,21 @@ impl Core {
         let Some((id, can, folder)) = self.here().map(|c| (c.id.clone(), c.can_take_own, c.folder.clone())) else {
             // The main chat of a project: long words go there as a file.
             let is_own = matches!(on, Says::Own);
-            if let (Some(window), true) = (self.project_window(), is_own || !self.quiet.all().is_empty()) {
+            if let (Some(window), true) = (self.project_window(), is_own) {
                 self.is_sending = true;
                 self.say(on, "Sending...", false, desk);
-                let (road, line) = (self.road(), is_own.then(|| text.trim().to_string()));
-                let paths = self.paths.clone();
+                let (ask, paths) = (self.ask_project.clone(), self.paths.clone());
                 self.work(move || {
-                    let mut r = road.send(Some(window), &text, line.as_deref(), None);
+                    let (mut asked, project) = ask(window, text.trim(), None);
                     // The chat did not take the file: it is told where the file is instead.
-                    if is_own && r.way == Way::Typed(Asked::No) && !r.project.is_empty() && text.len() > MOST_TYPED {
+                    if asked == Asked::No && !project.is_empty() && text.len() > MOST_TYPED {
                         let pc = std::env::var("COMPUTERNAME").unwrap_or_default();
-                        if let Some(line) = actions::long::for_a_thread(&paths, &pc, &text) { r.way = Way::Typed((road.ask)(window, &line, Some(&r.project)).0); }
+                        if let Some(line) = actions::long::for_a_thread(&paths, &pc, &text) { asked = ask(window, &line, Some(&project)).0; }
                     }
-                    Ok((r, text))
+                    Ok((asked, text))
                 }, move |c, d, done| match done {
                     Err(_) => { c.is_sending = false; c.say(on, DIDNT_WORK, true, d); }
-                    Ok((mut r, text)) => {
-                        if is_own && r.way == Way::None && !r.project.is_empty() { r.way = Way::Typed(Asked::No); }
-                        let nowhere = if is_own { NO_CHAT_OR_PROJECT } else { c.no_chat() };
-                        c.end_reach(on, &r, &text, nowhere, d);
-                    }
+                    Ok((asked, text)) => c.end_reach(on, asked, &text, NO_CHAT_OR_PROJECT, d),
                 });
                 return;
             }
@@ -1011,12 +967,12 @@ impl Core {
         let line = gallery::line(&self.choices, &code, net::update::VERSION);
         self.is_sending = true;
         self.say(Says::Walk, "Sending...", false, desk);
-        let road = self.road();
-        self.work(move || Ok((road.send(Some(window), &line, Some(&line), None), line)), move |c, d, done| {
-            let Ok((r, line)) = done else { c.is_sending = false; c.say(Says::Walk, DIDNT_WORK, true, d); return };
+        let ask = self.ask_project.clone();
+        self.work(move || Ok((ask(window, &line, None), line)), move |c, d, done| {
+            let Ok(((asked, project), line)) = done else { c.is_sending = false; c.say(Says::Walk, DIDNT_WORK, true, d); return };
             // After some of these the person can still send it.
-            if matches!(r.way, Way::Quiet | Way::Unsure | Way::Typed(Asked::Sent | Asked::Left | Asked::No)) && !r.project.is_empty() { c.walks.add_project(&code, &id, &r.project, time::now()); c.watch_picks(d); }
-            c.end_reach(Says::Walk, &r, &line, NO_CHAT_OR_PROJECT, d);
+            if matches!(asked, Asked::Sent | Asked::Left | Asked::No) && !project.is_empty() { c.walks.add_project(&code, &id, &project, time::now()); c.watch_picks(d); }
+            c.end_reach(Says::Walk, asked, &line, NO_CHAT_OR_PROJECT, d);
         });
     }
 
@@ -1029,15 +985,9 @@ impl Core {
         self.watch_picks(desk);
     }
     /// What is copied is looked at only while a walk takes picks.
-    fn watch_picks(&mut self, desk: &mut dyn Desk) { let is_open = self.setup.is_some() || self.walks.is_open(time::now()); desk.watch_copies(self.caps().walk && is_open); }
+    fn watch_picks(&mut self, desk: &mut dyn Desk) { let is_open = self.walks.is_open(time::now()); desk.watch_copies(self.caps().walk && is_open); }
     /// Something was copied. Anything without the code of an open walk is left alone, and not kept or told anywhere.
     fn copied(&mut self, desk: &mut dyn Desk) {
-        if self.setup.is_some() {
-            let task = desk.peek(fire::URL_START, fire::MOST).and_then(|t| fire::task(&t));
-            let token = if task.is_some() { None } else { desk.peek(fire::TOKEN_START, fire::MOST).and_then(|t| Token::parse(&t)) };
-            if token.is_some() { let _ = desk.copy(""); } // It has no business there any longer.
-            if task.is_some() || token.is_some() { self.take_fire(task, token, desk); return; }
-        }
         if !self.caps().walk || !self.walks.is_open(time::now()) { self.watch_picks(desk); return; }
         let Some(text) = desk.peek(picks::START, picks::MOST) else { return };
         match self.walks.take(&text, time::now()) {
@@ -1059,13 +1009,12 @@ impl Core {
         let _ = desk.copy(words);
         // From here on an earlier wait is over, so nothing is sent twice.
         self.picks_turn += 1;
-        self.try_picks(Tries { turn: self.picks_turn, left: MOST_TRIES, fails: 0, is_quiet_over: false }, desk);
+        self.try_picks(Tries { turn: self.picks_turn, left: MOST_TRIES, fails: 0 }, desk);
     }
     fn try_picks(&mut self, tries: Tries, desk: &mut dyn Desk) {
         if tries.turn != self.picks_turn { return; }
         let Some((walk, words)) = self.waiting.clone() else { return };
         if self.is_sending { self.picks_later(tries, desk); return; }
-        if !walk.project.is_empty() && !tries.is_quiet_over && self.quiet.of(&walk.project).is_some() { self.picks_quietly(walk.project, words, tries, desk); return; }
         if !walk.project.is_empty() { self.picks_to_project(walk.project, words, tries, desk); return; }
         let chat = self.side.shot.chats.iter().filter(|c| c.pc.is_none()).find(|c| if walk.chat.is_empty() { c.folder.as_deref() == Some(&walk.folder) && c.saved_at.as_deref().is_some_and(|s| picks::began(s, &walk.id)) } else { c.id == walk.chat });
         let chat = chat.map(|c| (c.id.clone(), c.can_take_prompts));
@@ -1088,28 +1037,6 @@ impl Core {
         let now = &self.says.walk;
         if now != what && (now.is_empty() || now == "Sending picks..." || WAITS_FOR.contains(&now.as_str())) { self.say(Says::Walk, what, false, desk); }
         self.picks_later(tries, desk);
-    }
-    /// To a linked project, also when it is not on screen. Only when they surely did not go are they typed.
-    fn picks_quietly(&mut self, project: String, words: String, tries: Tries, desk: &mut dyn Desk) {
-        self.is_sending = true;
-        self.say(Says::Walk, "Sending picks...", false, desk);
-        let road = self.road();
-        let sent = words.clone();
-        self.work(move || Ok(road.send(None, &sent, None, Some(&project))), move |c, d, done| {
-            c.is_sending = false;
-            // Without an answer they may be there too.
-            let way = done.map_or(Way::Unsure, |r| { if r.is_refused { c.tell_refused(&r.project); } r.way });
-            match way {
-                Way::Quiet => {
-                    // Others may have come in the meantime: those still wait.
-                    if c.waiting.as_ref().is_some_and(|w| w.1 == words) { c.waiting = None; c.redraw_menus(); }
-                    c.say(Says::Walk, "Picks sent", true, d);
-                }
-                // "Send my picks" stays in the menu, for the person who sees that they did not come.
-                Way::Unsure => c.say(Says::Walk, "Maybe sent, look there", true, d),
-                _ => c.try_picks(Tries { is_quiet_over: true, ..tries }, d),
-            }
-        });
     }
     /// To the main chat of the project that the walk is from. The person is mostly still at the gallery then, so the picks wait until that chat is on screen and can take them.
     fn picks_to_project(&mut self, project: String, words: String, tries: Tries, desk: &mut dyn Desk) {
@@ -1193,96 +1120,16 @@ impl Core {
         if self.is_drawing(Menu::Project) { self.redraw_menus(); }
     }
 
-    // ---- Sending quietly to a project ----
-
-    fn road(&self) -> Road { Road { links: self.quiet.all().to_vec(), vault: self.vault, fire: self.fire.clone(), ask: self.ask_project.clone(), here: self.project_here.clone() } }
-    fn say_quiet(&mut self, words: impl Into<String>) { self.state.quiet_words = words.into(); if self.is_drawing(Menu::Mine) { self.redraw_menus(); } }
-    /// The token is no longer good: told where a new one can be made.
-    fn tell_refused(&mut self, project: &str) { if let Some(l) = self.quiet.of(project) { let words = format!("Claude no longer takes the token for {}. Open that project and set it up again.", l.name); self.say_quiet(words); } }
-
-    /// The project on screen is the one that what is copied next belongs to, so it is looked up first.
-    fn link_project(&mut self) {
-        self.check_open();
-        let Some(window) = self.project_window().filter(|_| self.here().is_none()) else { self.say_quiet("Open the project's main chat first."); return };
-        let (here, names) = (self.project_here.clone(), self.side.names.as_ref().and_then(|n| n.first().cloned()));
-        self.work(move || Ok(here(window)), move |c, d, project| {
-            let Ok(Some(project)) = project else { c.say_quiet("Open the project's main chat first."); return };
-            let (at, name) = (time::now(), names.map(|n| overlay_model::one_line(&n)).filter(|n| !n.is_empty()).unwrap_or_else(|| "Project".into()));
-            c.setup = Some(Setup { project, name, task: None, token: None, is_asked: false, at });
-            c.watch_picks(d);
-            c.after(SETUP_FOR as u64, d, move |c, d| if c.setup.as_ref().is_some_and(|s| s.at == at) { c.setup = None; c.watch_picks(d); c.say_quiet("The setup took too long, so it stopped. Start it again."); });
-            c.say_quiet("");
-        });
-    }
-    /// Has Claude make the task. This is the person's own message, in that project only.
-    fn ask_task(&mut self) {
-        let (Some(window), Some(project)) = (self.window, self.setup.as_ref().map(|s| s.project.clone())) else { return };
-        if self.is_sending { return; }
-        self.is_sending = true;
-        self.say_quiet("Asking...");
-        let ask = self.ask_project.clone();
-        self.work(move || Ok(ask(window, &quiet::setup(), Some(&project)).0), |c, d, done| {
-            c.is_sending = false;
-            let is_sent = matches!(done, Ok(Asked::Sent));
-            if let Some(s) = &mut c.setup { s.is_asked = is_sent; }
-            c.say_quiet(match done {
-                Ok(Asked::Sent) => "", Ok(Asked::Elsewhere) => "Open that project's main chat first, then try again.", Ok(Asked::Draft) => "There is something in the chat box. Send or clear it, then try again.",
-                Ok(Asked::Many) => "Show only one chat, then try again.", Ok(Asked::Left) => "The words are in the chat box. Send them there.",
-                _ => if d.copy(&quiet::setup()).is_ok() { "Couldn't send it. It's copied: paste it in the project's main chat." } else { DIDNT_WORK },
-            });
-        });
-    }
-    /// One of the two came in, or both. With both, the project is linked.
-    fn take_fire(&mut self, task: Option<String>, token: Option<Token>, desk: &mut dyn Desk) {
-        let Some(s) = &mut self.setup else { return };
-        if let Some(t) = task {
-            // Two tasks look alike on that page, and words for one project must not go to another.
-            if let Some(other) = self.quiet.all().iter().find(|l| l.task == t && l.project != s.project) { let words = format!("That Fire URL is of the task of {}. Open the task of {}.", other.name, s.name); (s.task, s.token) = (None, None); self.say_quiet(words); return; }
-            // A token is only good for the task it was made for.
-            if s.task.as_ref().is_some_and(|now| *now != t) { s.token = None; }
-            s.task = Some(t);
-        }
-        if token.is_some() { s.token = token; }
-        let (Some(task), Some(token)) = (s.task.clone(), &s.token) else {
-            let words = if s.task.is_some() { "Now the token" } else { "Now the Fire URL" };
-            self.say(Says::Own, words, true, desk);
-            self.say_quiet("");
-            return;
-        };
-        let kept = (self.vault.seal)(token.bare()).map_or(Kept::No, |sealed| self.quiet.keep(quiet::Link { project: s.project.clone(), name: s.name.clone(), task, sealed }));
-        if kept != Kept::Yes { self.say_quiet("Windows couldn't keep the token. Try again."); return; }
-        let name = std::mem::take(&mut s.name);
-        self.setup = None;
-        self.watch_picks(desk);
-        self.say(Says::Own, "Project linked", true, desk);
-        self.say_quiet(format!("{name} is linked. Send a test to see if it works."));
-    }
-    fn try_link(&mut self, project: String) {
-        if self.is_sending { return; }
-        self.is_sending = true;
-        self.say_quiet("Sending a test...");
-        let road = self.road();
-        self.work(move || Ok(road.send(None, quiet::TRY, None, Some(&project))), |c, _, done| {
-            c.is_sending = false;
-            match done {
-                Ok(r) if r.is_refused => c.tell_refused(&r.project),
-                Ok(r) => c.say_quiet(match r.way { Way::Quiet => "Claude took it. Look in the project's main chat: it can take half a minute to show.", Way::Unsure => "No answer came. Look in the project's main chat before you try again.", _ => "It didn't go. Check your internet, or try again later: Claude takes 30 an hour." }),
-                Err(_) => c.say_quiet(DIDNT_WORK),
-            }
-        });
-    }
     /// What a button says after its words went to a project. `line` is what was to be typed: ready to paste when that failed.
-    fn end_reach(&mut self, on: Says, r: &Reached, line: &str, nowhere: &str, desk: &mut dyn Desk) {
+    fn end_reach(&mut self, on: Says, asked: Asked, line: &str, nowhere: &str, desk: &mut dyn Desk) {
         self.is_sending = false;
-        if r.is_refused { self.tell_refused(&r.project); }
-        let words = match r.way {
-            Way::Quiet | Way::Typed(Asked::Sent) => "Sent to Claude",
-            Way::Unsure => "Maybe sent, look there",
-            Way::Typed(Asked::Elsewhere) | Way::None => nowhere,
-            Way::Typed(Asked::Draft) => "Chat box isn't empty",
-            Way::Typed(Asked::Many) => "Show only one chat",
-            Way::Typed(Asked::Left) => "Look in the chat box",
-            Way::Typed(Asked::No) => if desk.copy(line).is_ok() { "Copied, paste it in" } else { DIDNT_WORK },
+        let words = match asked {
+            Asked::Sent => "Sent to Claude",
+            Asked::Elsewhere => nowhere,
+            Asked::Draft => "Chat box isn't empty",
+            Asked::Many => "Show only one chat",
+            Asked::Left => "Look in the chat box",
+            Asked::No => if desk.copy(line).is_ok() { "Copied, paste it in" } else { DIDNT_WORK },
         };
         self.say(on, words, true, desk);
     }
@@ -1303,16 +1150,16 @@ impl Core {
         let c = &self.state.choices;
         Wish { template: c.report.clone(), extra: c.report_extra.clone(), own: c.report_own.clone(), is_new_only: c.is_new_only, is_skipping: c.is_skipping, most_used: c.wait_at.trim_end_matches('%').parse().unwrap_or(0) }
     }
-    /// Sends a line to the main chat of the project on screen, or of `only` that one: quietly when it is linked, else typed. `after` gets how it went, and the project's id or "".
-    fn report_in_project(&mut self, window: u64, line: String, only: Option<String>, desk: &mut dyn Desk, after: impl FnOnce(&mut Core, Way, &str) + Send + 'static) {
+    /// Sends a line to the main chat of the project on screen, or of `only` that one. `after` gets how it went, and the project's id or "".
+    fn report_in_project(&mut self, window: u64, line: String, only: Option<String>, desk: &mut dyn Desk, after: impl FnOnce(&mut Core, Asked, &str) + Send + 'static) {
         self.is_sending = true;
         self.say(Says::Report, "Sending...", false, desk);
-        let (road, is_for_one) = (self.road(), only.is_some());
-        self.work(move || Ok((road.send(Some(window), &line, Some(&line), only.as_deref()), line)), move |c, d, done| {
-            let Ok((r, line)) = done else { c.is_sending = false; c.say(Says::Report, DIDNT_WORK, true, d); return };
-            after(c, r.way, &r.project);
+        let (ask, is_for_one) = (self.ask_project.clone(), only.is_some());
+        self.work(move || Ok((ask(window, &line, only.as_deref()), line)), move |c, d, done| {
+            let Ok(((asked, project), line)) = done else { c.is_sending = false; c.say(Says::Report, DIDNT_WORK, true, d); return };
+            after(c, asked, &project);
             let nowhere = if is_for_one { "Open that project first" } else { c.no_chat() };
-            c.end_reach(Says::Report, &r, &line, nowhere, d);
+            c.end_reach(Says::Report, asked, &line, nowhere, d);
             if c.is_drawing(Menu::Report) { c.redraw_menus(); }
         });
     }
@@ -1349,7 +1196,7 @@ impl Core {
     /// It stays on the list until Claude was really told.
     fn stop_in_project(&mut self, project: String, desk: &mut dyn Desk) {
         let Some(window) = self.project_window().filter(|_| !self.is_sending) else { return };
-        self.report_in_project(window, reports::turn_off(), Some(project), desk, |c, way, project| if matches!(way, Way::Quiet | Way::Typed(Asked::Sent)) { c.schedules.drop_project(project); });
+        self.report_in_project(window, reports::turn_off(), Some(project), desk, |c, asked, project| if asked == Asked::Sent { c.schedules.drop_project(project); });
     }
     /// Asks the chat whose time has come, one at a time. Nobody pressed anything, so nothing is copied when it can't be sent: it is tried again later.
     fn ask_by_schedule(&mut self, desk: &mut dyn Desk) {

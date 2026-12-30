@@ -42,9 +42,7 @@ impl Desk for Pretend {
 struct Told(Arc<Mutex<Snapshot>>);
 impl Provider for Told { fn app(&self) -> App { App::Claude } fn read(&mut self, _: &[serde_json::Value]) -> Snapshot { self.0.lock().unwrap().clone() } }
 
-/// What went quietly (task, token as it was kept, words), and how the next one ends.
-type Quietly = Arc<Mutex<(net::fire::Fired, Vec<(String, String)>)>>;
-struct Rig { quietly: Quietly, /** The project on screen, for those that only look. */ project: Arc<Mutex<Option<String>>>, /** How the next line to a project's main chat ends, and those sent. */ asked: Arc<Mutex<(overlay_titlebar::chat::Asked, Vec<(u64, String)>)>>, core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>>, /** How the next new project ends, and those that were asked for. */ made: Arc<Mutex<(overlay_titlebar::project::Made, Vec<(u64, overlay_titlebar::project::NewProject)>)>>, walked: Arc<Mutex<Found>> }
+struct Rig { /** The project on screen, for those that only look. */ project: Arc<Mutex<Option<String>>>, /** How the next line to a project's main chat ends, and those sent. */ asked: Arc<Mutex<(overlay_titlebar::chat::Asked, Vec<(u64, String)>)>>, core: Core, desk: Pretend, dir: PathBuf, folder: PathBuf, opened: Rc<RefCell<Vec<String>>>, shot: Arc<Mutex<Snapshot>>, begun: Rc<RefCell<u32>>, title: Rc<RefCell<String>>, zip: Arc<Mutex<Vec<u8>>>, update: Arc<Mutex<Result<bool, Trouble>>>, /** How the next new project ends, and those that were asked for. */ made: Arc<Mutex<(overlay_titlebar::project::Made, Vec<(u64, overlay_titlebar::project::NewProject)>)>>, walked: Arc<Mutex<Found>> }
 impl Drop for Rig { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.dir); } }
 
 static N: AtomicU32 = AtomicU32::new(0);
@@ -72,13 +70,10 @@ fn rig_with(app: App, dir: Option<PathBuf>, together: Together) -> Rig {
     let m = made.clone();
     let asked = Arc::new(Mutex::new((overlay_titlebar::chat::Asked::Sent, vec![])));
     let a = asked.clone();
-    let quietly: Quietly = Arc::new(Mutex::new((net::fire::Fired::Sent, vec![])));
     let project = Arc::new(Mutex::new(Some("p1".to_string())));
-    let (q, p) = (quietly.clone(), project.clone());
-    let turned: fn(&[u8]) -> Option<Vec<u8>> = |b| Some(b.iter().map(|b| b ^ 0x5A).collect());
+    let p = project.clone();
     let outside = Outside {
-        fire: Arc::new(move |task, token, words| { assert_eq!(token.bare(), TOKEN.as_bytes()); let mut q = q.lock().unwrap(); q.1.push((task.into(), words.into())); q.0 }),
-        project_here: Arc::new(move |_| p.lock().unwrap().clone()), vault: Vault { seal: turned, open: turned },
+        project_here: Arc::new(move |_| p.lock().unwrap().clone()),
         // The project on screen is always "p1".
         ask_project: Arc::new(move |w, line, only| { let mut a = a.lock().unwrap(); if only.is_some_and(|o| o != "p1") { return (overlay_titlebar::chat::Asked::Elsewhere, "p1".into()); } a.1.push((w, line.to_string())); (a.0, if a.0 == overlay_titlebar::chat::Asked::Elsewhere { "" } else { "p1" }.into()) }),
         make_project: Arc::new(move |w, new| { let mut m = m.lock().unwrap(); m.1.push((w, new.clone())); m.0 }),
@@ -89,7 +84,7 @@ fn rig_with(app: App, dir: Option<PathBuf>, together: Together) -> Rig {
         published: Arc::new(|| Ok("1".into())), update: Arc::new(move || u.lock().unwrap().clone()), can_update: true, bad_version: 0,
         hand_over: Box::new(move || { *b.borrow_mut() += 1; None }), stands: Box::new(|| ()), walked: { let w = walked.clone(); Arc::new(move |_| w.lock().unwrap().clone()) }, pcs: None, is_updated: false, tries: false,
     };
-    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update, made, walked, asked, quietly, project };
+    let mut r = Rig { core: Core::new(outside, Waker::from_fn(|| ())), desk: Pretend::default(), dir, folder, opened, shot, begun, title, zip, update, made, walked, asked, project };
     r.tell(Event::Start);
     r.tell(Event::Window(Some(7)));
     r.look("Holiday plan");
@@ -447,130 +442,6 @@ fn a_walk_in_a_project() {
     assert!(r.core.says.walk == "Open the project's chat" && r.core.waiting.is_some() && sent(&mut r).is_empty());
 }
 
-const TOKEN: &str = "sk-ant-oat01-made-up-for-a-test-only-0000";
-fn fire_url(n: u32) -> String { format!("https://api.anthropic.com/v1/claude_code/routines/trig_01MADEUPFORTEST{n}/fire") }
-fn copies(r: &mut Rig, text: &str) { r.desk.pasteboard = Some(text.into()); r.tell(Event::Copied); }
-fn quiet_menu(r: &mut Rig) { r.press(Menu::Mine); r.choose("Send without typing (advanced)"); }
-/// Links the project on screen, as a person does it.
-fn link(r: &mut Rig, n: u32) {
-    quiet_menu(r);
-    r.choose("Set up the project on screen");
-    r.until("the project", |r| r.core.setup.is_some());
-    copies(r, &fire_url(n));
-    copies(r, TOKEN);
-    assert!(r.core.setup.is_none(), "{}", r.core.state.quiet_words);
-}
-
-#[test]
-fn a_project_is_linked_by_copying() {
-    use overlay_titlebar::chat::Asked;
-    let mut r = rig();
-    r.look("My project");
-    copies(&mut r, TOKEN);
-    assert!(!r.desk.is_watching && r.core.quiet.all().is_empty(), "nothing is looked at before");
-    quiet_menu(&mut r);
-    r.choose("Set up the project on screen");
-    r.until("the project", |r| r.core.setup.is_some());
-    assert!(r.desk.is_watching && r.all().contains("Setting up: My project"));
-
-    r.asked.lock().unwrap().0 = Asked::Draft;
-    r.choose("Ask Claude to make it");
-    r.until("no", |r| !r.core.is_sending);
-    assert!(r.all().contains("something in the chat box") && r.all().contains("Ask Claude to make it"));
-    r.asked.lock().unwrap().0 = Asked::Sent;
-    r.choose("Ask Claude to make it");
-    r.until("yes", |r| !r.core.is_sending);
-    let line = r.asked.lock().unwrap().1.pop().unwrap().1;
-    assert!(line.contains("Make one scheduled task") || line.contains("make one scheduled task") && !line.contains('\n'));
-    assert!(r.all().contains("Asked. Wait"));
-    r.choose("Open the page");
-    assert_eq!(r.opened.borrow().last().unwrap(), "https://claude.ai/code/routines");
-
-    // Only those two, in any order, and the token goes from the clipboard at once.
-    r.desk.copied = "mine".into();
-    copies(&mut r, "my password");
-    assert!(r.desk.copied == "mine" && r.all().contains("Token, waiting"));
-    copies(&mut r, TOKEN);
-    assert!(r.desk.copied.is_empty() && r.all().contains("Token, got it") && r.all().contains("Fire URL, waiting") && r.core.says.own == "Now the Fire URL");
-    copies(&mut r, &fire_url(1));
-    assert!(r.core.setup.is_none() && !r.desk.is_watching && r.core.says.own == "Project linked" && r.all().contains("My project is linked"));
-    let kept = fs::read_to_string(r.core.paths.quiet()).unwrap();
-    assert!(kept.contains("trig_01MADEUPFORTEST1") && !kept.contains(TOKEN));
-
-    r.choose("Send a test");
-    r.until("the test", |r| !r.core.is_sending);
-    assert_eq!(r.quietly.lock().unwrap().1, [("trig_01MADEUPFORTEST1".to_string(), actions::quiet::TRY.to_string())]);
-    assert!(r.all().contains("Claude took it"));
-
-    // The task of one project is never used for another.
-    *r.project.lock().unwrap() = Some("p2".into());
-    r.look("Another");
-    r.choose("Set up the project on screen");
-    r.until("the project", |r| r.core.setup.is_some());
-    copies(&mut r, &fire_url(1));
-    assert!(r.all().contains("That Fire URL is of the task of My project") && r.core.setup.as_ref().unwrap().task.is_none());
-    // Pasted in the box, both at once.
-    r.act(menus::MenuAction::Typed(menus::Slot::Fire, format!("{}\n{TOKEN}", fire_url(2))));
-    assert!(r.core.setup.is_none() && !r.all().contains(TOKEN));
-    assert_eq!(r.core.quiet.of("p2").map(|l| l.task.as_str()), Some("trig_01MADEUPFORTEST2"));
-    r.act(menus::MenuAction::Unlink("p2".into()));
-    r.choose("Sure? Click again");
-    assert!(r.core.quiet.of("p2").is_none() && r.core.quiet.of("p1").is_some());
-}
-
-#[test]
-fn a_setup_ends_by_itself() {
-    let mut r = rig();
-    quiet_menu(&mut r);
-    r.choose("Set up the project on screen");
-    assert!(r.all().contains("main chat first") && r.core.setup.is_none(), "a Code chat is on screen");
-    r.look("My project");
-    for ends in ["Cancel", ""] {
-        r.choose("Set up the project on screen");
-        r.until("the project", |r| r.core.setup.is_some());
-        copies(&mut r, TOKEN);
-        if ends.is_empty() { r.tick(SETUP_FOR as u64); } else { r.choose(ends); }
-        assert!(r.core.setup.is_none() && !r.desk.is_watching);
-    }
-    copies(&mut r, &fire_url(1));
-    assert!(r.core.quiet.all().is_empty());
-}
-
-#[test]
-fn a_linked_project_gets_words_quietly() {
-    use net::fire::Fired;
-    let mut r = rig();
-    r.look("My project");
-    link(&mut r, 1);
-    r.tell(Event::Key { menu: id_of(Menu::Mine), key: platform::Key::Escape, held: Default::default() });
-    let done = |r: &mut Rig| { r.until("the answer", |r| !r.core.is_sending); let all = (std::mem::take(&mut r.quietly.lock().unwrap().1), std::mem::take(&mut r.asked.lock().unwrap().1)); r.tick(5000); (all.0.len(), all.1.len(), all.0.first().map(|q| q.1.clone()).unwrap_or_default()) };
-    let ends = [(Fired::Sent, 0, "Sent to Claude"), (Fired::Unsure, 0, "Maybe sent, look there"), (Fired::NotNow, 1, "Sent to Claude"), (Fired::Refused, 1, "Sent to Claude")];
-    for (end, typed, says) in ends {
-        r.quietly.lock().unwrap().0 = end;
-        r.click(Part::Middle, "bar report", Button::Left);
-        r.until("the answer", |r| !r.core.is_sending);
-        assert_eq!(r.core.says.report, says, "{end:?}");
-        let (quiet, line, words) = done(&mut r);
-        assert_eq!((quiet, line), (1, typed), "{end:?}: typed only when it surely did not go");
-        assert!(!words.is_empty() && r.core.says.report.is_empty());
-    }
-    assert!(r.core.state.quiet_words.starts_with("Claude no longer takes the token for My project"));
-
-    r.quietly.lock().unwrap().0 = Fired::Sent;
-    r.click(Part::Middle, "bar walk", Button::Left);
-    let (quiet, line, words) = done(&mut r);
-    assert!((quiet, line) == (1, 0) && words.starts_with("GalleryWalk, 50 ideas") && r.desk.is_watching, "its picks are waited for");
-
-    // The person's own buttons, with their lines as they are.
-    r.core.send_own("one\ntwo".into(), Says::Own, &mut r.desk);
-    assert_eq!(done(&mut r), (1, 0, "one\ntwo".into()));
-    r.quietly.lock().unwrap().0 = Fired::NotNow;
-    r.core.send_own("one\ntwo".into(), Says::Own, &mut r.desk);
-    r.until("the answer", |r| !r.core.is_sending);
-    assert_eq!((r.core.says.own.as_str(), r.desk.copied.as_str()), ("Sent to Claude", ""));
-    assert_eq!(done(&mut r).1, 1, "typed instead");
-}
-
 #[test]
 fn an_own_button_in_a_project() {
     use overlay_titlebar::chat::Asked;
@@ -603,48 +474,6 @@ fn an_own_button_in_a_project() {
     *r.project.lock().unwrap() = None;
     is(press(&mut r, "x", Asked::Elsewhere), "Open a chat or a project", &["x"], "");
     is(press(&mut r, "one\ntwo", Asked::Elsewhere), "Open a chat or a project", &["one\ntwo"], "");
-}
-
-#[test]
-fn picks_go_quietly_to_a_linked_project() {
-    use net::fire::Fired;
-    use overlay_titlebar::chat::Asked;
-    let mut r = rig();
-    r.look("My project");
-    link(&mut r, 1);
-    let code = "ABCDEFGHJKMNPQRSTUVW";
-    r.core.walks.add_project(code, "2026-12-25-a3f1", "p1", time::now());
-    // Another project is on screen, and it needs nothing typed.
-    *r.project.lock().unwrap() = Some("p2".into());
-    r.asked.lock().unwrap().0 = Asked::Elsewhere;
-    let gone = |r: &mut Rig| (std::mem::take(&mut r.quietly.lock().unwrap().1), std::mem::take(&mut r.asked.lock().unwrap().1).len());
-    let press = |r: &mut Rig, end, id| { r.quietly.lock().unwrap().0 = end; picked(r, code, id); assert_eq!(r.core.says.walk, "Sending picks..."); r.until("the answer", |r| !r.core.is_sending); };
-    press(&mut r, Fired::Sent, "abcdefgh1");
-    let (quiet, typed) = gone(&mut r);
-    assert!(r.core.says.walk == "Picks sent" && r.core.waiting.is_none() && typed == 0 && quiet.len() == 1);
-    assert!(quiet[0].1.starts_with("GalleryWalk: my picks from \"T\".") && quiet[0].1.contains('\n') && !quiet[0].1.contains(code), "{}", quiet[0].1);
-
-    // They may have come: never again by themselves, only when the person says so.
-    press(&mut r, Fired::Unsure, "abcdefgh2");
-    assert_eq!(r.core.says.walk, "Maybe sent, look there");
-    r.tick(60_000);
-    let (quiet, typed) = gone(&mut r);
-    assert!((quiet.len(), typed) == (1, 0) && r.core.waiting.is_some() && !r.core.is_sending);
-    r.quietly.lock().unwrap().0 = Fired::Sent;
-    r.press(Menu::Walk);
-    r.choose("Send my picks");
-    r.until("the picks", |r| !r.core.is_sending);
-    assert!(r.core.waiting.is_none() && gone(&mut r).0.len() == 1);
-
-    // They surely did not go: typed once that project shows, and not tried quietly again and again.
-    press(&mut r, Fired::NotNow, "abcdefgh3");
-    r.until("typing", |r| r.core.says.walk == "Open the project's chat");
-    r.asked.lock().unwrap().0 = Asked::Sent;
-    *r.project.lock().unwrap() = Some("p1".into());
-    r.tick(2000);
-    r.until("typed", |r| !r.core.is_sending);
-    assert!(r.core.says.walk == "Picks sent" && r.core.waiting.is_none());
-    assert_eq!(gone(&mut r).0.len(), 1);
 }
 
 #[test]
@@ -942,26 +771,6 @@ fn a_schedule_that_claude_keeps() {
     let all = sent(&r);
     assert!(all.len() == 1 && all[0].starts_with(&actions::reports::turn_off()) && all[0].contains("Progress report, please"), "{all:?}");
     assert!(r.core.schedules.projects.is_empty() && r.core.schedules.all.len() == 1);
-}
-
-/// A linked project is told quietly to end Claude's schedule, also while another one is on screen.
-#[test]
-fn a_schedule_of_claude_ends_quietly_in_a_linked_project() {
-    use net::fire::Fired;
-    let mut r = rig();
-    r.look("My project");
-    link(&mut r, 1);
-    r.tell(Event::Key { menu: id_of(Menu::Mine), key: Key::Escape, held: Held::default() });
-    let went = |r: &mut Rig| { r.until("the answer", |r| !r.core.is_sending); let quiet: Vec<_> = std::mem::take(&mut r.quietly.lock().unwrap().1).into_iter().map(|q| q.1).collect(); (quiet, std::mem::take(&mut r.asked.lock().unwrap().1).len()) };
-    r.core.schedules.projects = vec![actions::reports::InProject { project: "p1".into(), title: "My project".into(), every: time::HOUR }];
-    *r.project.lock().unwrap() = Some("p2".into());
-    for (end, left) in [(Fired::Unsure, 1), (Fired::Sent, 0)] {
-        r.quietly.lock().unwrap().0 = end;
-        r.core.stop_in_project("p1".into(), &mut r.desk);
-        assert_eq!(went(&mut r), (vec![actions::reports::turn_off()], 0), "{end:?}");
-        assert_eq!(r.core.schedules.projects.len(), left, "{end:?}: on the list until Claude was told");
-        r.tick(4000);
-    }
 }
 
 #[test]
@@ -1313,7 +1122,7 @@ fn each_app_has_its_own_overlay() {
 #[test]
 fn what_is_known_of_an_app_stays_apart() {
     let (mut c, mut a) = two();
-    let files = |r: &Rig| { let p = &r.core.paths; [p.caps(), p.walks(), p.reports(), p.todos(), p.sync(), p.quiet()] };
+    let files = |r: &Rig| { let p = &r.core.paths; [p.caps(), p.walks(), p.reports(), p.todos(), p.sync()] };
     let (of_c, of_a) = (files(&c), files(&a));
     assert!(of_c.iter().all(|f| !of_a.contains(f)) && c.core.paths.choices() == a.core.paths.choices());
     a.core.list_action(ListAction::SetMax(overlay_model::Cap { is_project: false, id: "abc".into(), name: "x".into(), max: 10, tokens: 0 }), &mut a.desk);
@@ -1945,4 +1754,16 @@ fn cut_copy_and_paste_with_the_right_button() {
     left(&mut r, on, at);
     r.tell(Event::Key { menu: id_of(Menu::Usage) + TORN, key: Key::Enter, held: Held::default() });
     assert!(!r.desk.is_typed && r.core.side.caps.all.iter().any(|c| c.tokens == 2_000_000));
+}
+
+/// What version 29 kept for sending with a token goes away by itself, and nothing else in that folder does.
+#[test]
+fn old_tokens_are_deleted() {
+    let dir = std::env::temp_dir().join(format!("overlay-app-tokens-{}", std::process::id()));
+    let folder = actions::Paths::below(&dir).app_data.join("Agent Usability Overlay");
+    fs::create_dir_all(&folder).unwrap();
+    for name in ["quiet.json", "quiet.json.new", "mine.txt"] { fs::write(folder.join(name), "x").unwrap(); }
+    let _r = rig_for(App::Claude, Some(dir));
+    let left: Vec<_> = fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left, ["mine.txt"]);
 }

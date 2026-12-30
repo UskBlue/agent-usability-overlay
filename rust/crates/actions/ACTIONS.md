@@ -48,13 +48,6 @@ A page can't reach the overlay, only the clipboard. So its button copies `Galler
 - A walk in a project: its main chat is written in only while it is on screen, alone and with an empty box, and the person is mostly still at the gallery. So the picks are tried again every 2 seconds for half an hour, and the button says what they wait for.
 - No chat took them: "Paste your picks", and `Facts::has_picks` shows "Send my picks" in the menu.
 
-## A project's main chat, quietly
-`Quiet::new(&paths.quiet())` keeps which projects are linked: the id and name, the task, and the token as Windows sealed it. The file is in the local app data, so not in Sync or save points. `keep` refuses a task that another project has.
-
-- Setup: `quiet::setup()` is typed in the project's main chat and has Claude make the task there. The person copies the Fire URL and makes the token on `quiet::PAGE`. While the setup is open, for 30 minutes at most, the overlay takes both from the clipboard and empties it.
-- Walks, reports, own buttons and picks go this way first, when their project is linked. When they surely did not go, they are typed as before. When that is not sure, they are not sent again.
-- Claude passes the words on, so they do not count as the person's own message or as their yes to something. Each send is one more start of Claude, so `quiet::TASK` is short.
-
 ## Continue with New menu
 `choices::{SIZES, ACTIONS}` for `detail`, `agents`, `action`; `menu::{detail_hint, agents_hint, action_hint}`; `menu::agents_there(folder)` stands in place of the AGENTS.md sizes when it is `Some`.
 

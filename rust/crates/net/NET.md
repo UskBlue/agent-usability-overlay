@@ -25,15 +25,6 @@
 9. A row for each of `pcs.all()`: its name, or its address while it has none, then ", connected" when `at` is under 2 minutes ago, else ", not reached now" and dim. Small and dim: "remove", which calls `press_remove(pcs, id)`.
 10. Dim: "This PC is <name>, <here()>", without the comma when `here()` is empty. `here()` reads the network cards: once per drawing is enough.
 
-## Sending to a project quietly
-
-`fire::fire(&system(), task, &token, words)` starts a person's scheduled task, which passes the words on to its project's main chat. It takes seconds. What to do with the answer:
-
-- `Sent`: Claude took it. `Unsure`: it may have, so never send it again another way. `NotNow`: it surely did not go (no network, or 30 an hour for a task, 100 for an account). `Refused`: the token or the task is gone, so it has to be set up again.
-- `fire::find(text)` gives the Fire URL's task and the token, and only with exactly their shapes. A `Token` never shows in a log.
-- `vault::seal` and `open` encrypt with Windows, for this person on this PC. On other systems they give nothing, so nothing is linked there.
-- Claude has no way to make the token but its own page: https://platform.claude.com/docs/en/api/claude-code/routines-fire
-
 ## A release
 
 `overlay-release.json`, its signature `overlay-release.json.sig`, and the files, all as assets of a GitHub release with the tag `v<version>`:

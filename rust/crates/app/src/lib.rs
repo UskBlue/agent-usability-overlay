@@ -6,5 +6,5 @@ mod talk;
 mod together;
 pub mod page;
 pub use crate::core::{Core, Post};
-pub use outside::{open, real, Outside, Vault, Watching};
+pub use outside::{open, real, Outside, Watching};
 pub use together::Together;

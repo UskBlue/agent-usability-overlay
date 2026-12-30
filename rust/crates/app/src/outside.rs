@@ -2,7 +2,7 @@
 use crate::together::Together;
 use overlay_actions::{menu::Page, Paths};
 use overlay_model::{App, Provider, Trouble};
-use overlay_net::{fire::{Fired, Token}, Link, Pcs};
+use overlay_net::{Link, Pcs};
 use overlay_claude::walks::{Found, Walks};
 use overlay_titlebar::{chat::Asked, project::{Made, NewProject}, Look};
 use std::{path::{Path, PathBuf}, sync::{Arc, Mutex}};
@@ -18,11 +18,6 @@ pub type MakeProject = Arc<dyn Fn(u64, &NewProject) -> Made + Send + Sync>;
 pub type AskProject = Arc<dyn Fn(u64, &str, Option<&str>) -> (Asked, String) + Send + Sync>;
 /// The id of the project that this window shows, without doing anything there.
 pub type ProjectHere = Arc<dyn Fn(u64) -> Option<String> + Send + Sync>;
-/// Starts a scheduled task with these words, once.
-pub type Fire = Arc<dyn Fn(&str, &Token, &str) -> Fired + Send + Sync>;
-/// Encrypts and decrypts for this person on this PC only.
-#[derive(Clone, Copy)]
-pub struct Vault { pub seal: fn(&[u8]) -> Option<Vec<u8>>, pub open: fn(&[u8]) -> Option<Vec<u8>> }
 pub type StartWatch = Box<dyn FnOnce(Box<dyn FnMut(Look) + Send>) -> Box<dyn Fn(Watching)>>;
 
 /// For the overlay of one app.
@@ -46,8 +41,6 @@ pub struct Outside {
     pub make_project: MakeProject,
     pub ask_project: AskProject,
     pub project_here: ProjectHere,
-    pub fire: Fire,
-    pub vault: Vault,
     pub download: Download,
     /// The text on GitHub that tells the newest version.
     pub published: Read<String>,
@@ -90,7 +83,6 @@ pub fn real(app: App, paths: Paths, together: Together) -> Outside {
     let to = folder.clone();
     Outside {
         app, reader, together, paths, plugin: Arc::new(|_| Err(Trouble::new(overlay_actions::DIDNT_WORK))), open: Box::new(open), title: Box::new(title), is_in_front: Box::new(is_in_front), is_shift: Box::new(is_shift), watch: Box::new(watch), make_project: Arc::new(make_project), ask_project: Arc::new(ask_project), project_here: Arc::new(project_here),
-        fire: Arc::new(|task, token, words| overlay_net::fire::fire(&system(), task, token, words)), vault: Vault { seal: overlay_net::vault::seal, open: overlay_net::vault::open },
         download: Arc::new(|r| Repo { owner: r.owner.clone(), name: r.name.clone(), branch: r.branch.clone() }.download(&system())),
         published: Arc::new(|| update::read_published(&system())),
         update: Arc::new(move || update::run_if_newer(&to, &system())),
