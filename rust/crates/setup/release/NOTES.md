@@ -1,4 +1,6 @@
 <!-- Version 29 -->
+**Please note: this version still has bugs.** We are working on fixing them, to make the interface properly usable again. If something goes wrong, tell us on the [issues page](https://github.com/UskBlue/agent-usability-overlay/issues). One we are looking into, not confirmed yet: after you stop a chat, one of your own buttons may say "Sent to Claude" while nothing arrives.
+
 - **A to-do list in Progress.** Claude writes the list for a Code chat once, and after that only names what is done. **Ask what's done** checks it, and **Tell only what's new** makes a schedule ask just that. This uses less of your limit than whole reports.
 - **Reports on a schedule in Claude projects.** Start one from a project's main chat and Claude keeps the schedule itself, once an hour at most.
 - **Your buttons, your order.** Drag the buttons in the title bar to any place. **Icons only**, under the three dots, takes the names off them.
