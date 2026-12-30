@@ -15,7 +15,7 @@ Take a line out once it is done or tried.
 
 - The overlays of Claude and Antigravity side by side, and the shortcuts going from one to the other.
 - An own button with a long prompt: pressed in the overlay itself, for a project's main chat or, as a file in `overlay-prompts`, for a Code chat. Dropping the file in a project's chat and typing two lines there were tried, and work.
-- The backup for a project's chat that takes no file: that it starts by itself, and that a thread then reads the file on the PC. Claude did understand the line and asked for the folder.
+- The backup for a project's chat that takes no file: that it starts by itself. The line itself was tried: Claude asked for the folder, and a thread read the file on the PC.
 - An own button right after Stop in a Code chat, which should copy the words.
 - Stopping a chat at its max, and going on after the reset.
 - A real drag into Windows' snap bar with this version. A recorded one is tested.
