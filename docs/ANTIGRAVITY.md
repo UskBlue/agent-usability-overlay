@@ -17,7 +17,7 @@ A test, `nothing_of_the_key_is_left`, fails when the key or the server comes bac
 
 ## Chats
 
-- Nothing is put in Antigravity until the person clicks **Connect Antigravity** in the Usage menu, or ticks it in Install. That adds a plugin in `~/.gemini/config/plugins/usability-overlay`, and the small helper that starts the overlay with Antigravity. **Disconnect Antigravity** takes both away, and so does Uninstall.
+- Nothing is put in Antigravity until the person clicks **Connect Antigravity** in the Usage menu, or asks for it in Install. That adds a plugin in `~/.gemini/config/plugins/usability-overlay`, and the small helper that starts the overlay with Antigravity. **Disconnect Antigravity** takes both away, and so does Uninstall.
 - At the start of a chat, before each call of a model and at the end, Antigravity runs the overlay's program and tells it which chat it is, its folder, and where its transcript is ([hooks](https://antigravity.google/docs/hooks)). The overlay keeps that in a small note of its own. What the person typed is not kept in it.
 - The overlay reads only the transcripts it was told of, and only after a hook told something new.
 

@@ -101,7 +101,7 @@ pub fn install(s: &dyn System, o: &Options) -> bool {
     else if claude.is_some() && !o.no_questions { s.say(Warning, "It could not be set to start with Claude on this PC. Start it from the Start menu."); }
     if waits { s.say(Plain, "Windows does not write down when Antigravity starts. So a small helper starts with Windows, looks for Antigravity every few seconds, and then starts the overlay."); }
     else if is_connected { s.say(Plain, "It could not be set to start with Antigravity."); }
-    else if antigravity.is_some() && !connects && !o.no_questions && o.ready.contains(&Ai::Antigravity) { s.say(Plain, "Antigravity is on this PC too. To connect it, run Install again and tick it."); }
+    else if antigravity.is_some() && !connects && !o.no_questions && o.ready.contains(&Ai::Antigravity) { s.say(Plain, "Antigravity is on this PC too. To connect it, click Connect Antigravity in the Usage menu."); }
     if let Some(from) = &elsewhere { s.say(Plain, &format!("Your settings came along from {}. That folder is no longer used.", from.display())); }
     if back::can_go_back(&app) { s.say(Plain, "To go back to the version from before, run: overlay-setup go-back"); }
     if has_link { s.say(Plain, &format!("If the overlay is not running, find \"{}\" in the Start menu.", overlay_model::NAME)); }

@@ -6,10 +6,11 @@ Puts the overlay on a PC, takes it off, and holds the rules for its start and en
 
 | Command | Does |
 |---|---|
-| `overlay-setup install` | Asks for the AI apps in a window, then installs, or updates by hand. Takes over the C# version |
+| `overlay-setup install` | Installs for Claude, or updates by hand. Takes over the C# version |
 | `overlay-setup uninstall` | Removes all but the save points |
 | `overlay-setup go-back` | Puts the C# version from before back |
 | `--dry-run` | With any of them: tells what it would do, changes nothing |
+| `--ask` | Install: asks for the AI apps in a window first |
 | `--apps claude,antigravity` | Install: for these AI apps, without the window |
 | `--no-questions` | Install: starts nothing, adds no Windows task |
 | `--from FOLDER` | Install: the folder with `app` and `mod`; else the one the program is in |
@@ -18,7 +19,7 @@ It ends with 0 when done, 1 when not, 2 for a wrong command. `Install.cmd`, `Uni
 
 ## The AI apps
 
-`choose.rs` holds the apps and `READY`, the ones that can be connected. `pick.rs` is the window. An app that is not in `READY` is shown, but can't be ticked, and `--apps` does not get past that either.
+`choose.rs` holds the apps and `READY`, the ones that can be connected. `pick.rs` is the window. It only shows with `--ask`: nobody has done a real install through it yet, so `Install.cmd` leaves it out. An app that is not in `READY` is shown, but can't be ticked, and `--apps` does not get past that either.
 
 - **Claude:** its mod, and the Windows task that starts the overlay with it.
 - **Antigravity:** Install runs `ClaudeUsage.exe --connect Antigravity`, which does the same as **Connect Antigravity** in the Usage menu. It is ticked by itself only for who connected it before.

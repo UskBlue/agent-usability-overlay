@@ -38,8 +38,8 @@ You need 64-bit Windows 10 or 11 and the Claude desktop app, with at least one c
 1. Download [agent-usability-overlay.zip](https://github.com/UskBlue/agent-usability-overlay/releases/latest/download/agent-usability-overlay.zip).
 2. Right-click the zip and choose **Extract All**.
 3. Open the new folder, and the folder inside it, and double-click **Install**.
-4. Tick the AI apps you use and press **Install**. Antigravity shows your limits too if you have [Google's Antigravity CLI](https://antigravity.google/docs/cli/install) and signed in there once. There is no add-on for ChatGPT yet.
-5. Start a **new** Code chat. Your limits show after its first reply.
+4. Start a **new** Code chat. Your limits show after its first reply.
+5. Do you use Google Antigravity too? Click **Connect Antigravity** in the Usage menu. It shows your limits there if you have [Google's Antigravity CLI](https://antigravity.google/docs/cli/install) and signed in to it once.
 
 Windows may warn about an unknown publisher, because the project is not signed. The code is all here to read first. If you trust it, choose **Run**, or **More info** and then **Run anyway**.
 

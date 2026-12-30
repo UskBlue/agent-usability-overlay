@@ -295,7 +295,7 @@ fn antigravity() {
     let p = s.places();
     let o = Options { ready: vec![Ai::Claude, Ai::Antigravity], ..o };
     put(&p.local.join("Programs/antigravity/Antigravity.exe"), "x");
-    assert!(install(&s, &o) && !p.wait_link().exists() && !s.did("connect ") && s.words().contains("run Install again and tick it"), "only for those who ask");
+    assert!(install(&s, &o) && !p.wait_link().exists() && !s.did("connect ") && s.words().contains("click Connect Antigravity in the Usage menu"), "only for those who ask");
     fs::remove_dir_all(p.local.join("Claude-Data")).unwrap();
     assert!(!install(&s, &o), "without Claude Code only when asked for");
     let o = Options { apps: vec![Ai::Claude, Ai::Antigravity], ..o };
