@@ -8,7 +8,7 @@ use overlay_net::{self as net, fire::{self, Fired, Token}};
 use overlay_platform::{self as platform, Anchor, By, Desk, Edge, Event, MenuId, Mouse, Part, Pixels, Place, Shape, Size, Taken, TimerId, Waker};
 use overlay_setup::life::{Doing, Restart};
 use overlay_sync::{self as sync, GitSync};
-use overlay_titlebar::{chat::Asked, project::{Made, NewProject, PROJECTS_PAGE}, Look, Recent, TargetApp};
+use overlay_titlebar::{chat::{Asked, MOST_TYPED}, project::{Made, NewProject, PROJECTS_PAGE}, Look, Recent, TargetApp};
 use overlay_ui::{self as ui, BarAction, Clock, Gap, Input, Item, ListAction, Lists, Menu, Order, Row, Shown, Text, Theme};
 use std::{collections::HashMap, panic::{catch_unwind, AssertUnwindSafe}, path::{Path, PathBuf}, sync::{mpsc, Arc}, thread, time::Duration};
 
@@ -937,7 +937,16 @@ impl Core {
                 self.is_sending = true;
                 self.say(on, "Sending...", false, desk);
                 let (road, line) = (self.road(), is_own.then(|| text.trim().to_string()));
-                self.work(move || Ok((road.send(Some(window), &text, line.as_deref(), None), text)), move |c, d, done| match done {
+                let paths = self.paths.clone();
+                self.work(move || {
+                    let mut r = road.send(Some(window), &text, line.as_deref(), None);
+                    // The chat did not take the file: it is told where the file is instead.
+                    if is_own && r.way == Way::Typed(Asked::No) && !r.project.is_empty() && text.len() > MOST_TYPED {
+                        let pc = std::env::var("COMPUTERNAME").unwrap_or_default();
+                        if let Some(line) = actions::long::for_a_thread(&paths, &pc, &text) { r.way = Way::Typed((road.ask)(window, &line, Some(&r.project)).0); }
+                    }
+                    Ok((r, text))
+                }, move |c, d, done| match done {
                     Err(_) => { c.is_sending = false; c.say(on, DIDNT_WORK, true, d); }
                     Ok((mut r, text)) => {
                         if is_own && r.way == Way::None && !r.project.is_empty() { r.way = Way::Typed(Asked::No); }

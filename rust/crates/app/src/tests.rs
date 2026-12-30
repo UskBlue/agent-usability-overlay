@@ -591,7 +591,13 @@ fn an_own_button_in_a_project() {
     is(press(&mut r, "x", Asked::Draft), "Chat box isn't empty", &["x"], "");
     is(press(&mut r, "x", Asked::No), "Copied, paste it in", &["x"], "x");
     let long = "x".repeat(8001);
-    for text in ["one\ntwo", long.as_str()] { is(press(&mut r, text, Asked::Sent), "Sent to Claude", &[text], ""); is(press(&mut r, text, Asked::No), "Copied, paste it in", &[text], text); }
+    for text in ["one\ntwo", long.as_str()] { is(press(&mut r, text, Asked::Sent), "Sent to Claude", &[text], ""); }
+    is(press(&mut r, "one\ntwo", Asked::No), "Copied, paste it in", &["one\ntwo"], "one\ntwo");
+    // The chat takes no file: a thread is asked to read it on this PC. When that can't be typed either, it is copied.
+    let (says, typed, copied) = press(&mut r, &long, Asked::No);
+    assert!(says == "Copied, paste it in" && copied == long && typed.len() == 2 && typed[0].1 == long && typed[1].1.contains("Start a thread"), "{typed:?}");
+    assert_eq!(fs::read_to_string(typed[1].1.split('"').find(|s| s.ends_with(".md")).unwrap()).unwrap(), long);
+    assert_eq!(press(&mut r, &long, Asked::Left).1.len(), 1, "it may be there already");
     // No project on screen.
     *r.project.lock().unwrap() = None;
     is(press(&mut r, "x", Asked::Elsewhere), "Open a chat or a project", &["x"], "");
