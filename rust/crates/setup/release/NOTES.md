@@ -3,6 +3,7 @@
 - **Progress reports your way.** Write your own prompt, pick any time from 1 minute, and choose when a report waits for your limit. In a Claude project the overlay now keeps the time itself: it writes the line for you when that chat is on screen and its box is empty. A schedule that version 29 made can still be stopped in the menu.
 - **Long prompts on your own buttons**, up to 20,000 letters. In a Code chat, a long one goes along as a text file.
 - **"Sent to Claude" only when it was.** After you stopped a Code chat, one of your own buttons could say so while Claude Code had refused the words. Now they are copied for you to paste.
+- **Sending with a token is gone.** The overlay deletes the token it kept on your PC. If you had set this up, you can also delete the scheduled task "Overlay button: ..." in Claude.
 
 **Do you have version 26, 27, 28 or 29?** Press **Sync**. With Auto sync on, it comes by itself when you open Claude.
 
