@@ -64,15 +64,13 @@ pub fn get(by: &dyn Transport, url: &str, limits: Limits, is_fresh: bool) -> Res
 
 /// This system's own way. NET.md tells what Linux still needs.
 #[cfg(windows)]
-pub fn system() -> impl Transport + crate::fire::Poster { win::WinHttp }
+pub fn system() -> impl Transport { win::WinHttp }
 #[cfg(not(windows))]
-pub fn system() -> impl Transport + crate::fire::Poster { Missing }
+pub fn system() -> impl Transport { Missing }
 #[cfg(not(windows))]
 struct Missing;
 #[cfg(not(windows))]
 impl Transport for Missing { fn ask(&self, _: &Url, _: Duration, _: bool) -> Result<Reply, GetError> { Err(GetError::Unreachable) } }
-#[cfg(not(windows))]
-impl crate::fire::Poster for Missing { fn post(&self, _: &Url, _: &str, _: &[u8], _: Duration) -> Result<u16, crate::fire::Lost> { Err(crate::fire::Lost::Before) } }
 
 #[cfg(windows)]
 pub(crate) fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> { use std::os::windows::ffi::OsStrExt; s.as_ref().encode_wide().chain([0]).collect() }
@@ -100,7 +98,7 @@ mod win {
 
     fn need(ok: bool) -> Result<(), GetError> { if ok { Ok(()) } else { Err(GetError::Unreachable) } }
     /// Ready to be sent. Never follows a redirect, and neither keeps cookies nor signs in by itself.
-    fn open(url: &Url, verb: &str, timeout: Duration) -> Result<Body, GetError> {
+    fn open(url: &Url, timeout: Duration) -> Result<Body, GetError> {
         let ms = timeout.as_millis().min(i32::MAX as u128) as i32;
         unsafe {
             let session = Handle::new(WinHttpOpen(wide("sync-button").as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0))?;
@@ -108,7 +106,7 @@ mod win {
             // Older versions of Windows do not know 1.3.
             need(set(&session, WINHTTP_OPTION_SECURE_PROTOCOLS, WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3) || set(&session, WINHTTP_OPTION_SECURE_PROTOCOLS, WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2))?;
             let to = Handle::new(WinHttpConnect(session.0, wide(&url.host).as_ptr(), url.port, 0))?;
-            let ask = Handle::new(WinHttpOpenRequest(to.0, wide(verb).as_ptr(), wide(&url.path).as_ptr(), null(), null(), null(), WINHTTP_FLAG_ESCAPE_DISABLE | if url.is_https { WINHTTP_FLAG_SECURE } else { 0 }))?;
+            let ask = Handle::new(WinHttpOpenRequest(to.0, wide("GET").as_ptr(), wide(&url.path).as_ptr(), null(), null(), null(), WINHTTP_FLAG_ESCAPE_DISABLE | if url.is_https { WINHTTP_FLAG_SECURE } else { 0 }))?;
             need(set(&ask, WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION))?;
             Ok(Body { ask, _to: to, _session: session })
         }
@@ -117,32 +115,13 @@ mod win {
 
     impl Transport for WinHttp {
         fn ask(&self, url: &Url, timeout: Duration, is_fresh: bool) -> Result<Reply, GetError> {
-            let line = open(url, "GET", timeout)?;
+            let line = open(url, timeout)?;
             let more = wide("Cache-Control: no-cache");
             unsafe {
                 need(WinHttpSendRequest(line.ask.0, if is_fresh { more.as_ptr() } else { null() }, if is_fresh { more.len() as u32 - 1 } else { 0 }, null(), 0, 0, 0) != 0)?;
                 need(WinHttpReceiveResponse(line.ask.0, null_mut()) != 0)?;
             }
             Ok(Reply { status: status(&line.ask)?, size: header(&line.ask, WINHTTP_QUERY_CONTENT_LENGTH).and_then(|s| s.trim().parse().ok()), location: header(&line.ask, WINHTTP_QUERY_LOCATION), body: Box::new(line) })
-        }
-    }
-    impl crate::fire::Poster for WinHttp {
-        fn post(&self, url: &Url, headers: &str, body: &[u8], timeout: Duration) -> Result<u16, crate::fire::Lost> {
-            use crate::fire::Lost;
-            let line = open(url, "POST", timeout).map_err(|_| Lost::Before)?;
-            let headers = wide(headers);
-            unsafe {
-                // The words go after the headers have arrived: until then nothing can have been started.
-                if WinHttpSendRequest(line.ask.0, headers.as_ptr(), headers.len() as u32 - 1, null(), 0, body.len() as u32, 0) == 0 { return Err(Lost::Before); }
-                let mut sent = 0;
-                while sent < body.len() {
-                    let mut n = 0;
-                    if WinHttpWriteData(line.ask.0, body[sent..].as_ptr().cast(), (body.len() - sent) as u32, &mut n) == 0 || n == 0 { return Err(Lost::After); }
-                    sent += n as usize;
-                }
-                if WinHttpReceiveResponse(line.ask.0, null_mut()) == 0 { return Err(Lost::After); }
-            }
-            status(&line.ask).map_err(|_| Lost::After)
         }
     }
     impl Read for Body {

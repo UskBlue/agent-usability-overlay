@@ -49,6 +49,13 @@ fn no_token_or_secret_key() {
     assert!(files().iter().all(|f| !f.0.ends_with(".key")));
 }
 
+/// The overlay takes no token of Claude, for no way of sending.
+#[test]
+fn asks_for_no_token_of_claude() {
+    let is_code = |at: &str| at.starts_with("rust/crates/") && at.contains("/src/") && at.ends_with(".rs");
+    assert_eq!(bad(is_code, |l| ["sk-ant-", "api.anthropic.com", "claude_code/routines"].iter().any(|w| l.contains(w))), Vec::<String>::new());
+}
+
 /// One crate reaches the network, so its list of allowed addresses holds for the whole overlay.
 #[test]
 fn only_net_reaches_the_network() {

@@ -1,5 +1,4 @@
 //! My PCs (over Tailscale: `Link`, by hand: `Pcs`), the overlay's own updates and a small HTTPS reader. No drawing: see NET.md for the menu.
-pub mod fire;
 pub mod get;
 pub mod js;
 mod kept;
@@ -10,7 +9,6 @@ pub mod menu;
 mod pcs;
 pub mod repo;
 pub mod update;
-pub mod vault;
 pub use link::{Link, Net, Peer};
 pub use list::{answer, merge};
 pub use pcs::{here, Pc, Pcs};

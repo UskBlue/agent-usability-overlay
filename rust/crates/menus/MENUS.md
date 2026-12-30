@@ -23,10 +23,6 @@ Every menu but Usage and Logistics (those are in `overlay-ui`). No files, networ
 | `RunSync`, `PickParts`, `Chosen` | Only if the folder (and link) is still the open chat's, else close the menu |
 | `CopyCode` | Copy it, then `state.copied(worked)` and redraw |
 | `AddPc(address)` | Connect in the background, then put the answer in `state.pc_words` and redraw |
-| `LinkProject`, `StopLinking` | Begin or end a setup for the project on screen (`Facts::linking`) |
-| `AskTask`, `OpenTasks` | Type `quiet::setup()` in that project's main chat; open `quiet::PAGE` |
-| `Pasted(text)` | Look for a Fire URL and a token in it. Never keep it, log it or show it |
-| `TryLink(project)`, `Unlink(project)` | Send `quiet::TRY` there; forget its token |
 | `OpenPage` | A claude.ai page in the browser, a file shown in its folder, never opened |
 | `OpenIssues` | The page for ideas and problems (`overlay_model::ISSUES`) in the browser |
 | `KeysChanged` | Listen to the keys anew; to none while `state.picking` is set |
@@ -41,7 +37,6 @@ The `ui` field for keys takes the presses itself and asks `Host::combo` which ar
 | `Choices`, `OwnButton`, `Keys` | `actions::Choices` has the same names. `is_auto_sync` / `touched_auto_sync`: `is_auto_sync()`, `set_auto_sync`. `keys.taken`, `keys.typing` come from `platform` |
 | `Facts::guess` | `claude::walks`: what walks like it took, for the number, level and helpers chosen now |
 | `Effect::MarkIdea`, `Facts::has_picks` | `actions`: `gallery::mark`; whether picks wait for a chat, see "Send my picks" in ACTIONS.md |
-| `Linked`, `Linking` | `actions::quiet`: the projects that are linked, and the setup that is open |
 | `Facts::past`, `saves`, `Here::has_agents`, `has_claude` | `actions`: `ask::past`, `SavePoint::list`, the two files in the folder |
 | `link`, `left_out`, `Part`, `Choice` | `sync`: `url_for`, `left_out`, `Part`, `menu::Choice`. `parse_link`, `is_home` here do what theirs do |
 | `Synced` | `folder` as pressed, `menu::menu_words`, and `kept` and `unsafe` of the outcome |

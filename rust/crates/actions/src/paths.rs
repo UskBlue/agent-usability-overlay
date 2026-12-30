@@ -44,7 +44,12 @@ impl Paths {
     pub fn choices(&self) -> PathBuf { self.data.join("choices.json") }
     pub fn walks(&self) -> PathBuf { self.own(&self.data, "walks.json") }
     /// The encrypted tokens. Away from the program, which can lie in a folder that save points copy.
-    pub fn quiet(&self) -> PathBuf { self.own(&self.app_data.join("Agent Usability Overlay"), "quiet.json") }
+    /// Version 29 could keep tokens of Claude's scheduled tasks here, for sending to projects. No version uses them any more.
+    pub fn forget_tokens(&self) {
+        let folder = self.app_data.join("Agent Usability Overlay");
+        for name in ["quiet.json", "quiet.json.new"] { let _ = std::fs::remove_file(folder.join(name)); }
+        let _ = std::fs::remove_dir(folder); // Only when nothing else is in it.
+    }
     pub fn reports(&self) -> PathBuf { self.own(&self.data, "reports.json") }
     pub fn todos(&self) -> PathBuf { self.own(&self.data, "todos.json") }
     pub fn caps(&self) -> PathBuf { self.own(&self.data, "caps.json") }
