@@ -1,6 +1,6 @@
 //! The usage list and the Logistics list.
 use crate::{bar::percent_text, clock::Clock, el::*, maxes::*, paint::*};
-use overlay_model::{parse_tokens, time::{span, DAY, MINUTE}, tokens, App, Cap, Chat, FileUse, FullAt, Limit, Project, Snapshot, Stop};
+use overlay_model::{parse_tokens, time::{span, DAY, MINUTE}, tokens, App, Cap, Chat, FileUse, FullAt, Limit, LimitsNeed, Project, Snapshot, Stop};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -150,6 +150,16 @@ fn project_row(p: &Project, theme: &Theme, lists: &Lists, clock: &Clock) -> El<L
     column(both).margin(0.0, 0.0, 0.0, 4.0)
 }
 
+/// Why Antigravity has no limits to show, and what to do about it.
+fn no_limits(need: LimitsNeed) -> &'static str {
+    match need {
+        LimitsNeed::Wait => "Asking Antigravity for your limits...",
+        LimitsNeed::Program => "To see your limits here, install Google's Antigravity CLI and sign in there once. The overlay asks it with Google's own command, agy usage.",
+        LimitsNeed::Answer => "Google's command for your limits gave no answer. Open a terminal and type agy to sign in, or agy update if it is an old version.",
+        LimitsNeed::None => "Antigravity gave no limits for this account.",
+    }
+}
+
 /// The menu under the usage button.
 pub fn usage(shot: &Snapshot, lists: &Lists, theme: &Theme, clock: &Clock) -> El<ListAction> {
     let is_claude = shot.app == App::Claude;
@@ -158,12 +168,12 @@ pub fn usage(shot: &Snapshot, lists: &Lists, theme: &Theme, clock: &Clock) -> El
     if !is_claude { all.push(strong("Antigravity", theme.text, 13.0).margin(0.0, 0.0, 0.0, 4.0)); }
     let trouble = (!lists.plugin_words.is_empty()).then(|| wrapped(lists.plugin_words.as_str(), AMBER).gap(8.0));
     if shot.needs_plugin && !shot.is_reading {
-        all.push(wrapped("To show your chats here, the overlay adds a small plugin to Antigravity. It tells the overlay which chats you use and where they are saved on this PC. Nothing is sent anywhere. The overlay then also starts with Antigravity.", theme.dim));
+        all.push(wrapped("To show your chats here, the overlay adds a small plugin to Antigravity. It tells the overlay which chats you use and where they are saved on this PC. Your limits come from Google's own command for them. The overlay sends your chats nowhere. The overlay then also starts with Antigravity.", theme.dim));
         all.push(go("Connect Antigravity", ListAction::SetPlugin(true)));
         all.extend(trouble);
         return panel(all, "Usage", lists.is_usage_torn, theme);
     }
-    if shot.limits.is_empty() { all.push(if is_claude { dim("Limits show once a Code chat has replied".into()) } else { wrapped("Limits can't be shown: Google has no approved way yet for other apps to read them.", theme.dim) }); }
+    if shot.limits.is_empty() { all.push(if is_claude { dim("Limits show once a Code chat has replied".into()) } else { wrapped(no_limits(shot.limits_need), theme.dim) }); }
     else {
         // Claude has two; another app may have one for each kind of model.
         for (n, two) in shot.limits.chunks(2).take(if is_claude { 1 } else { 4 }).enumerate() {

@@ -29,7 +29,7 @@ Drag the buttons in the title bar to put them in any order, also from one group 
 
 The menu of every button can be moved: drag it by the small handle at its top and it stays open where you drop it, until you press its cross or its button. You can have several open at once. The overlay moves aside when Claude shows its own icons in the title bar.
 
-This project was called Claude Usability Overlay before. Old links still lead here. The overlay is written in Rust. It also sits on Google Antigravity, which is new and only partly tried: see [what it may read there](docs/ANTIGRAVITY.md). It does not run on Linux yet.
+This project was called Claude Usability Overlay before. Old links still lead here. The overlay is written in Rust. It also sits on Google Antigravity, which is new and not tried in the real app yet: see [what it reads there](docs/ANTIGRAVITY.md). It does not run on Linux yet.
 
 ## Install
 
@@ -38,7 +38,7 @@ You need 64-bit Windows 10 or 11 and the Claude desktop app, with at least one c
 1. Download [agent-usability-overlay.zip](https://github.com/UskBlue/agent-usability-overlay/releases/latest/download/agent-usability-overlay.zip).
 2. Right-click the zip and choose **Extract All**.
 3. Open the new folder, and the folder inside it, and double-click **Install**.
-4. Tick the AI apps you use and press **Install**. For now only Claude can be ticked: Antigravity waits for [an answer from Google](docs/ANTIGRAVITY.md), and there is no add-on for ChatGPT yet.
+4. Tick the AI apps you use and press **Install**. Antigravity shows your limits too if you have [Google's Antigravity CLI](https://antigravity.google/docs/cli/install) and signed in there once. There is no add-on for ChatGPT yet.
 5. Start a **new** Code chat. Your limits show after its first reply.
 
 Windows may warn about an unknown publisher, because the project is not signed. The code is all here to read first. If you trust it, choose **Run**, or **More info** and then **Run anyway**.

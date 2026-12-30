@@ -105,6 +105,10 @@ fn usage_words() {
     s.app = App::Antigravity;
     assert!(!words(&list(&s, &Lists::default())).join("|").contains("Code"), "another app has no Code chats");
     assert!(has(&words(&list(&s, &Lists::default())), "Disconnect Antigravity"));
+    for (need, part) in [(LimitsNeed::Wait, "Asking Antigravity"), (LimitsNeed::Program, "install Google's Antigravity CLI"), (LimitsNeed::Answer, "gave no answer"), (LimitsNeed::None, "no limits for this account")] {
+        s.limits_need = need;
+        assert!(words(&list(&s, &Lists::default())).join("|").contains(part), "{part}");
+    }
     s.needs_plugin = true;
     let mut l = Lists::default();
     l.plugin_words = "It is read-only".into();

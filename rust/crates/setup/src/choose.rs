@@ -5,8 +5,8 @@ use crate::{find, Places};
 pub enum Ai { Claude, Antigravity, ChatGpt }
 pub const ALL: [Ai; 3] = [Ai::Claude, Ai::Antigravity, Ai::ChatGpt];
 
-/// The apps Install can connect. Add Antigravity only after a yes from Google to question 1 in docs/ANTIGRAVITY.md, and ChatGPT once it has a reader.
-pub const READY: &[Ai] = &[Ai::Claude];
+/// The apps Install can connect. What Antigravity allows is in docs/ANTIGRAVITY.md. Add ChatGPT once it has a reader.
+pub const READY: &[Ai] = &[Ai::Claude, Ai::Antigravity];
 
 impl Ai {
     pub fn name(self) -> &'static str { match self { Ai::Claude => "Claude", Ai::Antigravity => "Google Antigravity", Ai::ChatGpt => "ChatGPT" } }
@@ -18,7 +18,7 @@ impl Ai {
     pub fn not_yet(self) -> &'static str {
         match self {
             Ai::Claude => "Not ready yet.",
-            Ai::Antigravity => "Not yet. We are waiting for Google to say that it is allowed.",
+            Ai::Antigravity => "Not ready yet.",
             Ai::ChatGpt => "Not yet. The overlay has no add-on for ChatGPT so far.",
         }
     }

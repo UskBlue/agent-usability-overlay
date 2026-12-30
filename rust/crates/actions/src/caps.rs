@@ -19,10 +19,12 @@ pub fn words(s: &Stop, at: &str) -> String {
     format!("This {} has used its max of {}, so it is stopped until {at}. To go on now, raise the max or turn it off in the overlay's Usage menu.", if s.is_project { "project" } else { "chat" }, s.amount())
 }
 
-/// What Antigravity's hook says before each call of a model: nothing, or that the chat ends here. It has the form of a `PreInvocationHookResult`.
+/// What Antigravity's hook says before each call of a model: nothing, or that the chat ends here. At the end of a turn: that it may end. It has the form of a `PreInvocationHookResult`.
 pub fn hook(asked: &str, all: &[Stop], now: Ms) -> String {
     let v = serde_json::from_str::<Value>(asked).unwrap_or_default();
     let chat = if matches!(str(&v, "hookEventName"), "" | "PreInvocation") { str(&v, "conversationId") } else { "" };
+    // This event has to have a decision in its answer. Only "continue" would keep the chat going.
+    if str(&v, "hookEventName") == "Stop" { return json!({ "decision": "stop" }).to_string(); }
     match all.iter().find(|s| s.until > now && !chat.is_empty() && (s.chat == chat || s.helpers.iter().any(|h| h == chat))) {
         None => "{}".into(),
         Some(s) => json!({ "injectSteps": [{ "errorMessage": { "userMessage": words(s, &clock(s.until)) } }], "terminationBehavior": "terminate" }).to_string(),
@@ -80,7 +82,7 @@ mod tests {
             assert!(v["injectSteps"][0]["errorMessage"]["userMessage"].as_str().unwrap().contains("25% of the weekly limit"));
         }
         assert_eq!([of("b", 1000), of("a", 5000), hook("", &all, 1000), hook("{}", &all, 1000)], ["{}", "{}", "{}", "{}"], "anything else goes on");
-        assert_eq!(hook(&json!({ "conversationId": "a", "hookEventName": "Stop" }).to_string(), &all, 1000), "{}", "only a call of a model can be stopped");
+        assert_eq!(hook(&json!({ "conversationId": "a", "hookEventName": "Stop" }).to_string(), &all, 1000), r#"{"decision":"stop"}"#, "only a call of a model can be stopped");
     }
     #[test]
     fn kept_and_told() {

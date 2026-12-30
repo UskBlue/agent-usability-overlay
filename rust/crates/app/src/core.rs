@@ -334,7 +334,7 @@ impl Core {
     // ---- Drawing ----
 
     fn caps(&self) -> menus::Caps {
-        // Walks and new chats go through links and a mod of Claude's own. Which of Antigravity's chats is open is not known without its key, so nothing is done with a chat's folder there.
+        // Walks and new chats go through links and a mod of Claude's own. Which of Antigravity's chats is open is not known, so nothing is done with a chat's folder there.
         if self.side.app == App::Claude { menus::Caps::ALL } else { menus::Caps { walk: false, handoff: false, project: false, report: false, pcs: false, saves: false, projects: false, ..menus::Caps::ALL } }
     }
     fn shown(&self) -> Shown {

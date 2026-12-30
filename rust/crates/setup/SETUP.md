@@ -21,7 +21,7 @@ It ends with 0 when done, 1 when not, 2 for a wrong command. `Install.cmd`, `Uni
 `choose.rs` holds the apps and `READY`, the ones that can be connected. `pick.rs` is the window. An app that is not in `READY` is shown, but can't be ticked, and `--apps` does not get past that either.
 
 - **Claude:** its mod, and the Windows task that starts the overlay with it.
-- **Antigravity:** not in `READY` until Google has answered. When it is, Install runs `ClaudeUsage.exe --connect Antigravity`, which does the same as **Connect Antigravity** in the Usage menu. It is ticked by itself only for who connected it before.
+- **Antigravity:** Install runs `ClaudeUsage.exe --connect Antigravity`, which does the same as **Connect Antigravity** in the Usage menu. It is ticked by itself only for who connected it before.
 - **ChatGPT:** not in `READY`, as nothing reads it yet. Its Codex part has [hooks](https://learn.chatgpt.com/docs/hooks.md), which tell where a chat is saved, but OpenAI says that file's format can change, and each person has to approve the hooks in Codex.
 
 Without a tick nothing is taken away: that is what Uninstall is for.
@@ -81,7 +81,7 @@ Windows does not write down when Antigravity starts. Looked at on this PC (Windo
 - Security-Mitigations/KernelMode has events that name `Antigravity.exe` around its start, but as a side effect. At 1 of 6 logged starts of Claude the same event was missing, so it can't be relied on.
 - "Process Creation" in the Security log is off, and turning it on needs an administrator. So does a lasting WMI subscription.
 
-So, only for who ticks Antigravity in Install, once it is in `READY`, or clicks "Connect Antigravity" in the Usage menu: a link in the Startup folder runs `ClaudeUsage.exe --wait Antigravity`. It shows nothing, looks at the list of programs every 5 seconds, and starts the overlay with `--with Antigravity`. This is one small program that always runs, which the overlay for Claude does not need. Its memory is not measured yet, as the app is not there yet. Whoever wants none of that can start the overlay from the Start menu.
+So, only for who ticks Antigravity in Install, or clicks "Connect Antigravity" in the Usage menu: a link in the Startup folder runs `ClaudeUsage.exe --wait Antigravity`. It shows nothing, looks at the list of programs every 5 seconds, and starts the overlay with `--with Antigravity`. This is one small program that always runs, which the overlay for Claude does not need. Its memory is not measured yet, as the app is not there yet. Whoever wants none of that can start the overlay from the Start menu.
 
 ## Releases
 

@@ -74,8 +74,8 @@ pub fn real(apps: &[App], paths: Paths) -> Outside {
     let (walks, home) = (Mutex::new(Walks::default()), paths.home.clone());
     let reader = |app| -> Box<dyn Provider> { match app {
         App::Claude => Box::new(overlay_claude::ClaudeReader::new(&paths.home, &paths.app_data, std::env::var_os("APPDATA").unwrap_or_default(), &folder)),
-        // Without the app's key, so without limits: see docs/ANTIGRAVITY.md.
-        App::Antigravity => Box::new(overlay_antigravity::AntigravityReader::new(overlay_antigravity::default_home(), folder.join(overlay_setup::files::NOTES))),
+        // What it may read, and how: see docs/ANTIGRAVITY.md.
+        App::Antigravity => Box::new(overlay_antigravity::AntigravityReader::new(overlay_antigravity::default_home(), folder.join(overlay_setup::files::NOTES), overlay_antigravity::usage::find).remember_in(folder.join("antigravity-limits.json"))),
     } };
     let readers = apps.iter().map(|app| (*app, reader(*app))).collect();
     let pcs = apps.contains(&App::Claude).then(|| {

@@ -1,4 +1,4 @@
-//! The limits from RetrieveUserQuotaSummary. It is not documented, so all that looks odd is passed over.
+//! The limits from `agy usage --json`. Google documents the command but not the form of its answer, so all that looks odd is passed over.
 use overlay_model::{json, one_line, time::{self, Ms, DAY, HOUR, MINUTE}, Limit};
 use serde_json::Value;
 
@@ -34,21 +34,21 @@ fn length(said: &str) -> Option<Ms> {
     None
 }
 
-/// All limits in an answer, group by group. Empty when there is nothing that makes sense.
-pub fn groups(answer: &Value) -> Vec<GroupLimit> {
+/// All limits in an answer, group by group. None when it is not an answer about limits at all.
+pub fn groups(answer: &Value) -> Option<Vec<GroupLimit>> {
     let mut all = Vec::new();
-    for group in json::items(answer.get("response").unwrap_or(answer), "groups") {
+    for group in answer.get("command")?.get("data")?.get("groups")?.as_array()? {
         for bucket in json::items(group, "buckets") {
-            let name = one_line(json::str(bucket, "displayName"));
-            let resets_at = time::parse(json::str(bucket, "resetTime"));
-            // A zero is left out of the answer. Without a time either, it says nothing at all.
-            let left = match bucket.get("remainingFraction") { None if resets_at.is_some() => 0.0, Some(v) => match v.as_f64() { Some(f) if (0.0..=1.0).contains(&f) => f, _ => continue }, None => continue };
-            let window = [json::str(bucket, "window"), json::str(bucket, "bucketId"), &name].into_iter().find_map(length);
+            let name = one_line(json::str(bucket, "name"));
+            // 1970 stands for a limit that was not used yet.
+            let resets_at = time::parse(json::str(bucket, "reset_time")).filter(|r| *r > DAY);
+            let Some(left) = bucket.get("remaining_fraction").and_then(Value::as_f64).filter(|f| (0.0..=1.0).contains(f)) else { continue };
+            let window = [json::str(bucket, "window"), json::str(bucket, "id"), &name].into_iter().find_map(length);
             let kind = match window { Some(w) if w == 5 * HOUR => "five_hour".to_string(), Some(w) if w == 7 * DAY => "seven_day".to_string(), Some(_) if !name.is_empty() => name, _ => continue };
-            all.push(GroupLimit { group: one_line(json::str(group, "displayName")), limit: Limit { kind, percent: ((1.0 - left) * 10_000.0).round() / 100.0, resets_at } });
+            all.push(GroupLimit { group: one_line(json::str(group, "name")), limit: Limit { kind, percent: ((1.0 - left) * 10_000.0).round() / 100.0, resets_at } });
         }
     }
-    all
+    Some(all)
 }
 
 /// The fullest group stands for each kind. The others stay behind them, with the group in their name.
@@ -77,14 +77,16 @@ mod tests {
     }
     #[test]
     fn reads() {
-        let answer = json!({ "response": { "groups": [
-            { "displayName": "Gemini Models", "buckets": [
-                { "bucketId": "gemini-weekly", "displayName": "Weekly Limit Remaining", "window": "weekly", "remainingFraction": 0.93, "resetTime": "2026-12-31T17:32:50Z" },
-                { "bucketId": "gemini-x", "displayName": "Five Hour Limit Remaining", "window": "ROLLING", "remainingFraction": 0.5, "resetTime": "2026-12-24T17:32:50Z" }] },
-            { "displayName": "Claude and GPT models", "buckets": [
-                { "window": "weekly", "resetTime": "2026-12-30T17:32:50Z" }, { "window": "5h", "remainingFraction": 1 }, { "window": "5h" }, { "window": "weekly", "remainingFraction": "x" }, { "window": "weekly", "remainingFraction": 7 }, 3] }, null] } });
-        let limits: Vec<_> = shown(&groups(&answer)).into_iter().map(|l| (l.kind, l.percent, l.resets_at.is_some())).collect();
+        let answer = json!({ "conversation_id": "", "num_turns": 0, "command": { "name": "usage", "data": { "description": "x", "groups": [
+            { "name": "Gemini Models", "description": "x", "buckets": [
+                { "id": "gemini-weekly", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 0.93, "reset_time": "2026-12-31T17:32:50Z" },
+                { "id": "gemini-x", "name": "Five Hour Limit Remaining", "window": "ROLLING", "remaining_fraction": 0.5, "reset_time": "2026-12-24T17:32:50Z" }] },
+            { "name": "Claude and GPT models", "buckets": [
+                { "window": "weekly", "remaining_fraction": 0, "reset_time": "2026-12-30T17:32:50Z" }, { "window": "5h", "remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z" },
+                { "window": "5h", "reset_time": "2026-12-30T17:32:50Z" }, { "window": "weekly", "remaining_fraction": "x" }, { "window": "weekly", "remaining_fraction": 7 }, 3] }, null] } } });
+        let limits: Vec<_> = shown(&groups(&answer).unwrap()).into_iter().map(|l| (l.kind, l.percent, l.resets_at.is_some())).collect();
         assert_eq!(limits, [("five_hour".into(), 50.0, true), ("seven_day".into(), 100.0, true), ("Weekly, Gemini Models".into(), 7.0, true), ("5-hour, Claude and GPT models".into(), 0.0, false)]);
-        for odd in [json!(null), json!([]), json!({}), json!({ "response": 3 }), json!({ "response": { "groups": "x" } }), json!({ "response": { "groups": [{ "buckets": {} }] } })] { assert!(groups(&odd).is_empty()); }
+        for odd in [json!(null), json!([]), json!({}), json!({ "status": "ERROR", "error": "Please sign in" }), json!({ "command": { "data": { "groups": "x" } } })] { assert_eq!(groups(&odd), None); }
+        assert_eq!(groups(&json!({ "command": { "data": { "groups": [{ "buckets": {} }] } } })), Some(vec![]));
     }
 }
