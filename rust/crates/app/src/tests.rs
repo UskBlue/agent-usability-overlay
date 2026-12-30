@@ -566,8 +566,8 @@ fn a_linked_project_gets_words_quietly() {
     r.quietly.lock().unwrap().0 = Fired::NotNow;
     r.core.send_own("one\ntwo".into(), Says::Own, &mut r.desk);
     r.until("the answer", |r| !r.core.is_sending);
-    assert_eq!((r.core.says.own.as_str(), r.desk.copied.as_str()), ("Copied, paste it in", "one\ntwo"));
-    assert_eq!(done(&mut r).1, 0);
+    assert_eq!((r.core.says.own.as_str(), r.desk.copied.as_str()), ("Sent to Claude", ""));
+    assert_eq!(done(&mut r).1, 1, "typed instead");
 }
 
 #[test]
@@ -591,11 +591,11 @@ fn an_own_button_in_a_project() {
     is(press(&mut r, "x", Asked::Draft), "Chat box isn't empty", &["x"], "");
     is(press(&mut r, "x", Asked::No), "Copied, paste it in", &["x"], "x");
     let long = "x".repeat(8001);
-    for text in ["one\ntwo", long.as_str()] { is(press(&mut r, text, Asked::Sent), "Copied, paste it in", &[], text); }
+    for text in ["one\ntwo", long.as_str()] { is(press(&mut r, text, Asked::Sent), "Sent to Claude", &[text], ""); is(press(&mut r, text, Asked::No), "Copied, paste it in", &[text], text); }
     // No project on screen.
     *r.project.lock().unwrap() = None;
     is(press(&mut r, "x", Asked::Elsewhere), "Open a chat or a project", &["x"], "");
-    is(press(&mut r, "one\ntwo", Asked::Elsewhere), "Open a chat or a project", &[], "");
+    is(press(&mut r, "one\ntwo", Asked::Elsewhere), "Open a chat or a project", &["one\ntwo"], "");
 }
 
 #[test]

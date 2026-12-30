@@ -931,12 +931,12 @@ impl Core {
     fn send_own_then(&mut self, text: String, on: Says, desk: &mut dyn Desk, then: impl FnOnce(&mut Core, &str) + 'static) {
         if self.is_sending { return; }
         let Some((id, can, folder)) = self.here().map(|c| (c.id.clone(), c.can_take_own, c.folder.clone())) else {
-            // Only one line can be typed in a project's main chat; longer words are copied there.
+            // The main chat of a project: long words go there as a file.
             let is_own = matches!(on, Says::Own);
             if let (App::Claude, Some(window), true) = (self.side.app, self.window, is_own || !self.quiet.all().is_empty()) {
                 self.is_sending = true;
                 self.say(on, "Sending...", false, desk);
-                let (road, line) = (self.road(), Some(text.trim()).filter(|t| is_own && !t.contains('\n') && t.len() <= MOST_LINE).map(String::from));
+                let (road, line) = (self.road(), is_own.then(|| text.trim().to_string()));
                 self.work(move || Ok((road.send(Some(window), &text, line.as_deref(), None), text)), move |c, d, done| match done {
                     Err(_) => { c.is_sending = false; c.say(on, DIDNT_WORK, true, d); }
                     Ok((mut r, text)) => {
