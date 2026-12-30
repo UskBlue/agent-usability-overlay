@@ -462,6 +462,15 @@ fn choosing_parts() {
 }
 
 #[test]
+fn an_own_button_takes_a_long_prompt() {
+    let (mut s, f) = (MenuState::default(), facts());
+    press(Menu::Mine, &mut s, &f, "Make an overlay button");
+    let tree = draw(Menu::Mine, &s, &f, &Theme::DARK);
+    let most = tree.all().into_iter().find_map(|e| match &e.kind { overlay_ui::Kind::Field(x) if x.id == Slot::OwnText.name().into() => Some(x.most), _ => None });
+    assert_eq!(most, Some(LONGEST_TEXT));
+}
+
+#[test]
 fn own_buttons() {
     let (mut s, f) = (MenuState::default(), facts());
     press(Menu::Mine, &mut s, &f, "Explain");

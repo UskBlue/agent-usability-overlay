@@ -567,8 +567,8 @@ fn a_linked_project_gets_words_quietly() {
     r.quietly.lock().unwrap().0 = Fired::NotNow;
     r.core.send_own("one\ntwo".into(), Says::Own, &mut r.desk);
     r.until("the answer", |r| !r.core.is_sending);
-    assert_eq!((r.core.says.own.as_str(), r.desk.copied.as_str()), ("Copied, paste it in", "one\ntwo"));
-    assert_eq!(done(&mut r).1, 0);
+    assert_eq!((r.core.says.own.as_str(), r.desk.copied.as_str()), ("Sent to Claude", ""));
+    assert_eq!(done(&mut r).1, 1, "typed instead");
 }
 
 #[test]
@@ -592,11 +592,17 @@ fn an_own_button_in_a_project() {
     is(press(&mut r, "x", Asked::Draft), "Chat box isn't empty", &["x"], "");
     is(press(&mut r, "x", Asked::No), "Copied, paste it in", &["x"], "x");
     let long = "x".repeat(8001);
-    for text in ["one\ntwo", long.as_str()] { is(press(&mut r, text, Asked::Sent), "Copied, paste it in", &[], text); }
+    for text in ["one\ntwo", long.as_str()] { is(press(&mut r, text, Asked::Sent), "Sent to Claude", &[text], ""); }
+    is(press(&mut r, "one\ntwo", Asked::No), "Copied, paste it in", &["one\ntwo"], "one\ntwo");
+    // The chat takes no file: a thread is asked to read it on this PC. When that can't be typed either, it is copied.
+    let (says, typed, copied) = press(&mut r, &long, Asked::No);
+    assert!(says == "Copied, paste it in" && copied == long && typed.len() == 2 && typed[0].1 == long && typed[1].1.contains("Start a thread"), "{typed:?}");
+    assert_eq!(fs::read_to_string(typed[1].1.split('"').find(|s| s.ends_with(".md")).unwrap()).unwrap(), long);
+    assert_eq!(press(&mut r, &long, Asked::Left).1.len(), 1, "it may be there already");
     // No project on screen.
     *r.project.lock().unwrap() = None;
     is(press(&mut r, "x", Asked::Elsewhere), "Open a chat or a project", &["x"], "");
-    is(press(&mut r, "one\ntwo", Asked::Elsewhere), "Open a chat or a project", &[], "");
+    is(press(&mut r, "one\ntwo", Asked::Elsewhere), "Open a chat or a project", &["one\ntwo"], "");
 }
 
 #[test]
@@ -1073,6 +1079,34 @@ fn own_button() {
     for _ in 0..12 { r.tick(1000); }
     assert_eq!((r.core.says.own.as_str(), r.core.is_sending), ("Copied, paste it in", false));
     assert!(!r.desk.copied.is_empty());
+}
+
+#[test]
+fn a_long_own_button_goes_as_a_file() {
+    let mut r = rig();
+    let long = "Do this å\n".repeat(1000);
+    let request = r.core.paths.home.join(".claude/usage-button/request.json");
+    r.chats(|c| c.can_take_own = true);
+    r.read();
+    r.core.send_own("Short one".into(), Says::Own, &mut r.desk);
+    assert!(fs::read_to_string(&request).unwrap().contains("\"Short one\"") && !r.folder.join("overlay-prompts").exists(), "sent as it is");
+    for _ in 0..12 { r.tick(1000); }
+    r.core.send_own(long.clone(), Says::Own, &mut r.desk);
+    assert_eq!((r.core.says.own.as_str(), r.core.is_sending), ("Sending...", true));
+    let sent: serde_json::Value = serde_json::from_slice(&fs::read(&request).unwrap()).unwrap();
+    let file = sent["text"].as_str().unwrap().split('"').nth(1).unwrap().to_string();
+    assert!(sent["chat"] == "abc" && sent["kind"] == "own" && fs::read_to_string(file).unwrap() == long);
+    // Nobody takes it: the person gets the whole prompt to paste, not the line.
+    r.desk.copied.clear();
+    for _ in 0..12 { r.tick(1000); }
+    assert!(r.core.says.own == "Copied, paste it in" && r.desk.copied == long);
+    // Without a folder for the file it is copied at once.
+    r.tick(4000);
+    r.desk.copied.clear();
+    r.chats(|c| c.folder = None);
+    r.read();
+    r.core.send_own(long.clone(), Says::Own, &mut r.desk);
+    assert!(!r.core.is_sending && r.desk.copied == long);
 }
 
 #[test]

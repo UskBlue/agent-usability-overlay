@@ -62,7 +62,7 @@ pub const GLYPHS: [&str; 10] = ["\u{E945}", "\u{E82F}", "\u{E8FB}", "\u{E943}", 
 pub const MOST_IDEAS: u32 = 200;
 pub const MOST_OWN: usize = 12;
 pub const LONGEST_NAME: usize = 18;
-pub const LONGEST_TEXT: usize = 1500;
+pub const LONGEST_TEXT: usize = 20_000;
 pub use overlay_model::HOME;
 /// Name, icon and prompt of the buttons that are offered while there are none.
 pub const STARTERS: [(&str, &str, &str); 3] = [
