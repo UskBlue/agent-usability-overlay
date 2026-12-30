@@ -5,7 +5,7 @@
 mod sys;
 mod window;
 
-use crate::{api::*, drag::Drag, keys::Combo, place::*, target::{choose, Target}};
+use crate::{api::*, drag::Drag, keys::Combo, place::*, target::Target};
 use overlay_model::Trouble;
 use std::{collections::{HashMap, VecDeque}, sync::Arc, time::{Duration, Instant}};
 use sys::{above, is_topmost, none, thread_and_pid, ticks, Owned};
@@ -23,12 +23,17 @@ pub mod testing {
     pub static FRONTS: AtomicU32 = AtomicU32::new(0);
     pub static WAKES: AtomicU32 = AtomicU32::new(0);
 }
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicU32, Ordering::{Relaxed, SeqCst}};
 
 const LOOK_AGAIN: Duration = Duration::from_millis(400);
 const TO_BE_SURE: Duration = Duration::from_secs(4);
 const IN_A_DRAG: Duration = Duration::from_millis(100);
 const LEAVE: Duration = Duration::from_secs(3);
+/// The app may be away for days, while the overlay of another app goes on.
+const IS_AWAY: Duration = Duration::from_secs(15);
+const KEYS_AGAIN: Duration = Duration::from_millis(20);
+/// The thread of the overlay that has the shortcuts, 0: none. Windows gives a key to one only, so the next one waits until they are let go.
+static KEYS: AtomicU32 = AtomicU32::new(0);
 const STAY: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOSIZE.0 | SWP_NOMOVE.0 | SWP_NOACTIVATE.0);
 
 struct PartWindow { h: HWND, is_stale: bool, shown: Option<Shape> }
@@ -43,9 +48,9 @@ struct Pending { id: MenuId, at: Anchor, by: By, is_wanted: bool }
 struct Standing { frame: Option<Rect>, dpi: u32, above: isize, is_there: bool, parts: [(Rect, bool); 3] }
 
 struct Overlay {
-    targets: Vec<Target>, /** Which of them it sits on. */ at: usize,
+    target: Target,
     app: HWND, pid: u32, scale: f64, is_shown: bool, wide: i32, told: Option<WindowId>,
-    parts: [PartWindow; 3], faces: [Face; 3], /** For each app. */ taken: Vec<Taken>, layout: Layout, tip: Option<HWND>,
+    parts: [PartWindow; 3], faces: [Face; 3], taken: Taken, layout: Layout, tip: Option<HWND>,
     torn: Vec<Torn>, menu: Option<Menu>, opening: Option<Opening>, pending: Option<Pending>, clicks: HashMap<MenuId, u32>, is_quick: bool, turned_at: Option<u32>, front_at: Option<Instant>,
     /// The window the mouse is on.
     hover: Option<(isize, Place)>,
@@ -60,6 +65,8 @@ struct Overlay {
 
 /// The window in front. On a desktop that is not shown there is none, so there a test says which.
 fn front() -> HWND { match testing::FRONT.load(Relaxed) { 0 => unsafe { GetForegroundWindow() }, h => HWND(h as _) } }
+/// One of this overlay's own windows. Those of the overlays of other apps are in this program too, on other threads.
+fn is_mine(h: HWND) -> bool { thread_and_pid(h).0 == unsafe { GetCurrentThreadId() } }
 fn index(part: Part) -> usize { match part { Part::Right => 0, Part::Middle => 1, Part::Left => 2 } }
 
 /// Sits on the app's title bar until `Desk::quit`. `make` gets what wakes it from other threads, and gives what is told of all events.
@@ -134,7 +141,7 @@ impl Overlay {
         let hook = |event| unsafe { SetWinEventHook(event, event, None, Some(window::on_change), 0, 0, WINEVENT_OUTOFCONTEXT) };
         let front_hooks = [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND].map(hook).into();
         Ok(Overlay {
-            taken: vec![Taken::default(); options.targets.len()], targets: options.targets, at: 0, app: none(), pid: 0, scale: 1.0, is_shown: false, wide: 0, told: None,
+            taken: Taken::default(), target: options.target, app: none(), pid: 0, scale: 1.0, is_shown: false, wide: 0, told: None,
             parts, faces: Default::default(), layout: Layout::default(), tip: None,
             menu: None, torn: Vec::new(), opening: None, pending: None, clicks: HashMap::new(), is_quick: false, turned_at: None, front_at: None, hover: None, drag: Drag::default(),
             combos: Vec::new(), are_paused: false, are_on: false, keyboard: HKL::default(), keys_at: None, refused: None,
@@ -211,16 +218,7 @@ impl Overlay {
 
     fn find(&mut self) {
         self.find_at = Instant::now() + TO_BE_SURE - Duration::from_millis(50);
-        let found: Vec<HWND> = self.targets.iter().map(sys::find).collect();
-        let front = thread_and_pid(front()).1;
-        let there: Vec<u8> = found.iter().map(|h| if h.is_invalid() { 0 } else { 1 + sys::is_there(*h) as u8 }).collect();
-        let at = choose(self.at, found.iter().position(|h| !h.is_invalid() && front != 0 && thread_and_pid(*h).1 == front), &there);
-        if at != self.at {
-            self.close_open_menu();
-            (self.at, self.layout, self.is_dirty) = (at, Layout::default(), true);
-            self.out.push_back(Event::App(at));
-        }
-        let app = found[at];
+        let app = sys::find(&self.target);
         if app != self.app { self.is_dirty = true; }
         self.app = app;
         INBOX.with(|i| i.app.set(app.0 as isize));
@@ -238,20 +236,20 @@ impl Overlay {
         if let Some(p) = sys::open(pid, PROCESS_SYNCHRONIZE) { self.program = Some(p); }
     }
 
-    /// Closes with the last of the apps. Two looks in a row, as it is away for a moment when it updates itself.
+    /// Two looks in a row, as it is away for a moment when it updates itself.
     fn look_whether_it_ended(&mut self, now: Instant) {
-        if self.app.is_invalid() && self.program.is_none() { self.program = self.targets.iter().find_map(sys::find_program); }
+        if self.app.is_invalid() && self.program.is_none() { self.program = sys::find_program(&self.target); }
         if self.app.is_invalid() && self.program.is_none() {
             self.misses += 1;
             if self.misses >= 2 { self.out.push_back(Event::AppEnded); }
-        } else { self.misses = 0; }
+        } else { if self.misses >= 2 { self.out.push_back(Event::AppBack); } self.misses = 0; }
         // Windows tells when that program ends.
-        self.leave_at = if self.program.is_some() { None } else { Some(now + LEAVE) };
+        self.leave_at = if self.program.is_some() { None } else { Some(now + if self.misses < 5 { LEAVE } else { IS_AWAY }) };
     }
 
     // Shortcuts.
 
-    fn is_in_front(&self) -> bool { let f = unsafe { GetForegroundWindow() }; !f.is_invalid() && (f == self.app || thread_and_pid(f).1 == std::process::id()) }
+    fn is_in_front(&self) -> bool { let f = unsafe { GetForegroundWindow() }; !f.is_invalid() && (f == self.app || is_mine(f)) }
     /// The keys are taken only while the app, or one of the menus, is in front.
     fn listen_keys(&mut self) { let on = self.is_shown && self.is_in_front(); self.listen(on); }
     fn listen(&mut self, on: bool) {
@@ -260,10 +258,11 @@ impl Overlay {
         self.keys_at = (on && sys::has_layouts()).then(|| Instant::now() + LOOK_AGAIN);
         let keyboard = if on { sys::front_layout() } else { self.keyboard };
         if on == self.are_on && keyboard == self.keyboard { return; }
-        let h = self.parts[0].h;
+        let (h, me) = (self.parts[0].h, unsafe { GetCurrentThreadId() });
+        if on && KEYS.compare_exchange(0, me, SeqCst, SeqCst).is_err_and(|has| has != me) { self.keys_at = Some(Instant::now() + KEYS_AGAIN); return; }
         if self.are_on { for i in 0..self.combos.len() { unsafe { _ = UnregisterHotKey(h, i as i32 + 1); } } }
         (self.are_on, self.keyboard) = (on, keyboard);
-        if !on { return; }
+        if !on { _ = KEYS.compare_exchange(me, 0, SeqCst, SeqCst); return; }
         let (mut taken, mut typing) = (Vec::new(), Vec::new());
         for (i, c) in self.combos.iter().enumerate() {
             let Some(c) = c else { continue };
@@ -343,7 +342,7 @@ impl Overlay {
         self.to_front(m.h);
         // Windows refuses it once something else was clicked: then the menu is no longer wanted.
         let now = unsafe { GetForegroundWindow() };
-        if !now.is_invalid() && thread_and_pid(now).1 != std::process::id() { self.close_open_menu(); }
+        if !now.is_invalid() && !is_mine(now) { self.close_open_menu(); }
     }
     fn close_open_menu(&mut self) { self.pending = None; if let Some(m) = self.menu.take() { self.front_at = None; self.end_menu(m); self.turned(); } }
     fn end_menu(&mut self, m: Menu) {
@@ -382,8 +381,7 @@ impl Overlay {
     }
     fn is_other_in_front(&self) -> bool {
         let front = unsafe { GetForegroundWindow() };
-        let pid = thread_and_pid(front).1;
-        !front.is_invalid() && pid != std::process::id() && pid != self.pid
+        !front.is_invalid() && !is_mine(front) && thread_and_pid(front).1 != self.pid
     }
 
     // The parts.
@@ -424,7 +422,7 @@ impl Overlay {
         self.lower();
         let wide = frame.wide();
         if wide != self.wide { self.wide = wide; self.out.push_back(Event::LookSoon); }
-        let spots = self.layout.place(&self.targets[self.at], scale, wide, &self.taken[self.at], &self.faces);
+        let spots = self.layout.place(&self.target, scale, wide, &self.taken, &self.faces);
         // Each directly over the last one, the first directly over the app, and never over other apps.
         let mut under = self.app;
         for (i, spot) in spots.into_iter().enumerate() {
@@ -479,7 +477,7 @@ impl Desk for Overlay {
         self.parts[i].is_stale = true;
         self.is_dirty = true;
     }
-    fn set_taken(&mut self, taken: Taken) { if self.taken[self.at] != taken { self.taken[self.at] = taken; self.is_dirty = true; } }
+    fn set_taken(&mut self, taken: Taken) { if self.taken != taken { self.taken = taken; self.is_dirty = true; } }
     fn set_cursor(&mut self, cursor: Cursor) { INBOX.with(|i| i.cursor.set(cursor)); }
 
     /// Each click counts at once, also quick ones. Where opening takes longer than the time between clicks, they have to wait: those only turn

@@ -1,6 +1,6 @@
 # overlay-titlebar
 
-Where an app's own icons are in its title bar, and which chat is on screen. From `Look.cs`.
+Where an app's own icons are in its title bar, and which chat is on screen.
 
 ```rust
 let watch = Watch::start(|| Uia::new().ok(), move |look| post_to_ui(look))?;   // both run on the thread that looks
@@ -13,7 +13,7 @@ watch.soon();                                                                   
 | `Span { l, r }`, `Span::fit`, `Span::fit_sync` | Pixels from the window's left edge, and finding a free place |
 | `Look` | One look: `taken`, `line`, `wide`, `names`, `project`, `is_read`, `title`, `window`. `taken_at(wide)` for another width |
 | `Look::chat_names()` | What `Snapshot::show` takes: None = could not be read, empty = no chat |
-| `Recent` | The C# `Bar.Seen`: `take(look, now)` for each look, then `names(app, title_now, now)`. **Use this, not `look.names`, for the chat that prompts go to** |
+| `Recent` | `take(look, now)` for each look, then `names(app, title_now, now)`. **Use this, not `look.names`, for the chat that prompts go to** |
 | `look_now(&screen, target)` | A whole look at this moment, for just before a prompt is sent. None if it is not sure. Takes some 50 to 100 ms: not on the drawing thread. Needs a `Uia` made on the same thread |
 | `Watch` | The thread. `set_target`, `soon`, `looks`. Ends when dropped |
 | `TargetApp`, `CLAUDE`, `ANTIGRAVITY`, `NameFrom` | An app as data: class, program, heights, what its three window buttons take (`caption`), where the overlay may begin (`from`, `sync_from`), where the chat's name is. Lengths at 96 dpi |
@@ -24,7 +24,7 @@ watch.soon();                                                                   
 
 The `Bar` uses `to = wide - px(caption + 6)`, `from = px(from)` and Sync from `px(sync_from)`, in place of the fixed 138, 300 and 286.
 
-Call `soon()` when, as in C#: the window's name changes (0x800C), another window comes to the front (0x0003), a click in the app ends (0x0009), the keyboard goes elsewhere in it (0x8005), or its width is another.
+Call `soon()` when the window's name changes (0x800C), another window comes to the front (0x0003), a click in the app ends (0x0009), the keyboard goes elsewhere in it (0x8005), or its width is another.
 
 `Uia::new()` sets its thread to real pixels. The program itself should be per-monitor aware too (manifest).
 

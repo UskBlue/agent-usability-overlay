@@ -1,6 +1,6 @@
 //! What the overlay does. Everything here runs on one thread; slow work goes to others, which send back what to do next.
-use crate::{outside::*, sheet::*};
-use overlay_actions::{self as actions, ask, courier::{Kind, Wait}, gallery, keys::Action, menu::Page, picks::{self, Got, Walks}, quiet::{self, Kept, Quiet}, reports::{self, InProject, Schedule, Schedules, Waits}, todo, Courier, SavePoint, DIDNT_WORK};
+use crate::{outside::*, sheet::*, talk::{self, Talk}, together::Together};
+use overlay_actions::{self as actions, ask, courier::{Kind, Wait}, gallery, keys::Action, menu::Page, picks::{self, Got, Walks}, quiet::{self, Kept, Quiet}, reports::{self, Schedule, Schedules, Waits, Wish}, todo, SavePoint, DIDNT_WORK};
 use overlay_claude::walks::{Ask, Found};
 use overlay_menus::{self as menus, Effect, Facts, MenuState};
 use overlay_model::{time::{self, Ms}, App, Chat, Provider, Snapshot, Trouble};
@@ -19,7 +19,7 @@ type Later = Box<dyn FnOnce(&mut Core, &mut dyn Desk)>;
 #[derive(Clone)]
 pub struct Post { to: mpsc::Sender<News>, waker: Waker }
 impl Post {
-    fn send(&self, act: impl FnOnce(&mut Core, &mut dyn Desk) + Send + 'static) { if self.to.send(Box::new(act)).is_ok() { self.waker.wake(); } }
+    pub(crate) fn send(&self, act: impl FnOnce(&mut Core, &mut dyn Desk) + Send + 'static) { if self.to.send(Box::new(act)).is_ok() { self.waker.wake(); } }
 }
 
 /// Picks for a project's main chat are tried again this often, in ms, for half an hour. Then they stay in the menu.
@@ -50,7 +50,6 @@ const DRAW: TimerId = 1;
 /// Those from here on are used once.
 const FIRST_LATER: TimerId = 100;
 const TWO_CLICKS: u32 = 500;
-const NO_FOLDER: &str = "Open a Code chat first";
 const NO_CHAT_OR_PROJECT: &str = "Open a chat or a project";
 /// So many letters are written in the box of a project's chat at most.
 const MOST_LINE: usize = 8000;
@@ -86,7 +85,7 @@ impl Road {
     }
 }
 
-/// All that is about one app. The overlay sits on one at a time; the others wait with what was last read, so that it shows at once.
+/// All that is read of the overlay's app.
 struct Side {
     app: App, ask_reader: mpsc::Sender<()>, is_reading: bool, read_at: Ms,
     shot: Snapshot, recent: Recent, last_open: String, names: Option<Vec<String>>, caps: actions::Caps, lists: Lists,
@@ -102,7 +101,7 @@ impl Side {
                 if let Some((pcs, link)) = &pcs { let list: Arc<str> = net::answer(&shot).into(); link.set_answer(list.clone()); pcs.set_answer(list); }
                 shot
             }));
-            back.send(move |c, d| c.has_read(app, read.ok(), d)); // One that failed is tried again in a few seconds.
+            back.send(move |c, d| c.has_read(read.ok(), d)); // One that failed is tried again in a few seconds.
         });
         let mut shot = Snapshot::default();
         (shot.app, shot.is_reading) = (app, true);
@@ -127,14 +126,14 @@ impl Side {
 struct Carry { item: Item, part: Part, from: (i32, i32), is_moving: bool, to: Option<Gap>, ghost: Pixels }
 
 pub struct Core {
-    /** The app it sits on. */ side: Side, others: Vec<Side>, apps: Vec<App>, plugin: Arc<dyn Fn(bool) -> Result<(), Trouble> + Send + Sync>,
+    side: Side, talk: Box<dyn Talk>, together: Together, plugin: Arc<dyn Fn(bool) -> Result<(), Trouble> + Send + Sync>,
     paths: Arc<actions::Paths>, post: Post, inbox: mpsc::Receiver<News>,
     open: Box<dyn Fn(&Page) -> bool>, title: Box<dyn Fn(u64) -> String>, is_in_front: Box<dyn Fn(Option<u64>) -> bool>, is_shift: Box<dyn Fn() -> bool>, watch: Box<dyn Fn(Watching)>,
     download: Download, published: Read<String>, update: Read<bool>, can_update: bool, bad_version: u32, hand_over: Box<dyn Fn() -> Option<&'static str>>, stands: Box<dyn Fn()>,
     pcs: Option<(Arc<net::Pcs>, Arc<net::Link>)>, is_updated: bool, tries: bool,
 
     window: Option<u64>,
-    choices: actions::Choices, state: MenuState, sync: Arc<GitSync>, courier: Courier,
+    choices: actions::Choices, state: MenuState, sync: Arc<GitSync>,
     /** What earlier walks took, and for which chat and when that was read. */ walked: Found, walked_for: (Option<PathBuf>, Ms), read_walked: Arc<dyn Fn(Option<PathBuf>) -> Found + Send + Sync>,
     walks: Walks, /** Picks that no chat took yet: the walk they are from, and the words. */ waiting: Option<(picks::Walk, String)>, /** Goes up with each press, so that only the last one is still tried. */ picks_turn: u32, schedules: Schedules, todos: todo::Lists,
     says: ui::Says, turns: [u32; 7], is_sending: bool, is_quitting: bool, is_alone: bool, make_project: MakeProject, ask_project: AskProject, project_here: ProjectHere, fire: Fire, vault: Vault, quiet: Quiet, setup: Option<Setup>, is_replaced: bool, has_new: bool, wants_pcs: bool,
@@ -162,15 +161,15 @@ impl Core {
         let post = Post { to, waker };
         let looked = post.clone();
         let watch = (o.watch)(Box::new(move |look| looked.send(|c, d| c.looked(look, d))));
-        let paths = Arc::new(o.paths);
+        let paths = Arc::new(o.paths.of(o.app));
         let (choices, quiet) = (actions::Choices::new(&paths.choices()), Quiet::new(&paths));
         let mut big = paths.system.clone();
         big.push(paths.home.clone());
         let sync = Arc::new(GitSync::new(paths.sync(), sync::Places { big, saves: paths.saves.clone() }));
-        let apps = o.readers.iter().map(|r| r.0).collect();
-        let mut others: Vec<Side> = o.readers.into_iter().map(|(app, reader)| Side::new(app, reader, o.pcs.clone().filter(|_| app == App::Claude), actions::Caps::new(&paths, app), post.clone())).collect();
+        let app = o.app;
+        o.together.join(app, post.clone());
         Core {
-            side: others.remove(0), others, apps, plugin: o.plugin, torn: vec![], grab: None, courier: Courier::new(&paths), walked: Found::default(), walked_for: (None, 0), read_walked: o.walked, walks: Walks::new(&paths.walks()), waiting: None, picks_turn: 0, schedules: Schedules::new(&paths, time::now()), todos: todo::Lists::new(&paths, time::now()), post, inbox, open: o.open, title: o.title, is_in_front: o.is_in_front, is_shift: o.is_shift, watch, download: o.download, published: o.published, update: o.update,
+            side: Side::new(app, o.reader, o.pcs.clone(), actions::Caps::new(&paths, app), post.clone()), talk: talk::of(app, &paths), together: o.together, plugin: o.plugin, torn: vec![], grab: None, walked: Found::default(), walked_for: (None, 0), read_walked: o.walked, walks: Walks::new(&paths.walks()), waiting: None, picks_turn: 0, schedules: Schedules::new(&paths, time::now()), todos: todo::Lists::new(&paths, time::now()), post, inbox, open: o.open, title: o.title, is_in_front: o.is_in_front, is_shift: o.is_shift, watch, download: o.download, published: o.published, update: o.update,
             can_update: o.can_update, bad_version: o.bad_version, hand_over: o.hand_over, stands: o.stands, pcs: o.pcs, is_updated: o.is_updated, tries: o.tries,
             window: None,
             state: MenuState { choices: to_menus(&choices), ..Default::default() }, choices, sync, paths,
@@ -188,8 +187,7 @@ impl Core {
                 let left = 4000 - (time::now() - self.side.read_at);
                 if left <= 0 { self.refresh(desk); } else { desk.set_timer(REFRESH, Duration::from_millis(left.min(4000) as u64)); }
             } else { self.text.rest(); },
-            Event::App(at) => self.go_to(at, desk),
-            Event::Window(id) => { self.window = id; if id.is_some() { self.is_alone = false; } (self.watch)(Watching::At(self.side.app, id)); self.check_open(); }
+            Event::Window(id) => { self.window = id; if id.is_some() { self.set_alone(false); } (self.watch)(Watching::At(self.side.app, id)); self.check_open(); }
             Event::LookSoon => { (self.watch)(Watching::Soon); self.check_open(); }
             Event::Shape { .. } => {}
             Event::Mouse { on, what } => self.mouse(on, what, desk),
@@ -209,8 +207,9 @@ impl Core {
             Event::Timer(DRAW) => {}
             Event::Timer(id) => if let Some(act) = self.later.remove(&id) { act(self, desk); },
             Event::Woken => while let Ok(act) = self.inbox.try_recv() { act(self, desk); },
-            // Closes with the last app, once no file can be left half written.
-            Event::AppEnded => { self.is_alone = true; if !self.doing().is_busy() { self.end(desk); } }
+            // The program closes with the last app, once no file can be left half written. Until then this overlay waits for its app, out of sight.
+            Event::AppEnded => { self.set_alone(true); if self.together.are_all_alone() && !self.all_doing().is_busy() { self.end_all(desk); } }
+            Event::AppBack => self.set_alone(false),
         }
         self.show(desk);
     }
@@ -224,7 +223,7 @@ impl Core {
         self.watch_picks(desk);
         self.refresh(desk);
         self.after(8_000, desk, |c, d| c.look_for_new(true, 0, d));
-        self.after(20_000, desk, |c, _| (c.stands)());
+        self.after(20_000, desk, |c, _| if c.together.is_first(c.side.app) { (c.stands)() });
         self.each_hour(desk);
         if self.tries { self.after(3_000, desk, |c, d| c.try_menu(0, d)); }
     }
@@ -250,59 +249,47 @@ impl Core {
 
     fn is_shared(&self) -> bool { self.pcs.as_ref().is_some_and(|(pcs, link)| net::menu::is_shared(Some(link), Some(pcs))) }
 
-    /// The overlay goes to another app: all it shows is of that one from here on. Work that was begun for the one before goes on.
-    fn go_to(&mut self, at: usize, desk: &mut dyn Desk) {
-        let Some(to) = self.apps.get(at).and_then(|app| self.others.iter().position(|s| s.app == *app)) else { return };
-        self.put_away(desk);
-        self.let_go(false, desk);
-        std::mem::swap(&mut self.side, &mut self.others[to]);
-        // Menus that were torn off stay, and go along.
-        let from = &self.others[to].lists;
-        (self.side.lists.is_usage_torn, self.side.lists.is_logistics_torn) = (from.is_usage_torn, from.is_logistics_torn);
-        (self.window, self.usage_view, self.hover, self.state.asked, self.is_alone) = (None, None, None, None, false);
-        self.find_open();
-        self.redraw_torn_menus();
-        self.refresh(desk);
+    fn set_alone(&mut self, is: bool) { self.is_alone = is; self.together.set_alone(self.side.app, is); }
+    /// Keeps what the person chose, for the overlays of the other apps too.
+    fn keep_choices(&mut self) {
+        from_menus(&self.state.choices, &mut self.choices);
+        self.choices.save();
+        self.is_bar_old = true;
+        self.together.set_choices(self.choices.clone());
+        self.together.tell(self.side.app, |c, d| c.take_choices(d));
     }
-    /// Reports, picks and maxes are for Claude's chats, also while the overlay sits on another app.
-    fn claude(&self) -> Option<&Side> { std::iter::once(&self.side).chain(&self.others).find(|s| s.app == App::Claude) }
+    /// Something was chosen in the overlay of another app. What is being typed here goes first.
+    fn take_choices(&mut self, desk: &mut dyn Desk) {
+        if self.state.typing.is_some() { self.after(1000, desk, |c, d| c.take_choices(d)); return; }
+        let Some(new) = self.together.choices() else { return };
+        self.state.take_choices(to_menus(&new));
+        self.choices = new;
+        self.is_bar_old = true;
+        self.set_shortcuts(desk);
+        self.redraw_menus();
+    }
 
-    /// So many seconds between two reads. Nobody sees an app's chats while it is hidden: half a minute is enough then, unless another PC may be showing them. A chat with a max works on while hidden, too.
-    fn pace(&self, side: &Side, is_seen: bool) -> u64 { if is_seen || side.app == App::Claude && self.is_shared() { 4 } else if !side.caps.all.is_empty() { 10 } else { 30 } }
+    /// So many seconds between two reads. Nobody sees the chats while the overlay is hidden: half a minute is enough then, unless another PC may be showing them. A chat with a max works on while hidden, too.
+    fn pace(&self, is_seen: bool) -> u64 { if is_seen || self.is_shared() { 4 } else if !self.side.caps.all.is_empty() { 10 } else { 30 } }
     fn refresh(&mut self, desk: &mut dyn Desk) {
-        let now = time::now();
-        let mut next = self.pace(&self.side, desk.is_shown() || !self.torn.is_empty());
         self.side.ask();
-        for i in 0..self.others.len() {
-            let every = self.pace(&self.others[i], false);
-            next = next.min(every);
-            // Half a second early is better than a whole turn late.
-            if now - self.others[i].read_at >= every as Ms * 1000 - 500 { self.others[i].ask(); }
-        }
-        desk.set_timer(REFRESH, Duration::from_secs(next));
+        desk.set_timer(REFRESH, Duration::from_secs(self.pace(desk.is_shown() || !self.torn.is_empty())));
     }
-    fn has_read(&mut self, app: App, shot: Option<Snapshot>, desk: &mut dyn Desk) {
-        let is_here = app == self.side.app;
-        let Some(side) = std::iter::once(&mut self.side).chain(&mut self.others).find(|s| s.app == app) else { return };
-        side.is_reading = false;
+    fn has_read(&mut self, shot: Option<Snapshot>, desk: &mut dyn Desk) {
+        self.side.is_reading = false;
         let Some(shot) = shot else { return };
-        side.shot = shot;
-        if app != App::Claude { for c in &mut side.shot.chats { c.app_id = None; } } // Only Claude has links to its chats.
-        side.look_caps();
-        let mut has_news = false;
-        if app == App::Claude {
-            has_news = self.todos.look(&side.shot);
-            let todos = &self.todos;
-            self.schedules.look(&side.shot, |c| todos.is_up_to_date(&c.id, c.last_at), time::now());
-        }
-        if is_here {
-            let theme = Theme::of(!desk.is_dark());
-            if theme != self.theme { self.theme = theme; }
-            self.find_open();
-            // The answer shows up in the list the person is looking at.
-            if has_news && self.state.is_on_todo && self.is_drawing(Menu::Report) { self.redraw_menus(); } else { self.redraw_torn_menus(); }
-        } else { side.show(); }
-        if app == App::Claude { self.ask_by_schedule(desk); }
+        self.side.shot = shot;
+        if !self.talk.has_links() { for c in &mut self.side.shot.chats { c.app_id = None; } }
+        self.side.look_caps();
+        let can_ask = self.talk.caps().report;
+        let has_news = can_ask && self.todos.look(&self.side.shot);
+        if can_ask { let todos = &self.todos; self.schedules.look(&self.side.shot, |c| todos.is_up_to_date(&c.id, c.last_at), time::now()); }
+        let theme = Theme::of(!desk.is_dark());
+        if theme != self.theme { self.theme = theme; }
+        self.find_open();
+        // The answer shows up in the list the person is looking at.
+        if has_news && self.state.is_on_todo && self.is_drawing(Menu::Report) { self.redraw_menus(); } else { self.redraw_torn_menus(); }
+        if can_ask { self.ask_by_schedule(desk); }
     }
     fn looked(&mut self, look: Look, desk: &mut dyn Desk) {
         // One of a window that is no longer there.
@@ -333,10 +320,7 @@ impl Core {
 
     // ---- Drawing ----
 
-    fn caps(&self) -> menus::Caps {
-        // Walks and new chats go through links and a mod of Claude's own. Which of Antigravity's chats is open is not known, so nothing is done with a chat's folder there.
-        if self.side.app == App::Claude { menus::Caps::ALL } else { menus::Caps { walk: false, handoff: false, project: false, report: false, pcs: false, saves: false, projects: false, ..menus::Caps::ALL } }
-    }
+    fn caps(&self) -> menus::Caps { self.talk.caps() }
     fn shown(&self) -> Shown {
         let (caps, c) = (self.caps(), &self.state.choices);
         let is = |part: &str| caps.has(part) && c.shows(part);
@@ -441,7 +425,9 @@ impl Core {
             self.cursor = cursor;
             desk.set_cursor(match cursor { ui::Cursor::Arrow => platform::Cursor::Arrow, ui::Cursor::Hand => platform::Cursor::Hand, ui::Cursor::Beam => platform::Cursor::Text });
         }
-        desk.hold_log_off(self.doing().holds_up());
+        let doing = self.doing();
+        self.together.set_doing(self.side.app, doing);
+        desk.hold_log_off(doing.holds_up());
         let next = if desk.is_shown() { self.strips.iter().filter_map(|s| s.next(now)).chain(self.sheet.as_ref().and_then(|s| s.next(now))).min() } else { None };
         let next = next.into_iter().chain(self.torn.iter().filter_map(|s| s.next(now))).min();
         match next { Some(ms) => desk.set_timer(DRAW, Duration::from_millis(ms.max(1) as u64)), None => desk.stop_timer(DRAW) }
@@ -785,16 +771,14 @@ impl Core {
         match action {
             ListAction::OpenChat(id) => {
                 self.close(Menu::Usage, desk);
-                // The app's own link to a chat. The id is checked, as it comes from a file.
-                let is_id = id.strip_prefix("local_").is_some_and(|i| i.len() == 36 && i.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'));
-                if self.side.app == App::Claude && is_id { (self.open)(&Page::Web(format!("claude://claude.ai/epitaxy/{id}"))); }
+                if let Some(page) = self.talk.link_to(&id) { (self.open)(&page); }
             }
             ListAction::SetMax(cap) => { self.side.caps.set(cap); self.side.look_caps(); self.redraw_sheet(); self.redraw_torn(); }
             ListAction::SetPlugin(is_on) => {
                 let plugin = self.plugin.clone();
                 self.side.lists.plugin_words.clear();
                 self.work(move || plugin(is_on), |c, d, done| {
-                    if let Err(t) = done { for s in std::iter::once(&mut c.side).chain(&mut c.others).filter(|s| s.app != App::Claude) { s.lists.plugin_words = t.0.clone(); } }
+                    if let Err(t) = done { c.side.lists.plugin_words = t.0; }
                     c.redraw_sheet();
                     c.redraw_torn();
                     c.refresh(d);
@@ -828,7 +812,7 @@ impl Core {
     fn carry_out(&mut self, effects: Vec<Effect>, desk: &mut dyn Desk) {
         for effect in effects {
             match effect {
-                Effect::Save => { from_menus(&self.state.choices, &mut self.choices); self.choices.save(); self.is_bar_old = true; }
+                Effect::Save => self.keep_choices(),
                 Effect::Redraw | Effect::PartsChanged => { self.is_bar_old = true; self.redraw_menus(); }
                 Effect::MarkIdea { number, name, mark, folder } => { let _ = gallery::mark(&folder, &[(number as i32, name, mark)]); }
                 Effect::SendPicks => { self.close(Menu::Walk, desk); self.send_picks(desk); }
@@ -840,7 +824,7 @@ impl Core {
                 Effect::TurnTask(chat, number) => self.todos.turn(&chat, number),
                 Effect::DropTodo(chat) => self.todos.drop(&chat),
                 Effect::StartAsking(every) => self.start_asking(every, desk),
-                Effect::StopAsking(id) if self.schedules.projects.iter().any(|p| p.project == id) => self.stop_in_project(id, desk),
+                Effect::StopAsking(id) if self.schedules.of(&id).is_none() && self.schedules.projects.iter().any(|p| p.project == id) => self.stop_in_project(id, desk),
                 Effect::StopAsking(chat) => { self.schedules.stop(&chat); self.is_bar_old = true; }
                 Effect::HideAsking(project) => { self.schedules.drop_project(&project); }
                 Effect::Press(n) => { self.close(Menu::Mine, desk); self.press_own(n, desk); }
@@ -894,12 +878,17 @@ impl Core {
         // Another button can be pressed while the last words still show.
         self.after(if matches!(on, Says::Save | Says::Sync) { 5000 } else { 4000 }, desk, move |c, _| if c.turns[on as usize] == turn { c.words(on).clear(); c.is_bar_old = true; });
     }
-    fn no_chat(&self) -> &'static str { if self.side.app == App::Claude { NO_FOLDER } else { "Open a chat first" } }
+    fn no_chat(&self) -> &'static str { self.talk.no_chat() }
 
+    /// The window that a project's main chat can be read and typed in.
+    fn project_window(&self) -> Option<u64> { self.window.filter(|_| self.talk.has_projects()) }
+
+    /// What the overlays of all apps are in the middle of: they are one program.
+    fn all_doing(&self) -> Doing { self.together.doing(self.side.app, self.doing()) }
     fn doing(&self) -> Doing {
         Doing {
             is_saving: !self.says.save.is_empty(), is_making_new: !self.says.new.is_empty(), is_syncing: !self.says.sync.is_empty(), is_sending: self.is_sending, is_replaced: self.is_replaced,
-            is_ending: self.is_quitting || self.is_alone, is_in_hand: self.is_in_hand(false), is_own_open: self.is_open(Menu::Mine),
+            is_ending: self.is_quitting || self.together.are_all_alone(), is_in_hand: self.is_in_hand(false), is_own_open: self.is_open(Menu::Mine),
         }
     }
     /// A project's files are being saved or changed.
@@ -917,7 +906,7 @@ impl Core {
     /// Looks once a second whether the chat took the words.
     fn wait_taken(&mut self, mut wait: Wait, desk: &mut dyn Desk, then: Box<dyn FnOnce(&mut Core, &mut dyn Desk, bool)>) {
         self.is_sending = true;
-        self.after(1000, desk, move |c, d| match wait.look(&c.courier) {
+        self.after(1000, desk, move |c, d| match c.talk.is_taken(&mut wait) {
             None => c.wait_taken(wait, d, then),
             Some(is_sent) => { c.is_sending = false; then(c, d, is_sent); }
         });
@@ -931,24 +920,29 @@ impl Core {
     fn send_own_then(&mut self, text: String, on: Says, desk: &mut dyn Desk, then: impl FnOnce(&mut Core, &str) + 'static) {
         if self.is_sending { return; }
         let Some((id, can)) = self.here().map(|c| (c.id.clone(), c.can_take_own)) else {
-            // A project that was linked takes them quietly. They are never typed there, as they can be long.
-            if let (App::Claude, Some(window), false) = (self.side.app, self.window, self.quiet.all().is_empty()) {
+            // Only one line can be typed in a project's main chat; longer words are copied there.
+            let is_own = matches!(on, Says::Own);
+            if let (Some(window), true) = (self.project_window(), is_own || !self.quiet.all().is_empty()) {
                 self.is_sending = true;
                 self.say(on, "Sending...", false, desk);
-                let road = self.road();
-                self.work(move || Ok(road.send(Some(window), &text, None, None)), move |c, d, done| match done {
+                let (road, line) = (self.road(), Some(text.trim()).filter(|t| is_own && !t.contains('\n') && t.len() <= MOST_LINE).map(String::from));
+                self.work(move || Ok((road.send(Some(window), &text, line.as_deref(), None), text)), move |c, d, done| match done {
                     Err(_) => { c.is_sending = false; c.say(on, DIDNT_WORK, true, d); }
-                    Ok(r) => { let nowhere = if c.quiet.of(&r.project).is_some() { "Didn't go, try again" } else { c.no_chat() }; c.end_reach(on, &r, "", nowhere, d); }
+                    Ok((mut r, text)) => {
+                        if is_own && r.way == Way::None && !r.project.is_empty() { r.way = Way::Typed(Asked::No); }
+                        let nowhere = if is_own { NO_CHAT_OR_PROJECT } else { c.no_chat() };
+                        c.end_reach(on, &r, &text, nowhere, d);
+                    }
                 });
                 return;
             }
             // Of an app whose open chat is not known, only the person can tell which one it is for.
-            let words = if self.side.app == App::Claude { self.no_chat() } else if desk.copy(&text).is_ok() { "Copied, paste it in" } else { DIDNT_WORK };
+            let words = if self.talk.knows_open_chat() { self.no_chat() } else if desk.copy(&text).is_ok() { "Copied, paste it in" } else { DIDNT_WORK };
             self.say(on, words, true, desk);
             return;
         };
         let copy = move |c: &mut Core, d: &mut dyn Desk, text: &str| { let words = if d.copy(text).is_ok() { "Copied, paste it in" } else { DIDNT_WORK }; c.say(on, words, true, d); };
-        if !can || self.courier.send(&id, &text, Kind::Own).is_err() { copy(self, desk, &text); then(self, &id); return; }
+        if !can || self.talk.send(&id, &text, Kind::Own).is_err() { copy(self, desk, &text); then(self, &id); return; }
         self.say(on, "Sending...", false, desk);
         self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| { if is_sent { c.say(on, "Sent to Claude", true, d); } else { copy(c, d, &text); } then(c, &id); }));
     }
@@ -983,13 +977,13 @@ impl Core {
         from_menus(&self.state.choices, &mut self.choices); // Also what is still being typed.
         let here = self.here().cloned();
         // The main chat of a project is not one of the chats that are read here.
-        if let (None, App::Claude, Some(window)) = (&here, self.side.app, self.window) { return self.walk_in_project(window, desk); }
-        // The page goes in the project's folder. Without it Claude makes one itself, as it always did.
+        if let (None, Some(window)) = (&here, self.project_window()) { return self.walk_in_project(window, desk); }
+        // The page goes in the project's folder. Without it Claude makes one itself.
         let code = net::Pcs::new_code();
         let ready = here.as_ref().and_then(|c| c.folder.as_deref()).filter(|f| self.paths.check(f).is_ok()).and_then(|f| gallery::prepare(f, &self.choices, &code).ok());
         let text = ready.as_ref().map_or_else(|| ask::walk(&self.choices), |r| gallery::walk(&self.choices, r));
         let id = ready.map(|r| (r.id, code));
-        let is_sent = here.as_ref().is_some_and(|c| c.can_take_prompts && self.courier.send(&c.id, &text, Kind::Walk).is_ok());
+        let is_sent = here.as_ref().is_some_and(|c| c.can_take_prompts && self.talk.send(&c.id, &text, Kind::Walk).is_ok());
         if !is_sent { self.walk_in_new(here, &text, id, desk); return; }
         self.say(Says::Walk, "Sending...", false, desk);
         self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| if is_sent { c.open_walk(here.as_ref(), id.as_ref(), true, d); c.say(Says::Walk, "Sent to Claude", true, d); } else { c.walk_in_new(here, &text, id, d); }));
@@ -1024,7 +1018,7 @@ impl Core {
         self.watch_picks(desk);
     }
     /// What is copied is looked at only while a walk takes picks.
-    fn watch_picks(&mut self, desk: &mut dyn Desk) { let is_open = self.setup.is_some() || self.walks.is_open(time::now()); desk.watch_copies(self.claude().is_some() && is_open); }
+    fn watch_picks(&mut self, desk: &mut dyn Desk) { let is_open = self.setup.is_some() || self.walks.is_open(time::now()); desk.watch_copies(self.caps().walk && is_open); }
     /// Something was copied. Anything without the code of an open walk is left alone, and not kept or told anywhere.
     fn copied(&mut self, desk: &mut dyn Desk) {
         if self.setup.is_some() {
@@ -1033,7 +1027,7 @@ impl Core {
             if token.is_some() { let _ = desk.copy(""); } // It has no business there any longer.
             if task.is_some() || token.is_some() { self.take_fire(task, token, desk); return; }
         }
-        if self.claude().is_none() || !self.walks.is_open(time::now()) { self.watch_picks(desk); return; }
+        if !self.caps().walk || !self.walks.is_open(time::now()) { self.watch_picks(desk); return; }
         let Some(text) = desk.peek(picks::START, picks::MOST) else { return };
         match self.walks.take(&text, time::now()) {
             Got::Nothing => {}
@@ -1062,10 +1056,10 @@ impl Core {
         if self.is_sending { self.picks_later(tries, desk); return; }
         if !walk.project.is_empty() && !tries.is_quiet_over && self.quiet.of(&walk.project).is_some() { self.picks_quietly(walk.project, words, tries, desk); return; }
         if !walk.project.is_empty() { self.picks_to_project(walk.project, words, tries, desk); return; }
-        let chat = self.claude().into_iter().flat_map(|s| &s.shot.chats).filter(|c| c.pc.is_none()).find(|c| if walk.chat.is_empty() { c.folder.as_deref() == Some(&walk.folder) && c.saved_at.as_deref().is_some_and(|s| picks::began(s, &walk.id)) } else { c.id == walk.chat });
+        let chat = self.side.shot.chats.iter().filter(|c| c.pc.is_none()).find(|c| if walk.chat.is_empty() { c.folder.as_deref() == Some(&walk.folder) && c.saved_at.as_deref().is_some_and(|s| picks::began(s, &walk.id)) } else { c.id == walk.chat });
         let chat = chat.map(|c| (c.id.clone(), c.can_take_prompts));
         if let Some((id, _)) = chat.as_ref().filter(|_| walk.chat.is_empty()) { self.walks.found(&walk.id, id); }
-        let is_on_its_way = chat.is_some_and(|(id, can)| can && self.courier.send(&id, &words, Kind::Walk).is_ok());
+        let is_on_its_way = chat.is_some_and(|(id, can)| can && self.talk.send(&id, &words, Kind::Walk).is_ok());
         if !is_on_its_way { self.say(Says::Walk, PASTE, true, desk); return; }
         self.say(Says::Walk, "Sending picks...", false, desk);
         self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| {
@@ -1110,7 +1104,7 @@ impl Core {
     fn picks_to_project(&mut self, project: String, words: String, tries: Tries, desk: &mut dyn Desk) {
         let line = overlay_model::one_line(&words);
         if line.len() > MOST_LINE { self.say(Says::Walk, PASTE, true, desk); return; }
-        let Some(window) = self.window.filter(|_| self.side.app == App::Claude) else { self.picks_wait_for(WAITS_FOR[0], tries, desk); return };
+        let Some(window) = self.project_window() else { self.picks_wait_for(WAITS_FOR[0], tries, desk); return };
         self.is_sending = true;
         if tries.left == MOST_TRIES { self.say(Says::Walk, "Sending picks...", false, desk); }
         let ask = self.ask_project.clone();
@@ -1184,8 +1178,7 @@ impl Core {
         if c.idea.trim() != goal { return; }
         c.idea.clear();
         c.project_name.clear();
-        from_menus(&self.state.choices, &mut self.choices);
-        self.choices.save();
+        self.keep_choices();
         if self.is_drawing(Menu::Project) { self.redraw_menus(); }
     }
 
@@ -1199,7 +1192,7 @@ impl Core {
     /// The project on screen is the one that what is copied next belongs to, so it is looked up first.
     fn link_project(&mut self) {
         self.check_open();
-        let Some(window) = self.window.filter(|_| self.side.app == App::Claude && self.here().is_none()) else { self.say_quiet("Open the project's main chat first."); return };
+        let Some(window) = self.project_window().filter(|_| self.here().is_none()) else { self.say_quiet("Open the project's main chat first."); return };
         let (here, names) = (self.project_here.clone(), self.side.names.as_ref().and_then(|n| n.first().cloned()));
         self.work(move || Ok(here(window)), move |c, d, project| {
             let Ok(Some(project)) = project else { c.say_quiet("Open the project's main chat first."); return };
@@ -1289,11 +1282,15 @@ impl Core {
     fn start_report(&mut self, desk: &mut dyn Desk) {
         if !self.says.report.is_empty() || self.is_sending { return; }
         self.check_open();
-        let c = &self.state.choices;
+        let wish = self.wish();
         // The main chat of a project is not one of the chats that are read here.
-        if let (None, App::Claude, Some(window)) = (self.here(), self.side.app, self.window) { let line = reports::line(&c.report, &c.report_extra); return self.report_in_project(window, line, None, desk, |_, _, _| {}); }
-        let text = reports::words(&c.report, &c.report_extra);
-        self.send_own(text, Says::Report, desk);
+        if let (None, Some(window)) = (self.here(), self.project_window()) { let line = wish.line(false); return self.report_in_project(window, line, None, desk, |_, _, _| {}); }
+        self.send_own(wish.words(), Says::Report, desk);
+    }
+    /// How the person set up their reports.
+    fn wish(&self) -> Wish {
+        let c = &self.state.choices;
+        Wish { template: c.report.clone(), extra: c.report_extra.clone(), own: c.report_own.clone(), is_new_only: c.is_new_only, is_skipping: c.is_skipping, most_used: c.wait_at.trim_end_matches('%').parse().unwrap_or(0) }
     }
     /// Sends a line to the main chat of the project on screen, or of `only` that one: quietly when it is linked, else typed. `after` gets how it went, and the project's id or "".
     fn report_in_project(&mut self, window: u64, line: String, only: Option<String>, desk: &mut dyn Desk, after: impl FnOnce(&mut Core, Way, &str) + Send + 'static) {
@@ -1319,41 +1316,40 @@ impl Core {
     /// From now on the open chat is asked again and again, also while another one is on screen.
     fn start_asking(&mut self, every: Ms, desk: &mut dyn Desk) {
         self.check_open();
-        if let (None, App::Claude, Some(window)) = (self.here(), self.side.app, self.window) { return self.start_in_project(window, every, desk); }
+        if let (None, Some(window)) = (self.here(), self.project_window()) { return self.start_in_project(window, every); }
         let Some((chat, title)) = self.here().map(|c| (c.id.clone(), c.title.clone())) else { let words = self.no_chat(); self.say(Says::Report, words, true, desk); return };
-        let c = &self.state.choices;
-        let new = Schedule { chat, title, every, template: c.report.clone(), extra: c.report_extra.clone(), is_new_only: c.is_new_only, ..Default::default() };
+        self.keep_asking(Schedule { chat, title, every, wish: self.wish(), ..Default::default() }, desk);
+    }
+    fn keep_asking(&mut self, new: Schedule, desk: &mut dyn Desk) {
         if !self.schedules.start(new, time::now()) { self.say(Says::Report, DIDNT_WORK, true, desk); }
         self.is_bar_old = true;
         self.ask_by_schedule(desk);
     }
-    /// Claude makes the schedule in the main chat of a project and keeps it: the overlay would have to type there each time, over what the person is doing.
-    fn start_in_project(&mut self, window: u64, every: Ms, desk: &mut dyn Desk) {
-        if self.is_sending { return; }
-        // Claude takes none shorter, also when the menu was drawn for a Code chat.
-        let every = every.max(menus::SHORTEST_IN_PROJECT);
-        let (c, title) = (&self.state.choices, self.side.names.as_ref().and_then(|n| n.first()).cloned().unwrap_or_default());
-        let line = reports::set_up(&menus::every(every), &c.report, &c.report_extra, c.is_new_only);
-        self.report_in_project(window, line, None, desk, move |c, way, project| {
-            // It is there, or may be, or the person can still send it.
-            if matches!(way, Way::Quiet | Way::Unsure | Way::Typed(Asked::Sent | Asked::Left | Asked::No)) && !project.is_empty() { c.schedules.add_project(InProject { project: project.into(), title, every }); }
+    /// The main chat of the project on screen. Its line is typed each time, as there is no other way in.
+    fn start_in_project(&mut self, window: u64, every: Ms) {
+        let (title, wish) = (self.side.names.as_ref().and_then(|n| n.first()).cloned().unwrap_or_default(), self.wish());
+        let here = self.project_here.clone();
+        self.work(move || Ok(here(window)), move |c, d, project| {
+            let Ok(Some(chat)) = project else { let words = c.no_chat(); c.say(Says::Report, words, true, d); return };
+            c.keep_asking(Schedule { chat, title, every, wish, is_in_project: true, ..Default::default() }, d);
+            if c.is_drawing(Menu::Report) { c.redraw_menus(); }
         });
     }
     /// It stays on the list until Claude was really told.
     fn stop_in_project(&mut self, project: String, desk: &mut dyn Desk) {
-        let Some(window) = self.window.filter(|_| self.side.app == App::Claude && !self.is_sending) else { return };
+        let Some(window) = self.project_window().filter(|_| !self.is_sending) else { return };
         self.report_in_project(window, reports::turn_off(), Some(project), desk, |c, way, project| if matches!(way, Way::Quiet | Way::Typed(Asked::Sent)) { c.schedules.drop_project(project); });
     }
     /// Asks the chat whose time has come, one at a time. Nobody pressed anything, so nothing is copied when it can't be sent: it is tried again later.
     fn ask_by_schedule(&mut self, desk: &mut dyn Desk) {
         if self.is_sending || self.is_quitting || self.is_alone || self.is_replaced { return; }
-        let Some(claude) = self.claude() else { return };
-        let Some(s) = self.schedules.due(&claude.shot, |chat| claude.is_at_max(chat), time::now()) else { return };
+        let Some(s) = self.schedules.due(&self.side.shot, |chat| self.side.is_at_max(chat), time::now()) else { return };
+        if s.is_in_project { let s = s.clone(); return self.ask_project_by_schedule(s); }
         let (chat, at) = (s.chat.clone(), time::now());
-        let text = if s.is_new_only { self.todos.words(&chat) } else { reports::words(&s.template, &s.extra) };
+        let text = if s.wish.is_new_only && !s.wish.is_own() { self.todos.words(&chat) } else { s.wish.words() };
         let is_whole = text == todo::first();
-        let was_busy = claude.shot.chats.iter().any(|c| c.id == chat && c.is_busy);
-        if self.courier.send(&chat, &text, Kind::Own).is_err() { self.schedules.asked(&chat, false, was_busy, time::now()); return; }
+        let was_busy = self.side.shot.chats.iter().any(|c| c.id == chat && c.is_busy);
+        if self.talk.send(&chat, &text, Kind::Own).is_err() { self.schedules.asked(&chat, false, was_busy, time::now()); return; }
         self.say(Says::Report, "Asking...", false, desk);
         self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| {
             c.schedules.asked(&chat, is_sent, was_busy, time::now());
@@ -1362,14 +1358,54 @@ impl Core {
             if c.is_drawing(Menu::Report) { c.redraw_menus(); }
         }));
     }
+    /// Only while the project's main chat is on screen with an empty box. Until then its time stays, and that is looked at again after a while.
+    fn ask_project_by_schedule(&mut self, s: Schedule) {
+        self.schedules.hold(&s.chat, Waits::Project, time::now());
+        if s.held.is_none_or(|h| h.0 != Waits::Project) && self.is_drawing(Menu::Report) { self.redraw_menus(); }
+        // With a Code chat on screen it surely isn't there.
+        let Some(window) = self.project_window().filter(|_| self.here().is_none()) else { return };
+        let here = self.project_here.clone();
+        self.work(move || Ok(here(window)), move |c, _, project| {
+            // The person may have stopped it, or pressed something, meanwhile.
+            if project.ok().flatten().as_ref() != Some(&s.chat) || c.is_sending || c.schedules.of(&s.chat).is_none_or(|now| now.next > time::now()) { return; }
+            c.type_in_project(window, s);
+        });
+    }
+    fn type_in_project(&mut self, window: u64, s: Schedule) {
+        // One that Claude keeps for this project since version 29 would report as well.
+        let is_double = self.schedules.projects.iter().any(|p| p.project == s.chat);
+        let line = format!("{}{}", if is_double { reports::turn_off() + " " } else { String::new() }, s.wish.line(s.asked > 0));
+        let (ask, project) = (self.ask_project.clone(), s.chat);
+        self.is_sending = true;
+        self.work(move || Ok((ask(window, &line, Some(&project)).0, project)), move |c, d, done| {
+            c.is_sending = false;
+            let Ok((asked, project)) = done else { return };
+            let now = time::now();
+            match asked {
+                // Left in the box it is in the person's hands: typed again, it would be there twice.
+                Asked::Sent | Asked::Left => {
+                    c.schedules.asked(&project, true, false, now);
+                    if is_double && asked == Asked::Sent { c.schedules.drop_project(&project); }
+                    c.say(Says::Report, if asked == Asked::Sent { "Asked" } else { "Look in the chat box" }, true, d);
+                }
+                Asked::Elsewhere => c.schedules.hold(&project, Waits::Project, now),
+                Asked::Draft => c.schedules.hold(&project, Waits::Draft, now),
+                Asked::Many => c.schedules.hold(&project, Waits::Many, now),
+                Asked::No => { c.schedules.asked(&project, false, false, now); c.say(Says::Report, "Asks again soon", true, d); }
+            }
+            if c.is_drawing(Menu::Report) { c.redraw_menus(); }
+        });
+    }
     fn asks(&self) -> Vec<menus::Asks> {
         let (now, here) = (time::now(), self.here().map(|c| &c.id));
+        let project = if here.is_none() { self.side.names.as_ref().and_then(|n| n.first()) } else { None };
         self.schedules.all.iter().map(|s| menus::Asks {
-            is_here: here == Some(&s.chat), chat: s.chat.clone(), title: s.title.clone(), every: s.every, next: actions::local::Local::of(s.next).0,
+            is_here: if s.is_in_project { !s.title.is_empty() && project == Some(&s.title) } else { here == Some(&s.chat) }, chat: s.chat.clone(), title: if s.is_in_project && s.title.is_empty() { "A project".into() } else { s.title.clone() }, every: s.every, next: actions::local::Local::of(s.next).0,
             waits: if s.next > now { "" } else { match Schedules::waits(s, &self.side.shot, self.side.is_at_max(&s.chat), now) {
                 Waits::No => "asking now", Waits::Chat => "waits until the chat is open", Waits::Person => "waits for your answer there", Waits::Limit => "waits for your limit to reset", Waits::Max => "waits, the chat is at its max",
-            } }.into(), is_in_project: false,
-        }).chain(self.schedules.projects.iter().map(|p| menus::Asks { chat: p.project.clone(), title: if p.title.is_empty() { "A project".into() } else { p.title.clone() }, every: p.every, is_in_project: true, ..Default::default() })).collect()
+                Waits::Project => "waits until it's on screen", Waits::Draft => "waits for an empty chat box", Waits::Many => "waits, two chats on screen",
+            } }.into(), is_by_claude: false,
+        }).chain(self.schedules.projects.iter().map(|p| menus::Asks { chat: p.project.clone(), title: if p.title.is_empty() { "A project".into() } else { p.title.clone() }, every: p.every, is_by_claude: true, ..Default::default() })).collect()
     }
 
     // ---- Save points ----
@@ -1488,8 +1524,8 @@ impl Core {
     // ---- The overlay's own updates ----
 
     /// Looks for a newer version, for the red dot. It is installed when Sync is pressed, or at the start if Auto sync is on.
-    fn look_for_new(&mut self, is_start: bool, turn: u32, desk: &mut dyn Desk) {
-        let _ = desk;
+    fn look_for_new(&mut self, is_start: bool, turn: u32, _: &mut dyn Desk) {
+        if !self.together.is_first(self.side.app) { return; } // It tells the others.
         let is_first = is_start || !net::update::has_answer(); // Without a network at the start, the first answer counts as the start.
         let published = self.published.clone();
         self.work(move || { let mut n = 0; let is_new = net::update::is_newer(|| published().inspect(|t| n = actions::newer::number(t))); Ok((is_new, n)) }, move |c, d, done| {
@@ -1497,11 +1533,16 @@ impl Core {
             // The PC may just have woken up, without a network yet.
             if is_start && !net::update::has_answer() && turn < 5 { c.after(60_000, d, move |c, d| c.look_for_new(true, turn + 1, d)); return; }
             if !is_new || c.has_new { return; } // A failed look takes no dot away.
-            c.has_new = true;
-            c.is_bar_old = true;
+            c.set_new(true);
             if is_first && c.can_update && number != c.bad_version { c.auto_sync(d); }
         });
     }
+    fn set_new(&mut self, is: bool) {
+        (self.has_new, self.is_bar_old) = (is, true);
+        self.together.tell(self.side.app, move |c, _| (c.has_new, c.is_bar_old) = (is, true));
+    }
+    /// The new version is in place, or was put away again: until all have ended, nothing new is begun.
+    fn set_replaced(&mut self, is: bool) { self.is_replaced = is; self.together.tell(self.side.app, move |c, _| c.is_replaced = is); }
     /// Waits while a menu is open, so nothing disappears under the person's hands.
     fn auto_sync(&mut self, desk: &mut dyn Desk) {
         if !self.state.choices.is_auto_sync || !self.has_new { return; }
@@ -1510,6 +1551,7 @@ impl Core {
     }
     fn start_update(&mut self, folder: Option<String>, is_auto: bool, desk: &mut dyn Desk) {
         if !self.says.sync.is_empty() { return; }
+        if !self.together.begin_update() { self.say(Says::Sync, "Updating already", true, desk); return; }
         self.state.is_on_pcs = false;
         self.tell_sync(folder.clone(), String::new());
         self.say(Says::Sync, "Checking...", false, desk);
@@ -1519,9 +1561,10 @@ impl Core {
             // Nothing can be fetched yet, but it can still tell whether there is something.
             if actions::newer::number(&published()?) > net::update::VERSION { Err(Trouble::new("There is a newer version, but this one can't install it by itself yet.")) } else { Ok(false) }
         }, move |c, d, done| {
-            if done == Ok(true) { c.say(Says::Sync, "Updating...", false, d); c.is_replaced = true; c.restart(0, d); return; }
+            if done == Ok(true) { c.say(Says::Sync, "Updating...", false, d); c.set_replaced(true); c.restart(0, d); return; }
+            c.together.end_update();
             let is_fine = done.is_ok();
-            if is_fine { c.has_new = false; }
+            if is_fine { c.set_new(false); }
             c.tell_sync(folder, done.map_or_else(|t| t.0, |_| "You already have the latest version of the overlay.".into()));
             c.say(Says::Sync, if is_fine { "Latest version" } else { DIDNT_WORK }, true, d);
             c.show_sync(!is_fine && !is_auto, d);
@@ -1529,15 +1572,17 @@ impl Core {
     }
     /// Starts the new version once nothing is being saved or sent, and no menu is open.
     fn restart(&mut self, waited: u32, desk: &mut dyn Desk) {
-        match self.doing().restart(waited) {
+        match self.all_doing().restart(waited) {
             Restart::Wait => self.after(1000, desk, move |c, d| c.restart(waited + 1, d)),
-            Restart::End => self.end(desk),
-            Restart::StartNew => match { self.put_away(desk); (self.hand_over)() } { None => desk.quit(), Some(words) => { self.is_replaced = false; self.say(Says::Sync, words, true, desk); } },
+            Restart::End => self.end_all(desk),
+            Restart::StartNew => match { self.put_away(desk); (self.hand_over)() } { None => self.end_all(desk), Some(words) => { self.set_replaced(false); self.together.end_update(); self.say(Says::Sync, words, true, desk); } },
         }
     }
     /// Closes the open menu, which keeps what was typed in it.
     fn put_away(&mut self, desk: &mut dyn Desk) { self.leave_torn(desk); if let Some(id) = self.sheet_id() { self.closed(desk); desk.close_menu(id); } }
-    fn end(&mut self, desk: &mut dyn Desk) { self.put_away(desk); desk.quit(); }
+    pub(crate) fn end(&mut self, desk: &mut dyn Desk) { self.put_away(desk); desk.quit(); }
+    /// The overlays of all apps close, and with them the program.
+    fn end_all(&mut self, desk: &mut dyn Desk) { self.together.end(self.side.app); self.end(desk); }
     /// After a mistake halfway: the rest of what other threads sent still has to be done, and a menu that was only half made goes.
     pub fn recover(&mut self) {
         if self.sheet.as_ref().is_some_and(|s| s.menu.is_some() && matches!(s.body, Body::Bar(_))) { self.sheet = None; }
@@ -1546,7 +1591,7 @@ impl Core {
     /// Closes, once no file can be left half written.
     fn quit(&mut self, desk: &mut dyn Desk) {
         self.is_quitting = true;
-        if self.doing().is_busy() { self.after(1000, desk, |c, d| c.quit(d)); } else { self.end(desk); }
+        if self.all_doing().is_busy() { self.after(1000, desk, |c, d| c.quit(d)); } else { self.end_all(desk); }
     }
 
     /// For checking: opens each menu by itself, one after the other.
@@ -1580,7 +1625,7 @@ fn to_menus(c: &actions::Choices) -> menus::Choices {
         look: c.look.clone(), is_short: c.is_short, is_plain: c.is_plain, has_colors: c.has_colors, help: c.help.clone().map(|h| menus::Help { count: h.count, model: h.model }), detail: c.detail.clone(), agents: c.agents.clone(), action: c.action.clone(), new_extra: c.new_extra.clone(),
         idea: c.idea.clone(), project_name: c.project_name.clone(), project_prompt: c.project_prompt.clone(), github: c.github.clone(), start: c.start.clone(),
         own: c.own.iter().map(|o| menus::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect(), keys: menus::Keys { chosen: std::array::from_fn(|i| c.keys.chosen(i).into()), ..Default::default() },
-        report: c.report.clone(), report_extra: c.report_extra.clone(), often: c.often.clone(), unit: c.unit.clone(), hidden: c.hidden.clone(), order: c.order.clone(), is_icons: c.is_icons, is_new_only: c.is_new_only, is_auto_sync: c.is_auto_sync(), touched_auto_sync: false,
+        report: c.report.clone(), report_extra: c.report_extra.clone(), report_own: c.report_own.clone(), is_skipping: c.is_skipping, wait_at: c.wait_at.clone(), often: c.often.clone(), unit: c.unit.clone(), hidden: c.hidden.clone(), order: c.order.clone(), is_icons: c.is_icons, is_new_only: c.is_new_only, is_auto_sync: c.is_auto_sync(), touched_auto_sync: false,
     }
 }
 fn from_menus(m: &menus::Choices, c: &mut actions::Choices) {
@@ -1589,7 +1634,7 @@ fn from_menus(m: &menus::Choices, c: &mut actions::Choices) {
     c.help = m.help.clone().map(|h| actions::choices::Help { count: h.count, model: h.model });
     (c.detail, c.agents, c.action, c.new_extra, c.hidden, c.is_icons) = (m.detail.clone(), m.agents.clone(), m.action.clone(), m.new_extra.clone(), m.hidden.clone(), m.is_icons);
     (c.idea, c.project_name, c.project_prompt, c.github, c.start) = (m.idea.clone(), m.project_name.clone(), m.project_prompt.clone(), m.github.clone(), m.start.clone());
-    c.is_new_only = m.is_new_only;
+    (c.is_new_only, c.is_skipping, c.report_own, c.wait_at) = (m.is_new_only, m.is_skipping, m.report_own.clone(), m.wait_at.clone());
     (c.report, c.report_extra, c.often, c.unit) = (m.report.clone(), m.report_extra.clone(), m.often.clone(), m.unit.clone());
     c.own = m.own.iter().map(|o| actions::OwnButton { name: o.name.clone(), icon: o.icon.clone(), text: o.text.clone() }).collect();
     for (i, k) in m.keys.chosen.iter().enumerate() { c.keys.set(i, k); }

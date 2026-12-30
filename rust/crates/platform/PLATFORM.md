@@ -80,6 +80,6 @@ For a new look call `show_menu` again; it may have another size. If its button m
 
 ## Another app
 
-A `Target` is only data: programs, window class and measures. Add a function like `Target::antigravity` in `src/target.rs`, and give it to `Options::new` with the others. The overlay sits on the one in front (`target::choose`), and tells of each change with `Event::App`.
+A `Target` is only data: programs, window class and measures. Add a function like `Target::antigravity` in `src/target.rs`, and give it to `Options::new`. Each app has its own `run`, on a thread of its own in the same program: the windows, menus and shortcuts of one do not count as those of another. The shortcuts are the same everywhere, so they go to the overlay whose app is in front once the one before has let go of them. An app that is not there costs a look every few seconds.
 
 `cargo test -p overlay-platform` runs everything on a desktop that is never shown. Nothing was written here for `Look`, so there is no handover folder.

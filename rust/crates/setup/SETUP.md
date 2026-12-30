@@ -90,4 +90,4 @@ So, only for who ticks Antigravity in Install, or clicks "Connect Antigravity" i
 
 **Must change in the net crate first:** its `is_name` refuses names that start with a dot, so a release with `mod/.claude-plugin/marketplace.json` and `mod/usage-button-feed/.claude-plugin/plugin.json` in it counts as broken as a whole.
 
-A finished program is not signed, and unlike the C# version it is not built on the PC itself. So Windows may warn about it (SmartScreen), and Smart App Control, where that is on, can block it. Only a code signing certificate solves that. Install writes the program as a new file, so the "from the internet" mark of the zip stays on the handed out copy and is not on the installed one, as with any installer.
+A finished program is not signed. So Windows may warn about it (SmartScreen), and Smart App Control, where that is on, can block it. Only a code signing certificate solves that. Install writes the program as a new file, so the "from the internet" mark of the zip stays on the handed out copy and is not on the installed one, as with any installer.

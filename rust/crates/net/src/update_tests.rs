@@ -1,4 +1,3 @@
-// The part of tests/UpdateTest.cs that is about updates; its menus and settings are other crates'.
 use super::*;
 use crate::testing::*;
 use serde_json::json;

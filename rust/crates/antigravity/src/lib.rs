@@ -162,7 +162,7 @@ pub fn hear(asked: &str, notes: &Path, now: Ms) { if let Some(n) = Note::of(aske
 
 fn last_part(path: &str) -> &str { path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("") }
 
-/// The same colors for the same ids as in the C# version.
+/// The same id keeps the same color.
 fn colors(chats: &mut [Chat]) {
     let mut order: Vec<usize> = (0..chats.len()).collect();
     order.sort_by(|a, b| chats[*a].id.cmp(&chats[*b].id));

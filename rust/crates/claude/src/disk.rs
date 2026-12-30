@@ -3,7 +3,7 @@ use std::{ffi::OsString, fs, io::Read, path::{Path, PathBuf}, time::SystemTime};
 
 pub struct Listed { pub name: OsString, pub path: PathBuf, pub len: u64, pub stamp: SystemTime, pub made: SystemTime }
 
-// Windows tells all of this along with the names. A link to a folder counts as one, as in .NET.
+// Windows tells all of this along with the names. A link to a folder counts as one.
 #[cfg(windows)]
 fn look(e: &fs::DirEntry) -> Option<(fs::Metadata, bool)> { use std::os::windows::fs::MetadataExt; let m = e.metadata().ok()?; let is_dir = m.file_attributes() & 0x10 != 0; Some((m, is_dir)) }
 #[cfg(not(windows))]

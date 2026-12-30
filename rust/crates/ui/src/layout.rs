@@ -1,4 +1,4 @@
-//! Where each element goes. Units of 1/96 inch, as in the C# version, and by the same rules as WPF; pixels only come in when it is drawn.
+//! Where each element goes. Units of 1/96 inch; pixels only come in when it is drawn.
 use crate::{el::*, text::{Block, Text}};
 use std::collections::HashMap;
 

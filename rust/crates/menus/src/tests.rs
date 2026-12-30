@@ -1,4 +1,4 @@
-//! What the C# tests check about these menus, and what each menu says and does.
+//! What each menu says and does.
 use crate::{Effect as E, MenuAction as A, *};
 use overlay_model::{time, App};
 use overlay_ui::{El, Theme};
@@ -282,10 +282,19 @@ fn progress_report() {
         assert_eq!(press(Menu::Report, &mut s, &f, name), [E::Save, E::Redraw]);
         assert!(s.choices.report == name && has(Menu::Report, &s, &f, what), "{name}");
     }
+    // The last one is the person's own prompt, and then only what goes with it shows.
+    let own = "Your prompt. While it is empty, Sorted is sent.";
+    assert!(has(Menu::Report, &s, &f, own) && !has(Menu::Report, &s, &f, "Tell only what's new") && !has(Menu::Report, &s, &f, "Add to the prompt"));
+    s.act(A::Typed(Slot::ReportOwn, "Mine".into()), &f);
+    press(Menu::Report, &mut s, &f, "Table");
+    assert!(s.choices.report_own == "Mine" && !has(Menu::Report, &s, &f, own) && has(Menu::Report, &s, &f, "Tell only what's new"));
+    for w in WAITS { assert_eq!(press(Menu::Report, &mut s, &f, w), [E::Save, E::Redraw]); assert_eq!(s.choices.wait_at, w); }
+    assert_eq!(press(Menu::Report, &mut s, &f, "Skip a turn when nothing happened"), [E::Save, E::Redraw]);
+    assert!(!s.choices.is_skipping);
     assert_eq!(press(Menu::Report, &mut s, &f, "Ask once now"), [E::Save, E::Report]);
     assert_eq!(press(Menu::Report, &mut s, &f, "Ask every 30 minutes"), [E::Save, E::StartAsking(1_800_000), E::Redraw]);
     s.act(A::Typed(Slot::Often, "2".into()), &f);
-    assert!(has(Menu::Report, &s, &f, "The shortest is 5 minutes") && has(Menu::Report, &s, &f, "Ask every 5 minutes"));
+    assert!(has(Menu::Report, &s, &f, "Ask every 2 minutes"));
     press(Menu::Report, &mut s, &f, "Hours");
     assert_eq!(press(Menu::Report, &mut s, &f, "Ask every 2 hours"), [E::Save, E::StartAsking(7_200_000), E::Redraw]);
     press(Menu::Report, &mut s, &f, "Days");
@@ -305,11 +314,10 @@ fn progress_report() {
     assert_eq!(press(Menu::Report, &mut s, &f, "Stop"), [E::StopAsking("x".into()), E::Redraw]);
     f.here = None;
     f.asks.clear();
-    assert!(has(Menu::Report, &s, &f, "Open a Code chat or a project first") && has(Menu::Report, &s, &f, "Ask every day") && words(Menu::Report, &s, &f).iter().any(|w| w.contains("Claude then keeps the schedule")), "it may be a project");
+    assert!(has(Menu::Report, &s, &f, "Open a Code chat or a project first") && has(Menu::Report, &s, &f, "Ask every day") && words(Menu::Report, &s, &f).iter().any(|w| w.contains("the overlay types one line each time")) && !has(Menu::Report, &s, &f, "Skip a turn when nothing happened"), "it may be a project");
     press(Menu::Report, &mut s, &f, "Minutes");
-    assert!(has(Menu::Report, &s, &f, "The shortest is 1 hour"));
-    assert_eq!(press(Menu::Report, &mut s, &f, "Ask every hour"), [E::Save, E::StartAsking(3_600_000), E::Redraw]);
-    f.asks = vec![Asks { chat: "p".into(), title: "Shop".into(), every: 7_200_000, is_in_project: true, ..Default::default() }];
+    assert_eq!(press(Menu::Report, &mut s, &f, "Ask every minute"), [E::Save, E::StartAsking(60_000), E::Redraw]);
+    f.asks = vec![Asks { chat: "p".into(), title: "Shop".into(), every: 7_200_000, is_by_claude: true, ..Default::default() }];
     assert!(has(Menu::Report, &s, &f, "every 2 hours, kept by Claude"));
     assert_eq!(press(Menu::Report, &mut s, &f, "Stop"), [E::StopAsking("p".into()), E::Redraw]);
     assert_eq!(press(Menu::Report, &mut s, &f, "Hide"), [E::HideAsking("p".into()), E::Redraw]);
@@ -601,7 +609,7 @@ fn an_address_typed_for_real() {
     let a = h.view.tree().unwrap().click("Connect").unwrap();
     assert_eq!(h.s.act(a, &h.f), [E::AddPc("MY-PC".into()), E::Redraw]);
     h.redraw();
-    assert!(!h.shown().contains(&"MY-PC".to_string()), "emptied, as in the C# version");
+    assert!(!h.shown().contains(&"MY-PC".to_string()), "emptied");
 }
 
 /// Several menus can be open at once, once they are dragged off their buttons.

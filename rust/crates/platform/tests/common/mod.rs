@@ -128,7 +128,7 @@ fn overlay(id: &str, said: &str, desk: &str, checks: fn(&Stage)) {
     target.program = app_name(id);
     let second = Target { program: app_name(&format!("{id}-two")), ..Target::antigravity() };
     let other = (PathBuf::from(said).with_file_name(&second.program), desk.to_string());
-    let mut options = Options::new([target, second]);
+    let mut options = Options::new(target);
     options.grace = Duration::from_secs(5);
     let (shared, said) = (ui.clone(), Mutex::new(fs::File::create(said).unwrap()));
     let thread = unsafe { GetCurrentThreadId() };

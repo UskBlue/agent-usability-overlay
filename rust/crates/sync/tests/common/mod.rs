@@ -19,7 +19,6 @@ impl Play {
     pub fn places(&self) -> Places { Places { big: vec![self.dir.join("home").join("me")], saves: self.dir.join("saves") } }
     pub fn folder(&self, name: &str) -> String { let p = self.dir.join(name); fs::create_dir_all(&p).unwrap(); p.to_str().unwrap().to_string() + std::path::MAIN_SEPARATOR_STR }
     pub fn sync(&self, record: &str) -> GitSync { GitSync::new(self.dir.join(record), self.places()) }
-    /// A folder with a link.
     pub fn linked(&self, name: &str) -> (String, GitSync) { let (p, s) = (self.folder(name), self.sync(&format!("{name}.json"))); s.set_url(&p, "https://github.com/me/shop"); (p, s) }
     pub fn save(&self) -> impl FnMut(&str, &str) -> Result<Holds, Trouble> + use<> { saver(self.saves.clone(), || {}) }
     pub fn run(&self, s: &GitSync, p: &str, take_all: bool, zip: &[u8]) -> Result<Outcome, Trouble> { s.run(p, take_all, false, &|_| Ok(zip.to_vec()), &mut self.save()) }

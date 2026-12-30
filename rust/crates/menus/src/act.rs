@@ -5,18 +5,18 @@ pub use overlay_ui::Menu;
 
 /// The boxes to type in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Slot { Count, WalkExtra, NewExtra, OwnName, OwnText, Link, Code, Address, Idea, ProjectName, ProjectPrompt, PastFind, ReportExtra, Often, Fire }
+pub enum Slot { Count, WalkExtra, NewExtra, OwnName, OwnText, Link, Code, Address, Idea, ProjectName, ProjectPrompt, PastFind, ReportExtra, ReportOwn, Often, Fire }
 
 impl Slot {
-    const ALL: [Slot; 15] = [Slot::Count, Slot::WalkExtra, Slot::NewExtra, Slot::OwnName, Slot::OwnText, Slot::Link, Slot::Code, Slot::Address, Slot::Idea, Slot::ProjectName, Slot::ProjectPrompt, Slot::PastFind, Slot::ReportExtra, Slot::Often, Slot::Fire];
-    pub(crate) fn name(self) -> &'static str { ["count", "walk-extra", "new-extra", "own-name", "own-text", "link", "code", "address", "idea", "project-name", "project-prompt", "past-find", "report-extra", "often", "fire"][self as usize] }
+    const ALL: [Slot; 16] = [Slot::Count, Slot::WalkExtra, Slot::NewExtra, Slot::OwnName, Slot::OwnText, Slot::Link, Slot::Code, Slot::Address, Slot::Idea, Slot::ProjectName, Slot::ProjectPrompt, Slot::PastFind, Slot::ReportExtra, Slot::ReportOwn, Slot::Often, Slot::Fire];
+    pub(crate) fn name(self) -> &'static str { ["count", "walk-extra", "new-extra", "own-name", "own-text", "link", "code", "address", "idea", "project-name", "project-prompt", "past-find", "report-extra", "report-own", "often", "fire"][self as usize] }
     pub(crate) fn of(id: Id) -> Slot { Slot::ALL.into_iter().find(|s| s.name() == id.0).unwrap_or(Slot::Address) }
     pub fn menu(self) -> Menu {
         match self {
             Slot::Count | Slot::WalkExtra | Slot::PastFind => Menu::Walk,
             Slot::NewExtra => Menu::New,
             Slot::Idea | Slot::ProjectName | Slot::ProjectPrompt => Menu::Project,
-            Slot::ReportExtra | Slot::Often => Menu::Report,
+            Slot::ReportExtra | Slot::ReportOwn | Slot::Often => Menu::Report,
             Slot::OwnName | Slot::OwnText | Slot::Fire => Menu::Mine,
             Slot::Link | Slot::Code | Slot::Address => Menu::Sync,
         }
@@ -24,7 +24,7 @@ impl Slot {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pick { Level, Style, Past, Look, Extra, Helpers, Model, Detail, Agents, Action, GitHub, Start, Report, Unit }
+pub enum Pick { Level, Style, Past, Look, Extra, Helpers, Model, Detail, Agents, Action, GitHub, Start, Report, Unit, WaitAt }
 
 /// What an element of a menu says when it is used. Folders are those the menu was drawn for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +57,8 @@ pub enum MenuAction {
     TurnTask(String, u32),
     DropTodo(String),
     NewOnly,
+    /// Leave out a report when nothing is new, or not.
+    Skipping,
     /// Asks the open chat again and again, as often as was picked.
     StartAsking,
     /// By the chat's id, or the project's.
@@ -121,7 +123,7 @@ impl MenuAction {
             A::Typed(slot, _) | A::Left(slot) => slot.menu(),
             A::Pick(Pick::Detail | Pick::Agents | Pick::Action, _) | A::StartNew => Menu::New,
             A::Pick(Pick::GitHub | Pick::Start, _) | A::StartProject | A::ResetPrompt => Menu::Project,
-            A::Pick(Pick::Report | Pick::Unit, _) | A::AskReport | A::ReportTab { .. } | A::AskTodo { .. } | A::TurnTask(..) | A::DropTodo(_) | A::NewOnly | A::StartAsking | A::StopAsking(_) | A::HideAsking(_) => Menu::Report,
+            A::Pick(Pick::Report | Pick::Unit | Pick::WaitAt, _) | A::AskReport | A::ReportTab { .. } | A::AskTodo { .. } | A::TurnTask(..) | A::DropTodo(_) | A::NewOnly | A::Skipping | A::StartAsking | A::StopAsking(_) | A::HideAsking(_) => Menu::Report,
             A::PutBack(_) | A::MakeSave => Menu::Saves,
             A::SyncTab { .. } | A::OpenIssues | A::Update | A::AutoSync | A::ChooseParts(_) | A::TakeAll(_) | A::SyncNow(_) | A::TurnPart(_) | A::TakeParts { .. } | A::CancelParts
                 | A::Tailscale | A::CopyCode | A::NewCode | A::Connect | A::RemovePc(_) => Menu::Sync,
@@ -266,6 +268,13 @@ const CONNECTING: &str = "Connecting...";
 impl MenuState {
     pub fn has_choice(&self, folder: Option<&str>, url: &str) -> bool { self.choice.as_ref().is_some_and(|c| Some(c.folder.as_str()) == folder && c.url == url) }
 
+    /// Takes what was chosen in the overlay of another app. A button that is being changed here stays with the same one, or becomes a new one when that is gone.
+    pub fn take_choices(&mut self, new: Choices) {
+        if let Some(e) = &mut self.editing { e.at = e.at.and_then(|i| self.choices.own.get(i)).and_then(|was| new.own.iter().position(|o| o == was)); }
+        let keys = Keys { chosen: new.keys.chosen.clone(), ..self.choices.keys.clone() };
+        self.choices = Choices { keys, ..new };
+    }
+
     /// A button is half made. It stays when the menu closes, and nothing may restart the overlay then.
     pub fn has_draft(&self) -> bool {
         self.editing.as_ref().is_some_and(|e| {
@@ -362,6 +371,7 @@ impl MenuState {
                 Slot::ProjectName => c.project_name = text,
                 Slot::ProjectPrompt => c.project_prompt = if text.trim() == overlay_model::PROJECT_PROMPT { String::new() } else { text },
                 Slot::ReportExtra => c.report_extra = text,
+                Slot::ReportOwn => c.report_own = text,
                 Slot::Often => { self.often_box = Some(if text.is_empty() || c.set_often(&text) { text } else { String::new() }); out.push(E::Redraw); }
                 Slot::OwnName => if let Some(e) = &mut self.editing { e.draft.name = text },
                 Slot::OwnText => if let Some(e) = &mut self.editing { e.draft.text = text },
@@ -373,7 +383,7 @@ impl MenuState {
             A::Left(field) => match field {
                 Slot::Count => { self.count_box = None; out.extend([E::Save, E::Redraw]); }
                 Slot::Often => { self.often_box = None; out.extend([E::Save, E::Redraw]); }
-                Slot::WalkExtra | Slot::NewExtra | Slot::Idea | Slot::ProjectName | Slot::ProjectPrompt | Slot::ReportExtra => out.push(E::Save),
+                Slot::WalkExtra | Slot::NewExtra | Slot::Idea | Slot::ProjectName | Slot::ProjectPrompt | Slot::ReportExtra | Slot::ReportOwn => out.push(E::Save),
                 Slot::Link => self.keep_link(facts, &mut out),
                 Slot::Code => self.keep_code(&mut out),
                 Slot::Fire => { self.took_fire(); out.push(E::Redraw); }
@@ -399,6 +409,7 @@ impl MenuState {
                     Pick::Start => c.start = v,
                     Pick::Report => c.report = v,
                     Pick::Unit => c.unit = v,
+                    Pick::WaitAt => c.wait_at = v,
                     Pick::Style => if let Some(at) = c.picked.iter().position(|p| *p == v) { c.picked.remove(at); } else { c.picked.push(v); },
                 }
                 self.done(&mut out);
@@ -417,8 +428,9 @@ impl MenuState {
                 if self.asked == Some(Asked::Todo(chat.clone())) { self.asked = None; out.push(E::DropTodo(chat)); } else { self.asked = Some(Asked::Todo(chat)); }
                 self.redraw(&mut out);
             }
+            A::Skipping => { c.is_skipping = !c.is_skipping; self.done(&mut out); }
             A::NewOnly => { c.is_new_only = !c.is_new_only; self.done(&mut out); }
-            A::StartAsking => { let every = c.every(facts.here.is_none()); out.extend([E::Save, E::StartAsking(every)]); self.redraw(&mut out); }
+            A::StartAsking => { let every = c.every(); out.extend([E::Save, E::StartAsking(every)]); self.redraw(&mut out); }
             A::HideAsking(project) => { out.push(E::HideAsking(project)); self.redraw(&mut out); }
             A::StopAsking(chat) => { out.push(E::StopAsking(chat)); self.redraw(&mut out); }
             A::OpenPage { page, folder } => out.push(E::OpenPage { page, folder }),

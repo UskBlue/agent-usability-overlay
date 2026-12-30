@@ -7,7 +7,7 @@ use std::{collections::HashMap, fs::{self, File}, io::{self, BufRead, BufReader}
 pub const IDEAS: &str = "gallery-walk";
 pub const NOTES: &str = "continue-notes";
 pub const HANDOFF: &str = "HANDOFF.md";
-/// The C# version read no longer line of ideas.jsonl.
+/// A longer line of ideas.jsonl is passed over.
 const LONGEST_IDEA: usize = 2_097_152;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -149,7 +149,7 @@ fn texts(content: Option<&&RawValue>) -> String {
     blocks(content).iter().filter(|b| text_of(b.get("type").map(|b| &**b).as_ref()) == "text").map(|b| text_of(b.get("text").map(|b| &**b).as_ref())).collect::<Vec<_>>().join("\n")
 }
 
-/// Cut to so many letters, as .NET counts them, and never inside an emoji.
+/// Cut to so many letters, counted in UTF-16, and never inside an emoji.
 pub(crate) fn clip(s: &str, most: usize) -> String {
     let s = s.trim();
     match cut(s, most) { short if short.len() == s.len() => s.into(), short => format!("{} [cut]", short.trim_end()) }

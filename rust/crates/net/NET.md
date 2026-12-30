@@ -2,7 +2,7 @@
 
 ## Putting it together (app crate)
 
-- `Link::new(Net::from_tailscale, Link::PORT, app_folder/"linking-off")`, then `start()`. `Pcs::new(app_folder/"pcs.json", <this PC's name>)`, then `start()`. The name is what C# calls `Environment.MachineName`: `COMPUTERNAME` on Windows.
+- `Link::new(Net::from_tailscale, Link::PORT, app_folder/"linking-off")`, then `start()`. `Pcs::new(app_folder/"pcs.json", <this PC's name>)`, then `start()`. The name is `COMPUTERNAME` on Windows.
 - After each read: `let list = answer(&snapshot)`, then `set_answer(list)` on both. Before each read: `merge(&[link.others(now), pcs.others(now)].concat())`, Tailscale's first, is `others` for `Provider::read`.
 - Start of the program: with `--after <id>`, call `update::after(id, app_folder)` before anything else.
 - Look for a new version: `is_newer(|| read_published(&system()))`. If that is false and `has_answer()` is too, the PC had no network: try again after 60 s, five times at most.
@@ -24,8 +24,6 @@
 8. `words`, when there are any.
 9. A row for each of `pcs.all()`: its name, or its address while it has none, then ", connected" when `at` is under 2 minutes ago, else ", not reached now" and dim. Small and dim: "remove", which calls `press_remove(pcs, id)`.
 10. Dim: "This PC is <name>, <here()>", without the comma when `here()` is empty. `here()` reads the network cards: once per drawing is enough.
-
-`is_shared(link, pcs)` is C#'s `Reader.IsShared`.
 
 ## Sending to a project quietly
 
@@ -58,8 +56,8 @@ Overlays of version 25 and older don't take a release: `files/get.ps1` installs 
 
 ## Also open
 
-5. **Linux.** Reading over HTTPS is not there: `Transport` needs a pure Rust TLS library or the system's curl. On Tailscale, only PCs with Windows are asked and answered, as in C# (`SYSTEMS` in `link.rs`); a Linux PC has to be added there, and C# versions will still not talk to it. By hand, Linux works with C# versions as it is. The code for Linux was not compiled or run.
-6. **Windows' own warning.** A program without a certificate from a known maker can be stopped by SmartScreen. The C# one is built on the PC, so it never was.
+5. **Linux.** Reading over HTTPS is not there: `Transport` needs a pure Rust TLS library or the system's curl. On Tailscale, only PCs with Windows are asked and answered (`SYSTEMS` in `link.rs`); a Linux PC has to be added there, and C# versions will still not talk to it. By hand, Linux works with C# versions as it is. The code for Linux was not compiled or run.
+6. **Windows' own warning.** A program without a certificate from a known maker can be stopped by SmartScreen.
 
 ## Building
 

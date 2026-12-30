@@ -31,7 +31,7 @@ pub fn uninstall(s: &dyn System) -> bool {
     }
     // The encrypted tokens for sending quietly.
     let quiet = places.local.join("Agent Usability Overlay");
-    for name in ["quiet.json", "quiet.json.new"] { is_gone &= s.delete(&quiet.join(name)).is_ok(); }
+    for name in ["quiet.json", "quiet.json.new", "antigravity-quiet.json", "antigravity-quiet.json.new"] { is_gone &= s.delete(&quiet.join(name)).is_ok(); }
     for folder in [&quiet, &app, &target, &asked, &places.antigravity_plugin()] { let _ = s.delete_empty(folder); }
     if is_gone { s.say(Good, "The overlay is removed."); } else { s.say(Warning, "Some parts could not be removed, as they were in use. Run Uninstall again."); }
     if let Some(other) = by_task.filter(|p| !is_ours && p.is_file()) { s.say(Plain, &format!("Another copy of the overlay still starts with Claude: {}", other.display())); }

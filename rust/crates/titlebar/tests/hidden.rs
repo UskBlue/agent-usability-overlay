@@ -1,4 +1,4 @@
-//! Pretend Claude and Antigravity windows, and real looks at them, on a desktop that is never shown. From RamTest.cs and WindowTest.cs.
+//! Pretend Claude and Antigravity windows, and real looks at them, on a desktop that is never shown.
 #[cfg(not(windows))]
 fn main() {}
 

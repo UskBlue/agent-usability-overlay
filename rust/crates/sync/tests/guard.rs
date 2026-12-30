@@ -1,4 +1,4 @@
-//! The Sync checks of tests/GuardTest.cs, and some more.
+//! What Sync must never touch.
 mod common;
 use common::*;
 use overlay_model::Trouble;

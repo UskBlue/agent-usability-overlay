@@ -23,7 +23,7 @@ pub struct Reply<A> { pub actions: Vec<A>, /** Esc was pressed: close the menu. 
 pub trait Host {
     fn copy(&mut self, words: &str) -> bool;
     fn paste(&mut self) -> Option<String>;
-    /// The name of a key combination the overlay can take, such as "Ctrl+Alt+K", or None when it is no good one. The same rule as `Keys.Name` in C#.
+    /// The name of a key combination the overlay can take, such as "Ctrl+Alt+K", or None when it is no good one.
     fn combo(&mut self, held: Mods, key: Key) -> Option<String> { combo(held, key) }
 }
 /// For views without text fields.

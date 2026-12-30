@@ -1,4 +1,4 @@
-//! The checks of EdgeTest.cs, and looks at pretend windows made of data. No Windows needed.
+//! Looks at pretend windows made of data. No Windows needed.
 use overlay_titlebar::*;
 use std::{cell::{Cell, RefCell}, rc::Rc};
 
