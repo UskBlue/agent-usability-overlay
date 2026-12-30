@@ -805,70 +805,149 @@ fn a_progress_report_in_a_project() {
         assert_eq!(r.core.says.report, says);
         assert_eq!(r.desk.copied != copied, end == Asked::No);
         let sent = std::mem::take(&mut r.asked.lock().unwrap().1);
-        assert_eq!(sent, [(7, actions::reports::line("Sorted", ""))]);
+        assert_eq!(sent, [(7, actions::reports::Wish::default().line(false))]);
         r.tick(4000);
     }
     assert!(request(&r).is_empty() && r.core.schedules.all.is_empty());
 }
 
+/// The overlay keeps the time and types the line itself, only while the project's chat can take it.
 #[test]
 fn a_schedule_in_a_project() {
     use overlay_titlebar::chat::Asked;
     let mut r = rig();
     r.look("My project");
-    let sent = |r: &Rig| std::mem::take(&mut r.asked.lock().unwrap().1);
-    let begin = |r: &mut Rig, end| { r.asked.lock().unwrap().0 = end; r.press(Menu::Report); r.choose("Ask every hour"); r.until("the answer", |r| !r.core.is_sending); r.tick(4000); };
-    // Not sure that it arrived anywhere: nothing on the list.
-    for end in [Asked::Elsewhere, Asked::Draft, Asked::Many] {
-        begin(&mut r, end);
-        assert!(r.core.schedules.projects.is_empty(), "{end:?}");
-        r.tell(Event::Key { menu: id_of(Menu::Report), key: Key::Escape, held: Held::default() });
-    }
-    sent(&r);
-    begin(&mut r, Asked::Sent);
-    assert_eq!(sent(&r), [(7, actions::reports::set_up("every hour", "Sorted", "", true))], "30 minutes is too short there");
-    assert!(r.core.schedules.all.is_empty() && r.all().contains("My project") && r.all().contains("every hour, kept by Claude"), "{}", r.all());
-    assert_eq!(Schedules::new(&r.core.paths, time::now()).projects, r.core.schedules.projects, "kept");
-    // The overlay never types there by itself.
-    r.read();
-    assert!(!r.core.is_sending && sent(&r).is_empty());
+    let sent = |r: &Rig| std::mem::take(&mut r.asked.lock().unwrap().1).into_iter().map(|a| a.1).collect::<Vec<_>>();
+    let wish = actions::reports::Wish { is_new_only: true, ..Default::default() };
+    // Its time has come, and it is looked at again.
+    let again = |r: &mut Rig| { let s = &mut r.core.schedules.all[0]; s.next = s.next.min(time::now() - 1); if let Some(h) = &mut s.held { h.1 = 0; } r.tick(4000); r.read(); };
+    // No project on screen: nothing to keep.
+    *r.project.lock().unwrap() = None;
+    r.press(Menu::Report);
+    r.choose("Ask every 30 minutes");
+    r.until("the answer", |r| !r.core.says.report.is_empty());
+    assert!(r.core.says.report == "Open a Code chat first" && r.core.schedules.all.is_empty());
+    r.tick(4000);
 
+    // Something is typed in the box: it waits, says why, and nothing is copied.
+    *r.project.lock().unwrap() = Some("p1".into());
+    let copied = r.desk.copied.clone();
+    for (end, why) in [(Asked::Draft, "waits for an empty chat box"), (Asked::Many, "waits, two chats on screen"), (Asked::Elsewhere, "waits until it's on screen")] {
+        r.asked.lock().unwrap().0 = end;
+        if r.core.schedules.all.is_empty() { r.choose("Ask every 30 minutes"); } else { again(&mut r); }
+        r.until(why, |r| !r.core.is_sending && !r.asked.lock().unwrap().1.is_empty() && r.all().contains(why));
+        assert_eq!((sent(&r), r.core.schedules.all[0].asked), (vec![wish.line(false)], 0), "{end:?}");
+    }
+    assert!(r.all().contains("My project") && r.core.says.report.is_empty() && r.desk.copied == copied);
+
+    // It can take it now.
+    r.asked.lock().unwrap().0 = Asked::Sent;
+    again(&mut r);
+    r.until("the report is asked for", |r| r.core.says.report == "Asked");
+    assert_eq!(sent(&r), [wish.line(false)]);
+    assert!(r.all().contains("every 30 minutes, next ") && r.all().contains("Change it to every 30 minutes"), "{}", r.all());
+    r.tick(4000);
+    r.read();
+    assert!(!r.core.is_sending && sent(&r).is_empty(), "not before its time");
+
+    // Another project, or a Code chat, is on screen when its time comes: not there.
+    *r.project.lock().unwrap() = Some("p2".into());
+    again(&mut r);
+    thread::sleep(Duration::from_millis(100));
+    r.tell(Event::Woken);
+    assert!(!r.core.is_sending && sent(&r).is_empty() && r.all().contains("waits until it's on screen"), "{}", r.all());
+    // Back again: only what is new, once. Left in the box it is not typed a second time.
+    *r.project.lock().unwrap() = Some("p1".into());
+    r.asked.lock().unwrap().0 = Asked::Left;
+    again(&mut r);
+    r.until("the line", |r| r.core.says.report == "Look in the chat box");
+    assert!(sent(&r) == [wish.line(true)] && r.core.schedules.all[0].next > time::now());
+    // The box does not work: later again, and what was copied stays.
+    r.asked.lock().unwrap().0 = Asked::No;
+    again(&mut r);
+    r.until("the line", |r| r.core.says.report == "Asks again soon");
+    assert!(r.desk.copied == copied && r.core.schedules.all[0].next > time::now() + 4 * time::MINUTE);
+    sent(&r);
+
+    // Kept after a new start, and stopped without a word to Claude.
+    assert_eq!(Schedules::new(&r.core.paths, time::now()).all.len(), 1);
+    r.choose("Stop");
+    r.read();
+    assert!(!r.all().contains("On a schedule") && r.core.schedules.all.is_empty() && sent(&r).is_empty());
+}
+
+#[test]
+fn reports_as_the_person_wants_them() {
+    let mut r = rig();
+    r.chats(|c| c.can_take_own = true);
+    r.read();
+    r.press(Menu::Report);
+    r.choose("My own");
+    r.act(menus::MenuAction::Typed(menus::Slot::ReportOwn, "Only the weather\nplease".into()));
+    r.choose("Never");
+    r.choose("Skip a turn when nothing happened");
+    r.act(menus::MenuAction::Typed(menus::Slot::Often, "1".into()));
+    r.shot.lock().unwrap().limits[0].percent = 99.0;
+    r.read();
+    r.choose("Ask every minute");
+    assert!(r.core.is_sending && request(&r).contains("Only the weather\\nplease") && !request(&r).contains("to-do"), "{}", request(&r));
+    mod_answers(&mut r, true);
+    let wish = r.core.schedules.all[0].wish.clone();
+    assert_eq!((wish.is_skipping, wish.most_used, wish.own.as_str()), (false, 0, "Only the weather\nplease"));
+    r.tick(4000);
+    // Nothing happened since, and it asks all the same.
+    r.core.schedules.all[0].is_answering = false;
+    r.core.schedules.all[0].next = time::now() - 1;
+    r.read();
+    assert!(r.core.is_sending);
+}
+
+/// A scheduled task that version 29 had Claude make: it can still be stopped, and does not go on beside a schedule of the overlay.
+#[test]
+fn a_schedule_that_claude_keeps() {
+    use overlay_titlebar::chat::Asked;
+    let old = |id: &str| actions::reports::InProject { project: id.into(), title: "My project".into(), every: time::HOUR };
+    let mut r = rig();
+    r.look("My project");
+    let sent = |r: &Rig| std::mem::take(&mut r.asked.lock().unwrap().1).into_iter().map(|a| a.1).collect::<Vec<_>>();
+    r.core.schedules.projects = vec![old("p2")];
+    r.press(Menu::Report);
+    assert!(r.all().contains("every hour, kept by Claude"), "{}", r.all());
     // Stopping goes to that project only, and it stays on the list until Claude was told.
-    r.core.schedules.projects[0].project = "p2".into();
     r.act(menus::MenuAction::StopAsking("p2".into()));
     r.until("the answer", |r| !r.core.is_sending);
     assert!(r.core.says.report == "Open that project first" && sent(&r).is_empty() && r.core.schedules.projects.len() == 1);
     r.tick(4000);
-    r.core.schedules.projects[0].project = "p1".into();
+    r.core.schedules.projects = vec![old("p1")];
     for (end, left) in [(Asked::Draft, 1), (Asked::No, 1), (Asked::Sent, 0)] {
         r.asked.lock().unwrap().0 = end;
         r.act(menus::MenuAction::StopAsking("p1".into()));
         r.until("the answer", |r| !r.core.is_sending);
-        assert_eq!((r.core.schedules.projects.len(), sent(&r)), (left, vec![(7, actions::reports::turn_off())]), "{end:?}");
+        assert_eq!((r.core.schedules.projects.len(), sent(&r)), (left, vec![actions::reports::turn_off()]), "{end:?}");
         r.tick(4000);
     }
     assert!(!r.all().contains("On a schedule"));
+
+    // One of the overlay takes its place.
+    r.core.schedules.projects = vec![old("p1")];
+    *r.project.lock().unwrap() = Some("p1".into());
+    r.choose("Ask every 30 minutes");
+    r.until("the report is asked for", |r| r.core.says.report == "Asked");
+    let all = sent(&r);
+    assert!(all.len() == 1 && all[0].starts_with(&actions::reports::turn_off()) && all[0].contains("Progress report, please"), "{all:?}");
+    assert!(r.core.schedules.projects.is_empty() && r.core.schedules.all.len() == 1);
 }
 
-/// A linked project gets its schedule quietly, and is told to stop the same way, also while another one is on screen.
+/// A linked project is told quietly to end Claude's schedule, also while another one is on screen.
 #[test]
-fn a_schedule_goes_quietly_to_a_linked_project() {
+fn a_schedule_of_claude_ends_quietly_in_a_linked_project() {
     use net::fire::Fired;
     let mut r = rig();
     r.look("My project");
     link(&mut r, 1);
     r.tell(Event::Key { menu: id_of(Menu::Mine), key: Key::Escape, held: Held::default() });
     let went = |r: &mut Rig| { r.until("the answer", |r| !r.core.is_sending); let quiet: Vec<_> = std::mem::take(&mut r.quietly.lock().unwrap().1).into_iter().map(|q| q.1).collect(); (quiet, std::mem::take(&mut r.asked.lock().unwrap().1).len()) };
-    let line = actions::reports::set_up("every hour", "Sorted", "", true);
-    // Without an answer it may be there, so it can be stopped; and it is not typed as well.
-    for (end, says) in [(Fired::Sent, "Sent to Claude"), (Fired::Unsure, "Maybe sent, look there")] {
-        r.quietly.lock().unwrap().0 = end;
-        r.core.schedules.projects.clear();
-        r.core.start_asking(time::HOUR, &mut r.desk);
-        assert_eq!(went(&mut r), (vec![line.clone()], 0), "{end:?}");
-        assert!(r.core.says.report == says && r.core.schedules.projects.len() == 1 && r.core.schedules.projects[0].project == "p1", "{end:?}");
-        r.tick(4000);
-    }
+    r.core.schedules.projects = vec![actions::reports::InProject { project: "p1".into(), title: "My project".into(), every: time::HOUR }];
     *r.project.lock().unwrap() = Some("p2".into());
     for (end, left) in [(Fired::Unsure, 1), (Fired::Sent, 0)] {
         r.quietly.lock().unwrap().0 = end;
