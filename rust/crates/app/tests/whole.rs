@@ -47,7 +47,7 @@ fn overlay(id: &str, said: PathBuf) {
     fs::write(folder.join("index.html"), "one").unwrap();
     let no = || Trouble::new("no");
     let outside = Outside {
-        readers: vec![(App::Claude, Box::new(Told(chats(&folder.to_string_lossy()))))], plugin: Arc::new(|_| Ok(())), paths: overlay_actions::Paths::below(&dir), open: Box::new(|_| true), title: Box::new(|_| "Chat 0 - Claude".into()), is_in_front: Box::new(|_| true), is_shift: Box::new(|| false), make_project: Arc::new(|_, _| overlay_titlebar::project::Made::No), ask_project: Arc::new(|_, _, _| (overlay_titlebar::chat::Asked::Elsewhere, String::new())),
+        app: App::Claude, reader: Box::new(Told(chats(&folder.to_string_lossy()))), together: Default::default(), plugin: Arc::new(|_| Ok(())), paths: overlay_actions::Paths::below(&dir), open: Box::new(|_| true), title: Box::new(|_| "Chat 0 - Claude".into()), is_in_front: Box::new(|_| true), is_shift: Box::new(|| false), make_project: Arc::new(|_, _| overlay_titlebar::project::Made::No), ask_project: Arc::new(|_, _, _| (overlay_titlebar::chat::Asked::Elsewhere, String::new())),
         project_here: Arc::new(|_| None), fire: Arc::new(|_, _, _| overlay_net::fire::Fired::NotNow), vault: Vault { seal: |_| None, open: |_| None },
         watch: Box::new(|on_look| {
             let on_look = RefCell::new(on_look);
@@ -65,7 +65,7 @@ fn overlay(id: &str, said: PathBuf) {
     let said = Arc::new(Mutex::new(fs::File::create(said).unwrap()));
     let on_panic = said.clone();
     std::panic::set_hook(Box::new(move |p| { if let Ok(mut f) = on_panic.lock() { _ = writeln!(f, "FAIL {p}"); } }));
-    run(Options::new([target]), move |waker| {
+    run(Options::new(target), move |waker| {
         thread::spawn(move || { checks(&places, &said, &folder); exit(0); });
         let mut core = Core::new(outside, waker);
         move |event: Event, desk: &mut dyn Desk| {

@@ -1,13 +1,13 @@
 #![windows_subsystem = "windows"]
 #![cfg_attr(not(windows), allow(unused))]
 //! The overlay itself. `overlay_setup::life::Start` lists how it can be started.
-use overlay_app::{page, real, Core};
+use overlay_app::{page, real, Core, Together};
 use overlay_model::{time, App, Provider};
 use overlay_platform::{run, Desk, Event, Options, Target};
 use overlay_setup::{life::{self, Mistakes, Start}};
 #[cfg(windows)]
 use overlay_setup::windows::Windows;
-use std::{cell::{Cell, RefCell}, panic::{catch_unwind, AssertUnwindSafe}, rc::Rc, sync::Mutex};
+use std::{cell::Cell, panic::{catch_unwind, AssertUnwindSafe}, path::Path, rc::Rc, sync::{Arc, Mutex}};
 
 static MISTAKE: Mutex<String> = Mutex::new(String::new());
 
@@ -47,7 +47,7 @@ fn main() {
     let after = args.iter().position(|a| a == "--after").and_then(|at| args.drain(at..(at + 2).min(args.len())).nth(1));
     let start = Start::of(&args);
     let Ok(system) = Windows::new() else { return };
-    let s = Rc::new(system);
+    let s = Arc::new(system);
     let paths = overlay_actions::Paths::real();
     let folder = paths.data.clone();
     match &start {
@@ -70,37 +70,48 @@ fn main() {
     }
     std::panic::set_hook(Box::new(|p| { if let Ok(mut m) = MISTAKE.lock() { *m = p.to_string(); } }));
 
-    // It goes to whichever of the two is in front. The first is only where it begins.
-    let (claude, antigravity) = ((App::Claude, Target::claude()), (App::Antigravity, Target::antigravity()));
-    let both = match &start {
-        Start::With(name) if name.eq_ignore_ascii_case("antigravity") => vec![antigravity, claude],
-        Start::With(name) => vec![(App::Claude, Target { program: format!("{name}.exe"), ..Target::claude() })],
-        _ => vec![claude, antigravity],
-    };
-    let (apps, targets): (Vec<App>, Vec<Target>) = both.into_iter().unzip();
-    let mut outside = real(&apps, paths);
-    outside.plugin = std::sync::Arc::new(plugin);
-    let (a, b, f, g) = (s.clone(), s.clone(), folder.clone(), folder.clone());
+    // An overlay for each app, all in this one program: each has its own thread, windows, chats and way to talk with its app.
+    let mut all = vec![(App::Claude, Target::claude()), (App::Antigravity, Target::antigravity())];
+    if let Start::With(name) = &start { if !name.eq_ignore_ascii_case("antigravity") { all = vec![(App::Claude, Target { program: format!("{name}.exe"), ..Target::claude() })]; } }
+    let (together, is_after, tries) = (Together::default(), after.is_some(), start == Start::Try);
+    let threads: Vec<_> = all.into_iter().map(|(app, target)| {
+        let (s, folder, paths, together) = (s.clone(), folder.clone(), paths.clone(), together.clone());
+        std::thread::spawn(move || {
+            let done = catch_unwind(AssertUnwindSafe(|| overlay(app, target, &s, &folder, paths, together.clone(), is_after, tries)));
+            let trouble = match done { Ok(Ok(is_fine)) => { if !is_fine { together.end(app); } return is_fine; } Ok(Err(t)) => t.0, Err(_) => MISTAKE.lock().map(|m| m.clone()).unwrap_or_default() };
+            Mistakes::default().heard(&*s, &folder, time::now(), &trouble);
+            together.end(app);
+            false
+        })
+    }).collect();
+    let ends: Vec<bool> = threads.into_iter().map(|t| t.join().unwrap_or(false)).collect();
+    // Only a good end is told: after two bad ones, the version from before comes back.
+    if ends.into_iter().all(|is_fine| is_fine) { life::ended(&*s, &folder); }
+}
+
+/// The overlay of one app, until it closes. False when it made too many mistakes.
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn overlay(app: App, target: Target, s: &Arc<Windows>, folder: &Path, paths: overlay_actions::Paths, together: Together, is_after: bool, tries: bool) -> Result<bool, overlay_model::Trouble> {
+    let mut outside = real(app, paths, together);
+    outside.plugin = Arc::new(plugin);
+    let (a, b, f, g) = (s.clone(), s.clone(), folder.to_path_buf(), folder.to_path_buf());
     outside.hand_over = Box::new(move || life::hand_over(&*a, &f));
     outside.stands = Box::new(move || life::stands(&*b, &g));
-    outside.is_updated = after.is_some() && outside.bad_version <= overlay_net::update::VERSION; // Else it is the old one that came back.
-    outside.tries = start == Start::Try;
-
-    let mistakes = RefCell::new(Mistakes::default());
-    let (c, f) = (s.clone(), folder.clone());
-    let is_broken = Rc::new(Cell::new(false));
-    let broke = is_broken.clone();
-    let done = run(Options::new(targets), move |waker| {
+    outside.is_updated = is_after && outside.bad_version <= overlay_net::update::VERSION; // Else it is the old one that came back.
+    outside.tries = tries;
+    let (mut mistakes, is_broken) = (Mistakes::default(), Rc::new(Cell::new(false)));
+    let (c, f, broke) = (s.clone(), folder.to_path_buf(), is_broken.clone());
+    run(Options::new(target), move |waker| {
         let mut core = Core::new(outside, waker);
         move |event: Event, desk: &mut dyn Desk| {
             // One mistake must not take all the buttons away. It is written down, and only many in a row end it.
             if catch_unwind(AssertUnwindSafe(|| core.on(event, desk))).is_err() {
                 let words = MISTAKE.lock().map(|m| m.clone()).unwrap_or_default();
-                if !mistakes.borrow_mut().heard(&*c, &f, time::now(), &words) { broke.set(true); desk.quit(); }
+                if !mistakes.heard(&*c, &f, time::now(), &words) { broke.set(true); desk.quit(); }
                 core.recover();
             }
         }
-    });
-    // Only a good end is told: after two bad ones, the version from before comes back.
-    match done { Err(trouble) => { Mistakes::default().heard(&*s, &folder, time::now(), &trouble.0); } Ok(_) if !is_broken.get() => life::ended(&*s, &folder), Ok(_) => {} }
+    })?;
+    Ok(!is_broken.get())
 }

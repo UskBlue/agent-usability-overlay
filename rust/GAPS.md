@@ -13,6 +13,7 @@ Take a line out once it is done or tried.
 
 ## Not tried in the real app
 
+- The overlays of Claude and Antigravity side by side, and the shortcuts going from one to the other.
 - Stopping a chat at its max, and going on after the reset.
 - A real drag into Windows' snap bar with this version. A recorded one is tested.
 - My PCs between two PCs.

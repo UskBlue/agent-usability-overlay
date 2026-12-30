@@ -26,7 +26,7 @@ fn checks(s: &Stage) {
     input(s);
     timers(s);
     s.say(memory() < 20_000, format!("uses {} KB of memory after all this", memory()));
-    switches(s);
+    stays(s);
     ends(s);
 }
 
@@ -293,48 +293,41 @@ fn timers(s: &Stage) {
     s.say(each < 14.5, format!("timers of 10 ms take {each:.1} ms each"));
 }
 
-/// A second app: the overlay goes to whichever is in front.
-fn switches(s: &Stage) {
+/// Another app, for which this overlay is not: it stays with its own.
+fn stays(s: &Stage) {
     use overlay_platform::testing::FRONT;
     std::fs::copy(std::env::current_exe().unwrap(), &s.other.0).unwrap();
     let before = s.places();
-    s.forget();
     let two = start(&s.other.0.to_string_lossy(), "--as-app", &s.other.1);
     let window = || top_windows().into_iter().find(|w| w.pid == two.pid && w.title == "Test - Claude" && w.is_visible).map(|w| w.h);
     s.say(until(5000, || window().is_some()), "a second app opens");
     let Some(h) = window() else { two.stop(); return };
-    s.post(h, PLACE, 300, 0, 0);
     unsafe { _ = PostMessageW(h, PLACE, WPARAM(300), LPARAM(250)); }
-    wait(3000);
-    let went = |to: usize| s.told().iter().filter(|e| matches!(e, Event::App(_))).last() == Some(&Event::App(to));
-    let is_on = |h: HWND| { let f = rect(h); s.seen() > 0 && s.parts.iter().filter(|p| is_visible(**p)).all(|p| { let r = rect(*p); r.l >= f.l && r.r <= f.r && r.t >= f.t && r.b <= f.t + 60 }) };
-    s.say(s.places() == before && !s.told().iter().any(|e| matches!(e, Event::App(_))), "nothing moves while that one is not in front");
-    let go = |to: usize, h: HWND, name: &str| {
-        s.forget();
-        FRONT.store(h.0 as isize, Relaxed);
-        let from = Instant::now();
-        let is_there = until(5000, || went(to) && is_on(h) && s.told().contains(&Event::Window(Some(h.0 as u64))));
-        s.say(is_there, format!("{name}: there after {} ms", from.elapsed().as_millis()));
-        wait(500);
-    };
-    go(1, h, "the second one comes to the front");
-    s.say(s.seen() == 3, "with all three parts");
-    s.with(|d| d.toggle_menu(2, anchor(Part::Left), By::Itself));
-    s.say(until(1000, || s.menu_window().is_some()), "a menu opens there");
-    go(0, s.app, "back to the first one");
-    s.say(s.places() == before && s.menu_window().is_none(), "just as before, and the menu has closed");
-    FRONT.store(0, Relaxed);
     s.forget();
-    s.tell(SHOW, 6, 0);
-    s.say(until(5000, || went(1) && is_on(h)), "the first one is minimized: to the one that can still be seen");
-    s.tell(SHOW, 9, 0);
-    wait(2500);
-    s.say(is_on(h), "and it stays there until the first one is in front");
+    FRONT.store(h.0 as isize, Relaxed);
+    wait(4500);
+    s.say(s.places() == before && !s.told().iter().any(|e| matches!(e, Event::Window(_))), "nothing moves when that one comes to the front");
+    // An overlay of its own, in the same program: both show at once, each on its own app.
+    let (mine, target) = (std::process::id(), Target { program: s.other.0.file_name().unwrap().to_string_lossy().into_owned(), ..Target::antigravity() });
+    let (is_over, told) = (Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(Mutex::new(Vec::new())));
+    let (over, heard) = (is_over.clone(), told.clone());
+    let own = std::thread::spawn(move || run(Options { grace: Duration::from_secs(2), ..Options::new(target) }, move |_| move |e: Event, d: &mut dyn Desk| {
+        if e == Event::Start { for (i, p) in Part::ALL.into_iter().enumerate() { d.set_part(p, face(i)); } }
+        if e == Event::AppEnded { over.store(true, Relaxed); d.quit(); }
+        heard.lock().unwrap().push(e);
+    }));
+    let theirs = || top_windows().into_iter().filter(|w| w.pid == mine && w.is_visible && !s.parts.contains(&w.h)).map(|w| rect(w.h)).collect::<Vec<_>>();
+    let is_on = || { let (f, all) = (rect(h), theirs()); all.len() == 3 && all.iter().all(|r| r.l >= f.l && r.r <= f.r && r.t >= f.t && r.b <= f.t + 60) };
+    s.say(until(5000, is_on) && s.places() == before && s.seen() == 3, format!("the overlay of the second app sits there, and this one stays: {:?}", theirs()));
+    s.with(|d| d.toggle_menu(2, anchor(Part::Left), By::Itself));
+    s.say(until(1000, || s.menu_window().is_some()) && !told.lock().unwrap().iter().any(|e| matches!(e, Event::MenuOpening { .. })), "a menu here opens only here");
+    s.with(|d| d.close_menu(2));
+    s.sync();
     s.forget();
     unsafe { _ = PostMessageW(h, END, WPARAM(0), LPARAM(0)); }
-    s.say(until(8000, || went(0) && s.places() == before), "the second one has ended: back to the first one");
-    wait(5000);
-    s.say(!s.told().contains(&Event::AppEnded), "which keeps the overlay open");
+    s.say(until(10_000, || is_over.load(Relaxed)) && own.join().is_ok_and(|r| r.is_ok()), "the second app has ended, and its overlay with it");
+    FRONT.store(0, Relaxed);
+    s.say(until(2000, || theirs().is_empty() && s.places() == before) && !s.told().contains(&Event::AppEnded), "which leaves this one as it was");
 }
 
 fn ends(s: &Stage) {

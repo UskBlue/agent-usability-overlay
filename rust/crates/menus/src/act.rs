@@ -266,6 +266,13 @@ const CONNECTING: &str = "Connecting...";
 impl MenuState {
     pub fn has_choice(&self, folder: Option<&str>, url: &str) -> bool { self.choice.as_ref().is_some_and(|c| Some(c.folder.as_str()) == folder && c.url == url) }
 
+    /// Takes what was chosen in the overlay of another app. A button that is being changed here stays with the same one, or becomes a new one when that is gone.
+    pub fn take_choices(&mut self, new: Choices) {
+        if let Some(e) = &mut self.editing { e.at = e.at.and_then(|i| self.choices.own.get(i)).and_then(|was| new.own.iter().position(|o| o == was)); }
+        let keys = Keys { chosen: new.keys.chosen.clone(), ..self.choices.keys.clone() };
+        self.choices = Choices { keys, ..new };
+    }
+
     /// A button is half made. It stays when the menu closes, and nothing may restart the overlay then.
     pub fn has_draft(&self) -> bool {
         self.editing.as_ref().is_some_and(|e| {

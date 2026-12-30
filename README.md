@@ -47,7 +47,7 @@ Install does not need administrator rights.
 
 **To build it yourself,** install [Rust](https://rustup.rs), press **Code** and **Download ZIP** on this page, extract it, and double-click **Install** there. That takes a few minutes.
 
-The overlay starts when the Claude app starts and closes when it closes. Nothing runs while Claude is closed, unless you connected Antigravity. With both apps open there is still one overlay: it goes to the one you click on, and closes with the last of the two. Install adds a small Windows task for that, called "Claude Usability Overlay". Closing only the window can leave Claude itself running beside the clock. The overlay is then hidden, and closes once you quit Claude there.
+The overlay starts when the Claude app starts and closes when it closes. Nothing runs while Claude is closed, unless you connected Antigravity. Claude and Antigravity each have an overlay of their own, and both show at the same time. What you change on one, such as an own button, a shortcut or the order, is there on the other too. Chats, limits and maxes stay apart, and each overlay has its own way to talk with its app. They close with the last of the two apps. Install adds a small Windows task for that, called "Claude Usability Overlay". Closing only the window can leave Claude itself running beside the clock. The overlay is then hidden, and closes once you quit Claude there.
 
 To remove everything, double-click **Uninstall**. Your save points are kept. The newest of each project is a normal zip that you can open without the overlay.
 
