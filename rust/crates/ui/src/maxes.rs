@@ -31,6 +31,7 @@ pub(crate) fn maxes(shot: &Snapshot, lists: &Lists, theme: &Theme, clock: &Clock
         .margin(-7.0, 0.0, -7.0, 0.0).tip(if is_out { "Hide" } else { "Choose how much of your limit a chat or project may use" }).on(ListAction::Fold(MAXES.into()));
     let mut all = vec![head];
     if !is_out { return column(all); }
+    if shot.is_partial { all.push(wrapped(format!("Percents count from the next reset of your {limit} limit: the overlay can't see what other chats used before you connected Antigravity. A max in tokens works now."), theme.dim).gap(8.0)); }
     let here = targets(shot);
     if here.is_empty() { all.push(dim("Open a chat to set a max for it".into()).gap(8.0)); }
     for cap in &here {

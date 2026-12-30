@@ -313,17 +313,19 @@ fn antigravity() {
     assert!(install(&s, &only) && s.words().contains("The plugin could not be added to Antigravity.") && !p.wait_link().exists());
 }
 
-/// Until Google has said yes, whatever is asked for.
+/// What is not ready is left alone, whatever is asked for. And Antigravity only goes with who ticks it.
 #[test]
-fn leaves_antigravity_alone_for_now() {
-    assert_eq!(choose::READY, [Ai::Claude]);
+fn leaves_alone_what_is_not_ready() {
+    assert_eq!(choose::READY, [Ai::Claude, Ai::Antigravity]);
     let t = Temp::new();
     let (s, o) = pc(&t);
     let p = s.places();
     put(&p.local.join("Programs/antigravity/Antigravity.exe"), "x");
     put(&p.home.join(".gemini/settings.json"), "mine");
-    assert!(!install(&s, &Options { apps: vec![Ai::Antigravity, Ai::ChatGpt], ..o.clone() }) && !p.target().exists() && s.words().contains("Google Antigravity: Not yet.") && s.words().contains("ChatGPT: Not yet."), "{}", s.words());
-    assert!(install(&s, &Options { apps: choose::ALL.into(), ..o }) && s.words().contains("Done."), "Claude still goes on");
+    let o = Options { ready: vec![Ai::Claude], ..o };
+    assert!(!install(&s, &Options { apps: vec![Ai::Antigravity, Ai::ChatGpt], ..o.clone() }) && !p.target().exists() && s.words().contains("Google Antigravity: Not ready yet.") && s.words().contains("ChatGPT: Not yet."), "{}", s.words());
+    assert!(install(&s, &Options { apps: choose::ALL.into(), ..o.clone() }) && s.words().contains("Done."), "Claude still goes on");
+    assert!(install(&s, &Options { apps: vec![Ai::Claude], ready: choose::READY.into(), ..o }));
     assert!(!s.did("connect ") && !s.did("--wait") && !p.wait_link().exists() && everything(&p.home.join(".gemini")).len() == 1);
 }
 
@@ -334,8 +336,8 @@ fn what_can_be_ticked() {
     let p = s.places();
     let look = |ready: &[Ai]| choose::rows(&p, ready).iter().map(|r| (r.ai, r.can, r.is_on)).collect::<Vec<_>>();
     put(&p.local.join("Programs/antigravity/Antigravity.exe"), "x");
-    assert_eq!(look(choose::READY), [(Ai::Claude, true, true), (Ai::Antigravity, false, false), (Ai::ChatGpt, false, false)]);
-    assert!(choose::rows(&p, choose::READY)[1].words.contains("waiting for Google"));
+    assert_eq!(look(choose::READY), [(Ai::Claude, true, true), (Ai::Antigravity, true, false), (Ai::ChatGpt, false, false)]);
+    assert_eq!(look(&[Ai::Claude])[1], (Ai::Antigravity, false, false));
     assert_eq!(look(&choose::ALL), [(Ai::Claude, true, true), (Ai::Antigravity, true, false), (Ai::ChatGpt, false, false)]);
     put(&p.antigravity_plugin().join("hooks.json"), "{}");
     assert_eq!(look(&choose::ALL)[1], (Ai::Antigravity, true, true), "connected before");

@@ -95,7 +95,7 @@ pub fn install(s: &dyn System, o: &Options) -> bool {
         }
         None => {}
     }
-    if is_connected { s.say(Good, "Antigravity is connected. Chats show there after their next message."); }
+    if is_connected { s.say(Good, "Antigravity is connected. Chats show there after their next message."); s.say(Plain, "For your limits there, install Google's Antigravity CLI and sign in to it once."); }
     else if connects && !o.no_questions { s.say(Warning, "The plugin could not be added to Antigravity. Open Antigravity once, then run Install again."); }
     if is_started { s.say(Plain, "It starts when Claude starts, and closes when Claude closes."); }
     else if claude.is_some() && !o.no_questions { s.say(Warning, "It could not be set to start with Claude on this PC. Start it from the Start menu."); }

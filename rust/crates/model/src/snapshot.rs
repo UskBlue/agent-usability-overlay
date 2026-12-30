@@ -70,6 +70,10 @@ impl Project {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum FullAt { #[default] Unknown, Lasts, At(Ms) }
 
+/// Why an app has no limits to show, when the overlay asks another program for them.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum LimitsNeed { #[default] None, /** The first answer is on its way. */ Wait, /** The program is not on this PC. */ Program, /** It gave no answer: nobody is signed in, or it is too old. */ Answer }
+
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
     pub app: App,
@@ -90,6 +94,9 @@ pub struct Snapshot {
     pub known: Vec<Chat>,
     /// The app tells of its chats only through a plugin of the overlay, and that is not there yet.
     pub needs_plugin: bool,
+    pub limits_need: LimitsNeed,
+    /// Chats that are not known here used a part of the main limit, so what share of it a chat has used can't be told until it resets.
+    pub is_partial: bool,
     shown: Option<Chat>,
 }
 
@@ -99,7 +106,7 @@ impl Snapshot {
     pub fn main_limit(&self) -> Option<&Limit> { self.five().or_else(|| self.limits.iter().find(|l| l.kind == "seven_day" && self.app == App::Antigravity)) }
     /// How much of that limit these chats have used, in percent. An estimate, as the one shown for each chat, but not rounded.
     pub fn share<'a>(&self, chats: impl Iterator<Item = &'a Chat>, now: Ms) -> Option<f64> {
-        let limit = self.main_limit()?;
+        let limit = self.main_limit().filter(|_| !self.is_partial)?;
         if limit.resets_at.is_some_and(|r| r <= now) { return Some(0.0); }
         let is_five = limit.kind == "five_hour";
         let (mine, all): (f64, f64) = if is_five { (chats.map(|c| c.window_cost).sum(), self.chats.iter().map(|c| c.window_cost).sum()) } else { (chats.map(|c| c.week_cost).sum(), self.week_cost) };

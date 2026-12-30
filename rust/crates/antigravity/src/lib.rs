@@ -1,42 +1,38 @@
 //! Reads the chats of Google Antigravity that its own hooks told of, with their tokens from the transcripts those hooks named.
-//! It can also ask the app's local server, for the limits and more. That needs the app's key, and stays off: see docs/ANTIGRAVITY.md.
+//! The limits come from Antigravity's own command for them. Nothing here uses the app's key or its local server: see docs/ANTIGRAVITY.md.
 //! In its folder only the plugin is ever written, when the person asks for it. See PARITY.md for what this can't tell.
 mod limits;
 mod notes;
 mod pace;
-mod send;
-mod server;
 mod transcript;
+pub mod usage;
 pub use limits::GroupLimit;
 pub use notes::Note;
-pub use send::{agent_program, new_conversation, send_message, Message, NewConversation};
-pub use server::{Call, Conversation, Server, Token};
 pub use transcript::{INPUT_HAS_CACHED, WEIGHT_CACHED, WEIGHT_FRESH, WEIGHT_OUTPUT};
 
-use overlay_model::{json, one_line, time::{self, Ms, DAY, HOUR, MINUTE}, App, Chat, FileUse, Provider, Snapshot};
+use overlay_model::{time::{self, Ms, DAY, HOUR, MINUTE}, App, Chat, FileUse, LimitsNeed, Provider, Snapshot};
 use pace::Pace;
 use serde_json::{json, Value};
-use std::{collections::{BTreeMap, HashMap, HashSet}, fs, path::{Path, PathBuf}, sync::mpsc::{channel, Receiver, Sender}, thread::{self, JoinHandle}, time::{Duration, Instant, SystemTime}};
+use std::{collections::{BTreeMap, HashMap, HashSet}, fs, path::{Path, PathBuf}, sync::mpsc::{channel, Receiver}, thread, time::SystemTime};
 use transcript::Tally;
 
-const POLL_EVERY: Duration = Duration::from_secs(3);
-const LIMITS_EVERY: Duration = Duration::from_secs(30);
-/// The whole list, not just the last changed hundred.
-const ALL_EVERY: Duration = Duration::from_secs(60);
-/// The longest a read waits for the server. What comes later is there for the next read.
-const WAIT: Duration = Duration::from_millis(250);
-/// How long a run state counts without a new one.
-const FRESH: Duration = Duration::from_secs(15);
+/// How often the limits are asked for while chats are used, and while none is.
+const LIMITS_EVERY: Ms = 5 * MINUTE;
+const LIMITS_QUIET: Ms = 30 * MINUTE;
+/// The soonest they are asked for again, after a chat ended its turn.
+const LIMITS_SOONEST: Ms = MINUTE;
+/// After the command failed, the wait doubles up to this.
+const LIMITS_LONGEST: Ms = HOUR;
 /// So long a chat can work without a sign of it.
 const SILENT: Ms = 15 * MINUTE;
 /// So long after a hook its chat's transcript is surely written.
 const SETTLED: Ms = 5000;
 const PALETTE: [&str; 8] = ["#4C8DF6", "#E8833A", "#3FAF6C", "#A074E8", "#E0609B", "#2BA8A8", "#D1A12A", "#E05A4F"];
 
-enum News { List { chats: Vec<Conversation>, is_all: bool }, One(Conversation), Limits(Vec<GroupLimit>, Ms), Done }
+/// A chat as its hooks told of it.
+struct Told { folder: String, /// The chat it was started for by an agent, or empty.
+    parent: String, is_running: bool, at: Ms }
 struct Saved { path: PathBuf, size: u64, stamp: SystemTime, made: SystemTime }
-#[derive(Clone, Default)]
-struct ProjectNote { name: String, folder: Option<String> }
 #[derive(Default)]
 struct Sums { last_at: Ms, tokens: i64, window: i64, total: i64, cost: f64, asked: i64, asked_cost: f64 }
 
@@ -46,77 +42,68 @@ pub struct AntigravityReader {
     notes: PathBuf,
     /// What was last told of a chat, and when its transcript was looked at.
     looked: HashMap<String, (Ms, Ms)>,
-    /// Off: see `with_key`.
-    uses_key: bool,
-    turn: u32,
     tallies: HashMap<String, Tally>,
     saved: BTreeMap<String, Saved>,
-    chats: HashMap<String, Conversation>,
+    chats: HashMap<String, Told>,
     groups: Vec<GroupLimit>,
     pace: Pace,
-    projects: HashMap<String, (Instant, Option<ProjectNote>)>,
-    /// Chats with new tokens that the list does not hold, and when each was last asked for.
-    unknown: Vec<String>,
-    asked: HashMap<String, Instant>,
-    poll: Option<JoinHandle<()>>,
-    polled_at: Option<Instant>,
-    limits_at: Option<Instant>,
-    all_at: Option<Instant>,
-    heard_at: Option<Instant>,
-    tell: Sender<News>,
-    news: Receiver<News>,
-    /// Off, as sending was never tried on the real app. When on, a chat says it takes prompts while the server and its command are there.
-    pub allow_prompts: bool,
+    /// Finds Antigravity's command. Looked for again each time, as it can be installed later.
+    find: Box<dyn Fn() -> Option<PathBuf> + Send>,
+    /// The answer that is being waited for: None in it when the command failed.
+    asking: Option<Receiver<Option<Vec<GroupLimit>>>>,
+    asked_at: Ms,
+    fails: u32,
+    need: LimitsNeed,
 }
-
-fn is_due(at: Option<Instant>, every: Duration) -> bool { at.is_none_or(|a| a.elapsed() >= every) }
 
 /// ~/.gemini
 pub fn default_home() -> PathBuf { std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default().join(".gemini") }
 
 impl AntigravityReader {
-    /// `notes`: the overlay's own folder with what the hooks told.
-    pub fn new(gemini_home: impl Into<PathBuf>, notes: impl Into<PathBuf>) -> Self {
-        let (tell, news) = channel();
-        AntigravityReader { gemini: gemini_home.into(), notes: notes.into(), uses_key: false, looked: HashMap::new(), turn: 0, tallies: HashMap::new(), saved: BTreeMap::new(), chats: HashMap::new(), groups: Vec::new(), pace: Pace::default(), projects: HashMap::new(), unknown: Vec::new(), asked: HashMap::new(),
-            poll: None, polled_at: None, limits_at: None, all_at: None, heard_at: None, tell, news, allow_prompts: false }
+    /// `notes`: the overlay's own folder with what the hooks told. `find`: where Antigravity's command is, such as `usage::find`.
+    pub fn new(gemini_home: impl Into<PathBuf>, notes: impl Into<PathBuf>, find: impl Fn() -> Option<PathBuf> + Send + 'static) -> Self {
+        AntigravityReader { gemini: gemini_home.into(), notes: notes.into(), looked: HashMap::new(), tallies: HashMap::new(), saved: BTreeMap::new(), chats: HashMap::new(), groups: Vec::new(), pace: Pace::default(),
+            find: Box::new(find), asking: None, asked_at: 0, fails: 0, need: LimitsNeed::Wait }
     }
-    /// Also asks the app's local server, with the key that the app leaves on this PC, and goes through all its transcripts. Google's terms forbid
-    /// the use of Antigravity's credentials in other software, and it is not known whether that counts for this. So the overlay does not call this.
-    pub fn with_key(mut self) -> Self { self.uses_key = true; self }
     /// Keeps the last limits and their pace in a file of the overlay's own, for the next start. Without this they are only in memory.
     pub fn remember_in(mut self, file: impl Into<PathBuf>) -> Self { self.pace = Pace::load(file.into()); self }
     /// Each group of models with its limits, as they last came. The snapshot has the fullest first.
     pub fn groups(&self) -> &[GroupLimit] { &self.groups }
 
-    /// Asks the server on a thread of its own, as the limits may come from the internet and take long.
-    fn start_poll(&mut self) -> bool {
-        if !is_due(self.polled_at, POLL_EVERY) || self.poll.as_ref().is_some_and(|p| !p.is_finished()) { return false; }
-        self.polled_at = Some(Instant::now());
-        let (gemini, tell) = (self.gemini.clone(), self.tell.clone());
-        let (with_limits, is_all) = (is_due(self.limits_at, LIMITS_EVERY), is_due(self.all_at, ALL_EVERY));
-        let unknown = std::mem::take(&mut self.unknown);
-        for id in &unknown { self.asked.insert(id.clone(), Instant::now()); }
-        self.poll = thread::Builder::new().name("antigravity".into()).spawn(move || { ask(&gemini, &tell, with_limits, is_all, &unknown); let _ = tell.send(News::Done); }).ok();
-        self.poll.is_some()
+    /// Asks Antigravity's command on a thread of its own, as that takes some seconds. The answer is there for a later read.
+    fn ask_limits(&mut self, now: Ms) {
+        if let Some(asking) = &self.asking {
+            let answer = match asking.try_recv() { Ok(a) => a, Err(std::sync::mpsc::TryRecvError::Empty) => return, Err(_) => None };
+            self.asking = None;
+            match answer {
+                None => { self.fails += 1; self.need = LimitsNeed::Answer; }
+                Some(groups) => {
+                    (self.fails, self.need) = (0, LimitsNeed::None);
+                    self.pace.note(limits::shown(&groups), now);
+                    self.groups = groups;
+                }
+            }
+        }
+        // The clock can have been set back.
+        let since = if self.asked_at > now { Ms::MAX } else { now - self.asked_at };
+        let last = self.chats.values().map(|c| c.at).max().unwrap_or(0);
+        let every = if self.fails > 0 { (LIMITS_SOONEST << self.fails.min(10)).min(LIMITS_LONGEST) }
+            else if self.chats.values().any(|c| !c.is_running && c.at > self.asked_at) { LIMITS_SOONEST }
+            else if now - last < LIMITS_QUIET { LIMITS_EVERY } else { LIMITS_QUIET };
+        if since < every { return; }
+        let Some(program) = (self.find)() else { self.need = LimitsNeed::Program; return };
+        if self.need == LimitsNeed::Program { self.need = LimitsNeed::Wait; }
+        self.asked_at = now;
+        let (tell, asking) = channel();
+        let folder = self.notes.parent().map(Path::to_path_buf).unwrap_or_default();
+        let is_on = thread::Builder::new().name("antigravity".into()).spawn(move || { let _ = tell.send(usage::ask(&program, &folder, usage::LONGEST).and_then(|a| limits::groups(&a))); }).is_ok();
+        self.asking = is_on.then_some(asking);
     }
 
-    /// Returns whether the poll is over.
-    fn take(&mut self, news: News) -> bool {
-        match news {
-            News::List { chats, is_all } => {
-                self.heard_at = Some(Instant::now());
-                if is_all { self.all_at = self.heard_at; self.chats.retain(|_, c| !c.is_listed); }
-                // One that runs is among the last changed.
-                else { for c in self.chats.values_mut() { c.is_running = false; } }
-                for c in chats { self.chats.insert(c.id.clone(), c); }
-            }
-            // It is asked only once, so whether it runs would soon be old.
-            News::One(c) => { self.chats.insert(c.id.clone(), Conversation { is_running: false, is_listed: false, ..c }); }
-            News::Limits(groups, at) => { self.limits_at = Some(Instant::now()); if !groups.is_empty() { self.pace.note(limits::shown(&groups), at); self.groups = groups; } }
-            News::Done => return true,
-        }
-        false
+    /// Since when the hooks tell of chats: what was used before that is not known.
+    fn connected_at(&self) -> Option<Ms> {
+        let m = fs::metadata(hook_folder(&self.gemini).join("hooks.json")).ok()?;
+        m.created().or_else(|_| m.modified()).ok().map(time::of)
     }
 
     /// The chats the hooks told of. A transcript is only looked at after a hook told something new of its chat, and once more a moment later,
@@ -130,31 +117,11 @@ impl AntigravityReader {
                 match saved { Some(s) => { self.saved.insert(n.id.clone(), s); } None => { self.saved.remove(&n.id); } }
             }
             let parent = if n.root == n.id { String::new() } else { n.root };
-            self.chats.insert(n.id.clone(), Conversation { id: n.id.clone(), title: String::new(), project: n.workspace.unwrap_or_default(), is_listed: parent.is_empty(), parent, is_running: n.is_running && now - n.at < SILENT, at: n.at });
+            self.chats.insert(n.id, Told { folder: n.workspace.unwrap_or_default(), parent, is_running: n.is_running && now - n.at < SILENT, at: n.at });
         }
         self.looked.retain(|id, _| self.chats.contains_key(id));
         self.saved.retain(|id, _| self.chats.contains_key(id));
         self.tallies.retain(|id, _| self.saved.contains_key(id));
-        self.heard_at = Some(Instant::now());
-    }
-
-    /// Looks for transcripts. Those of old chats are looked at less often: there can be thousands.
-    fn look(&mut self, since: SystemTime) {
-        let brain = self.gemini.join("antigravity").join("brain");
-        let is_full = self.turn % 5 == 1;
-        let Ok(dir) = fs::read_dir(brain) else { if !self.gemini.join("antigravity").exists() { self.saved.clear(); } return };
-        let mut seen = HashSet::new();
-        for entry in dir.flatten() {
-            let Ok(id) = entry.file_name().into_string() else { continue };
-            seen.insert(id.clone());
-            if !is_full && self.saved.get(&id).is_some_and(|s| s.stamp < since) { continue; }
-            let path = entry.path().join(".system_generated").join("logs").join("transcript.jsonl");
-            let Ok(m) = fs::metadata(&path) else { self.saved.remove(&id); continue };
-            let Ok(stamp) = m.modified() else { continue };
-            self.saved.insert(id, Saved { path, size: m.len(), stamp, made: m.created().unwrap_or(stamp) });
-        }
-        self.saved.retain(|id, _| seen.contains(id));
-        self.tallies.retain(|id, _| seen.contains(id));
     }
 
     /// The chat that agents started this one for, or itself.
@@ -163,42 +130,6 @@ impl AntigravityReader {
         for _ in 0..20 { match self.chats.get(at) { Some(c) if !c.parent.is_empty() => at = &c.parent, _ => break } }
         at.to_string()
     }
-
-    fn project(&mut self, id: &str) -> Option<ProjectNote> {
-        // The hooks tell the folder itself.
-        if !self.uses_key { return (!id.is_empty()).then(|| ProjectNote { name: last_part(id).into(), folder: Some(id.into()) }); }
-        if let Some((at, note)) = self.projects.get(id) { if at.elapsed() < Duration::from_secs(30) { return note.clone(); } }
-        let is_id = !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-        let note = is_id.then(|| fs::read(self.gemini.join("config").join("projects").join(format!("{id}.json"))).ok()).flatten().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| {
-            let folder = v.get("projectResources").and_then(|r| json::items(r, "resources").iter().find_map(|r| transcript::path_of(json::str(r, "folderUri"))));
-            let mut name = one_line(json::str(&v, "name"));
-            if name.is_empty() { name = folder.as_deref().map(last_part).unwrap_or("").to_string(); }
-            ProjectNote { name, folder }
-        });
-        self.projects.insert(id.to_string(), (Instant::now(), note.clone()));
-        note
-    }
-}
-
-fn ask(gemini: &Path, tell: &Sender<News>, with_limits: bool, is_all: bool, unknown: &[String]) {
-    const SHORT: Duration = Duration::from_secs(2);
-    let Some((server, mut chats, mut page)) = Server::find(gemini).into_iter().find_map(|s| s.list("", SHORT).ok().map(|(c, p)| (s, c, p))) else { return };
-    let mut pages = 1;
-    // A page that fails, or no end to them: then it is not the whole list.
-    while is_all && !page.is_empty() && pages < 50 {
-        let Ok((more, next)) = server.list(&page, SHORT) else { break };
-        chats.extend(more);
-        if next == page { break; }
-        page = next;
-        pages += 1;
-    }
-    let _ = tell.send(News::List { chats, is_all: is_all && page.is_empty() });
-    if with_limits {
-        // An error counts as an answer too, so that it is not asked again at once.
-        let groups = server.send(&Call { method: server::QUOTA, body: json!({}) }, Duration::from_secs(5)).map(|a| limits::groups(&a)).unwrap_or_default();
-        let _ = tell.send(News::Limits(groups, time::now()));
-    }
-    for id in unknown { if let Ok(c) = server.get(id, SHORT) { let _ = tell.send(News::One(c)); } }
 }
 
 /// The plugin that tells the overlay of each chat, and lets one be stopped at its max. Its hooks run the overlay's own program.
@@ -265,30 +196,24 @@ impl Provider for AntigravityReader {
     fn app(&self) -> App { App::Antigravity }
 
     fn read(&mut self, _others: &[Value]) -> Snapshot {
-        self.turn = self.turn.wrapping_add(1);
-        let until = Instant::now() + WAIT;
         let now = time::now();
         let since = now - DAY;
-        while let Ok(news) = self.news.try_recv() { self.take(news); }
-        let is_polling = self.uses_key && self.start_poll();
-        if self.uses_key { self.look(SystemTime::now() - Duration::from_millis(DAY as u64)); } else { self.look_notes(now); }
-        if is_polling {
-            while let Ok(news) = self.news.recv_timeout(until.saturating_duration_since(Instant::now())) { if self.take(news) { break; } }
-        }
+        let connected_at = self.connected_at();
+        self.look_notes(now);
+        // Only for who connected Antigravity.
+        if connected_at.is_some() { self.ask_limits(now); }
 
         let mut shot = Snapshot::default();
         shot.app = App::Antigravity;
-        let can_stop = has_hook(&self.gemini);
-        shot.needs_plugin = !self.uses_key && !can_stop;
+        let can_stop = connected_at.is_some();
+        shot.needs_plugin = !can_stop;
+        shot.limits_need = self.need;
         (shot.limits, shot.limits_at, shot.full_at) = (self.pace.limits.clone(), self.pace.limits_at, self.pace.full_at(now));
         let five = shot.five().cloned();
         let resets = five.as_ref().and_then(|l| l.resets_at);
         // Past the time it resets, a new window has begun.
         let used = five.as_ref().filter(|_| resets.is_some_and(|r| r > now)).map(|l| l.percent);
         let window = match resets { Some(r) if r > now => r - 5 * HOUR, Some(r) => r.max(now - 5 * HOUR), None => now - 5 * HOUR };
-        let is_live = self.heard_at.is_some_and(|h| h.elapsed() < FRESH);
-        let takes_prompts = self.allow_prompts && is_live && agent_program(&self.gemini).is_some();
-
         // A chat and those its agents started, itself first. A copy holds the same replies again; they count for the oldest file.
         let mut groups: HashMap<String, Vec<String>> = HashMap::new();
         for id in self.saved.keys() { groups.entry(self.root(id)).or_default().push(id.clone()); }
@@ -296,6 +221,11 @@ impl Provider for AntigravityReader {
         let mut groups: Vec<(SystemTime, String, Vec<String>)> = groups.into_iter().filter(|(_, parts)| parts.iter().any(|p| is_new(&self.saved[p])))
             .map(|(root, mut parts)| { parts.sort_by_key(|p| (*p != root, p.clone())); (self.saved[&parts[0]].made, root, parts) }).collect();
         groups.sort();
+
+        // The limit was used by chats that nobody told of, so how much of it is whose can't be said until it resets.
+        let begins = if five.is_some() { Some(window) } else { shot.limits.iter().find(|l| l.kind == "seven_day").and_then(|l| l.resets_at).map(|r| r - 7 * DAY) };
+        shot.is_partial = begins.is_some_and(|b| connected_at.is_none_or(|c| c > b));
+        let used = used.filter(|_| !shot.is_partial);
 
         // Without a 5-hour limit a max counts from the weekly one, and then all chats of the week count, also those that rest since.
         let week = if five.is_none() { shot.limits.iter().find(|l| l.kind == "seven_day").and_then(|l| l.resets_at).filter(|r| *r > now).map(|r| r - 7 * DAY) } else { None };
@@ -324,7 +254,6 @@ impl Provider for AntigravityReader {
                 let s = &self.saved[id];
                 // One that can't be read now keeps its last count.
                 let _ = self.tallies.entry(id.clone()).or_default().follow(&s.path, s.size, Some(s.stamp));
-                if !self.chats.contains_key(id) && is_new(s) && self.unknown.len() < 10 && !self.unknown.contains(id) && is_due(self.asked.get(id).copied(), Duration::from_secs(60)) { self.unknown.push(id.clone()); }
             }
             let first = if parts[0] == *root { self.tallies.get(root) } else { None };
             let asked = first.map_or(0, |t| t.asked_at);
@@ -353,40 +282,34 @@ impl Provider for AntigravityReader {
                 if !file.chats.contains(root) { file.chats.push(root.clone()); }
             }
             let own_title = first.map(|t| t.title.as_str()).unwrap_or("");
-            let title = self.chats.get(root).map(|c| c.title.as_str()).filter(|t| !t.is_empty()).unwrap_or(if own_title.is_empty() { "Untitled chat" } else { own_title });
+            let title = if own_title.is_empty() { "Untitled chat" } else { own_title };
             shot.chats.push(Chat { app: App::Antigravity, id: root.clone(), app_id: Some(root.clone()), title: title.into(), last_at: sum.last_at, tokens: sum.tokens, window_tokens: sum.window, total_tokens: sum.total, window_cost: sum.cost,
                 saved_at: parts.first().filter(|p| *p == root).map(|p| self.saved[p].path.clone()), ..Default::default() });
             asks.insert(root.clone(), (asked, sum, first.map(|t| t.doing.clone()).unwrap_or_default()));
         }
 
         // At work before its first reply is saved.
-        if is_live {
-            for c in self.chats.values().filter(|c| c.is_running && c.parent.is_empty() && !asks.contains_key(&c.id)) {
-                shot.chats.push(Chat { app: App::Antigravity, id: c.id.clone(), app_id: Some(c.id.clone()), title: if c.title.is_empty() { "New chat".into() } else { c.title.clone() }, last_at: now, saved_at: self.saved.get(&c.id).map(|s| s.path.clone()), ..Default::default() });
-            }
+        for (id, _) in self.chats.iter().filter(|(id, c)| c.is_running && c.parent.is_empty() && !asks.contains_key(*id)) {
+            shot.chats.push(Chat { app: App::Antigravity, id: id.clone(), app_id: Some(id.clone()), title: "New chat".into(), last_at: now, saved_at: self.saved.get(id).map(|s| s.path.clone()), ..Default::default() });
         }
         let total: f64 = shot.chats.iter().map(|c| c.window_cost).sum();
         for i in 0..shot.chats.len() {
-            let known = self.chats.get(&shot.chats[i].id).map(|c| (c.project.clone(), c.is_running));
-            let note = known.as_ref().map(|k| self.project(&k.0));
             let chat = &mut shot.chats[i];
-            // Without the server, which project it is in is not known.
-            if let (Some((id, _)), Some(note)) = (&known, note) {
-                let note = note.unwrap_or_default();
-                chat.project_id = (!note.name.is_empty()).then(|| id.clone());
-                (chat.project, chat.folder) = (Some(note.name), note.folder);
+            let known = self.chats.get(&chat.id);
+            if let Some(c) = known {
+                chat.project = Some(last_part(&c.folder).into());
+                if !c.folder.is_empty() { (chat.project_id, chat.folder) = (Some(c.folder.clone()), Some(c.folder.clone())); }
             }
             // An estimate: the used part of the limit, split by what the tokens weigh.
             chat.percent = used.map(|u| if total == 0.0 { 0 } else { (u * chat.window_cost / total).round_ties_even() as i32 });
-            chat.can_take_prompts = takes_prompts;
             chat.can_stop = can_stop;
             (chat.week_cost, chat.week_tokens) = week_costs.get(&chat.id).copied().unwrap_or_default();
             chat.helpers = helpers.get(&chat.id).cloned().unwrap_or_default();
-            chat.is_busy = is_live && known.as_ref().is_some_and(|k| k.1);
+            chat.is_busy = known.is_some_and(|k| k.is_running);
             let ask = asks.get(&chat.id);
             if chat.is_busy {
                 chat.doing.push(ask.map(|a| a.2.clone()).filter(|d| !d.is_empty()).unwrap_or_else(|| "Thinking or writing".into()));
-            } else if let Some((at, sum, _)) = ask.filter(|a| is_live && known.is_some() && now - chat.last_at < 10 * MINUTE && a.1.asked > 0) {
+            } else if let Some((at, sum, _)) = ask.filter(|a| known.is_some() && now - chat.last_at < 10 * MINUTE && a.1.asked > 0) {
                 let mut words = format!("Last request: {}", overlay_model::tokens(sum.asked));
                 if let Some(u) = used.filter(|_| total > 0.0 && *at >= window) {
                     let part = u * sum.asked_cost / total;
@@ -398,10 +321,6 @@ impl Provider for AntigravityReader {
         tell_apart(&mut shot.chats);
         colors(&mut shot.chats);
 
-        // Its name in the window can be any chat's. One an agent started can have the same name as another, so those are left out.
-        shot.known = self.chats.values().filter(|c| c.parent.is_empty() && !c.title.is_empty()).map(|c| Chat { app: App::Antigravity, id: c.id.clone(), app_id: Some(c.id.clone()), title: c.title.clone(), last_at: c.at, ..Default::default() }).collect();
-        let more: Vec<Chat> = shot.chats.iter().filter(|c| !self.chats.contains_key(&c.id)).cloned().collect();
-        shot.known.extend(more);
         shot.files = files.into_values().collect();
         shot.files.sort_by(|a, b| b.at.cmp(&a.at).then(a.path.cmp(&b.path)));
         shot.sort();
