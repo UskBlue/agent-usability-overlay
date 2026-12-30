@@ -8,7 +8,7 @@ use overlay_net as net;
 use overlay_platform::{self as platform, Anchor, By, Desk, Edge, Event, MenuId, Mouse, Part, Pixels, Place, Shape, Size, Taken, TimerId, Waker};
 use overlay_setup::life::{Doing, Restart};
 use overlay_sync::{self as sync, GitSync};
-use overlay_titlebar::{chat::Asked, project::{Made, NewProject, PROJECTS_PAGE}, Look, Recent, TargetApp};
+use overlay_titlebar::{chat::{Asked, MOST_TYPED}, project::{Made, NewProject, PROJECTS_PAGE}, Look, Recent, TargetApp};
 use overlay_ui::{self as ui, BarAction, Clock, Gap, Input, Item, ListAction, Lists, Menu, Order, Row, Shown, Text, Theme};
 use std::{collections::HashMap, panic::{catch_unwind, AssertUnwindSafe}, path::{Path, PathBuf}, sync::{mpsc, Arc}, thread, time::Duration};
 
@@ -880,16 +880,20 @@ impl Core {
     /// `then` gets the chat's id once the chat took the words, or the person has them to paste.
     fn send_own_then(&mut self, text: String, on: Says, desk: &mut dyn Desk, then: impl FnOnce(&mut Core, &str) + 'static) {
         if self.is_sending { return; }
-        let Some((id, can)) = self.here().map(|c| (c.id.clone(), c.can_take_own)) else {
-            // Only one line can be typed in a project's main chat; longer words are copied there.
+        let Some((id, can, folder)) = self.here().map(|c| (c.id.clone(), c.can_take_own, c.folder.clone())) else {
+            // The main chat of a project: long words go there as a file.
             let is_own = matches!(on, Says::Own);
             if let (Some(window), true) = (self.project_window(), is_own) {
                 self.is_sending = true;
                 self.say(on, "Sending...", false, desk);
-                let (ask, here) = (self.ask_project.clone(), self.project_here.clone());
+                let (ask, paths) = (self.ask_project.clone(), self.paths.clone());
                 self.work(move || {
-                    let line = Some(text.trim()).filter(|t| !t.contains('\n') && t.len() <= MOST_LINE);
-                    let asked = line.map_or_else(|| if here(window).is_some() { Asked::No } else { Asked::Elsewhere }, |l| ask(window, l, None).0);
+                    let (mut asked, project) = ask(window, text.trim(), None);
+                    // The chat did not take the file: it is told where the file is instead.
+                    if asked == Asked::No && !project.is_empty() && text.len() > MOST_TYPED {
+                        let pc = std::env::var("COMPUTERNAME").unwrap_or_default();
+                        if let Some(line) = actions::long::for_a_thread(&paths, &pc, &text) { asked = ask(window, &line, Some(&project)).0; }
+                    }
                     Ok((asked, text))
                 }, move |c, d, done| match done {
                     Err(_) => { c.is_sending = false; c.say(on, DIDNT_WORK, true, d); }
@@ -903,7 +907,9 @@ impl Core {
             return;
         };
         let copy = move |c: &mut Core, d: &mut dyn Desk, text: &str| { let words = if d.copy(text).is_ok() { "Copied, paste it in" } else { DIDNT_WORK }; c.say(on, words, true, d); };
-        if !can || self.talk.send(&id, &text, Kind::Own).is_err() { copy(self, desk, &text); then(self, &id); return; }
+        // Copied, it is the whole text: a paste has no limit.
+        let is_on_its_way = can && actions::long::fit(&self.paths, folder.as_deref(), &text).is_some_and(|words| self.talk.send(&id, &words, Kind::Own).is_ok());
+        if !is_on_its_way { copy(self, desk, &text); then(self, &id); return; }
         self.say(on, "Sending...", false, desk);
         self.wait_taken(Wait::default(), desk, Box::new(move |c, d, is_sent| { if is_sent { c.say(on, "Sent to Claude", true, d); } else { copy(c, d, &text); } then(c, &id); }));
     }

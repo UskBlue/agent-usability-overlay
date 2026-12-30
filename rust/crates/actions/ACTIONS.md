@@ -14,7 +14,7 @@ The buttons act on the chat on screen: `chats` with `is_open` and no `pc`. None 
 | To-do list | `todo::first` asks for the whole list once, `todo::check` for what changed. Claude answers in lines that `overlay_model::todo::said` reads; the claude crate finds them in the chat's file (`Chat::said`), and `Lists::look` takes them in after each read. A whole list counts only after `Lists::asked`. A schedule with `is_new_only` sends `Lists::words`, and passes over a chat for which `is_up_to_date` holds. |
 | Progress report | Sends `reports::Wish::words`, made of what the person set up, as an own button does. With no chat of this PC on screen, `chat::ask` of the titlebar crate types `Wish::line` in the main chat of the project that shows. A schedule: `Schedules::start`, `look` after each read, then `due` gives the chat to ask, one at a time, and `asked` tells how it went. It never copies. For the main chat of a project (`is_in_project`) the overlay types `Wish::line` each time, and `Schedules::hold` tells why it can't yet. `Schedules::projects` are the scheduled tasks that version 29 had Claude make: `reports::turn_off` ends one, and it leaves the list once that was sent |
 | Save point | Not while something is saved, put back or synced. "Saving...", slow `SavePoint::save(&paths, folder, "", None)`, then `menu::saved(p.left.len())` |
-| An own button | `courier.send(&chat.id, &own.text, Kind::Own)` if `chat.can_take_own`, then the `Wait`; "Sent to Claude". Otherwise, or if it fails: copy the text; "Copied, paste it in" or `DIDNT_WORK` |
+| An own button | `courier.send(&chat.id, &own.text, Kind::Own)` if `chat.can_take_own`, then the `Wait`; "Sent to Claude". First `long::fit(&paths, folder, &text)`: over 6000 letters it writes the text to `overlay-prompts` in the project's folder and gives one line that has Claude read it; None when there is no such folder. Otherwise, or if it fails: copy the text; "Copied, paste it in" or `DIDNT_WORK` |
 | A key | `keys::action(n)`: n is the hot key's number less one, and a place in `keys::ACTIONS` |
 
 Words stay 4 seconds, those of Save point 5. The first `OwnButton::ON_BAR` own buttons are on the bar. `choices.shows(part)` for each of `choices::PARTS`; `choices.order` has their names in the order the person dragged them to.
@@ -56,7 +56,7 @@ On the disk only the newest is a whole zip. An older one is a `.changes` file wi
 `SavePoint::list`, `save.when()`, `save.label`. "Put back" needs a second click ("Sure? Click again"). Then, if `list` still has it: "Putting back...", slow `SavePoint::restore(&paths, folder, &save.file)`, `menu::put_back(n)`.
 
 ## My overlay buttons, and Keys
-`menu::STARTERS` and `add_starter` while there are none, `GLYPHS`, `Draft::{new, change, is_begun, save}`, `move_up`, `delete_own`; "Make an overlay button" while there are fewer than `OwnButton::MOST`. `OwnButton::LONGEST_NAME` for the name's box, 1500 letters for a prompt.
+`menu::STARTERS` and `add_starter` while there are none, `GLYPHS`, `Draft::{new, change, is_begun, save}`, `move_up`, `delete_own`; "Make an overlay button" while there are fewer than `OwnButton::MOST`. `OwnButton::LONGEST_NAME` for the name's box, `LONGEST_TEXT` of the menus crate for a prompt.
 Keys: `menu::{key_name, key_trouble, press_key}`, `keys::show(choices.keys.chosen(n))`. Set `keys.is_paused` while a box has the focus. The platform crate reads `keys.combo(n)` and fills `keys.taken` and `keys.typing`; only a combo with `may_type()` needs the look at the keyboard's layout.
 
 ## Settings and Logistics

@@ -6,7 +6,12 @@ use crate::project::{project_of, same, wait, Hands, Part};
 pub trait Chats: Hands {
     /// How many boxes for a message there are.
     fn boxes(&self) -> usize;
+    /// Adds a file to the message that is being written. False when that cannot be done now, or it is not seen there after some seconds.
+    fn add_file(&self, name: &str, words: &str) -> bool;
 }
+
+/// Longer words go as a file with the message, as Claude can't read this PC from there. In bytes.
+pub const MOST_TYPED: usize = 8000;
 
 /// How far it got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,32 +29,40 @@ pub enum Asked {
     Left,
 }
 
-/// Can take some seconds, so not on the thread that draws. `line` is one line. With `only`, it goes to the project with that id and to no other.
+/// Can take some seconds, so not on the thread that draws. `words` can have more lines. With `only`, it goes to the project with that id and to no other.
 /// Gives the id of the project on screen too, or "".
-pub fn ask(h: &dyn Chats, line: &str, only: Option<&str>) -> (Asked, String) {
+pub fn ask(h: &dyn Chats, words: &str, only: Option<&str>) -> (Asked, String) {
     let home = h.path();
     let Some(id) = home.as_deref().and_then(project_of).map(String::from) else { return (Asked::Elsewhere, String::new()) };
-    (if only.is_some_and(|o| o != id) { Asked::Elsewhere } else { tell(h, line, home) }, id)
+    (if only.is_some_and(|o| o != id) { Asked::Elsewhere } else { tell(h, words, home) }, id)
 }
 /// The id of the project on screen, without doing anything there.
 pub fn project(h: &dyn Hands) -> Option<String> { h.path().as_deref().and_then(project_of).map(Into::into) }
-fn tell(h: &dyn Chats, line: &str, home: Option<String>) -> Asked {
+fn tell(h: &dyn Chats, words: &str, home: Option<String>) -> Asked {
     let is_home = || h.path() == home;
     match h.boxes() { 0 => return Asked::No, 1 => {} _ => return Asked::Many }
     let Some(now) = h.words(Part::Prompt) else { return Asked::No };
     // The person pasted it there already: it is theirs to send, and must not come twice.
-    if same(&now, line) { return Asked::Left; }
+    if same(&now, words) { return Asked::Left; }
     if !now.trim().is_empty() { return Asked::Draft; }
+    let is_long = words.len() > MOST_TYPED;
+    // A name of its own: an earlier file still shows further up in the chat.
+    let name = format!("My prompt {:06x}.md", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() & 0xFF_FFFF));
+    let told = format!("My prompt was too long to type, so it is in the file \"{name}\" with this message. Read all of it, and do what it says as if I had typed it here.");
+    let line = if is_long { told.as_str() } else { words };
+    if is_long && (!is_home() || !h.add_file(&name, words)) { return Asked::No; }
+    // From here on the file is in the box, and only the person can take it out.
+    let no = if is_long { Asked::Left } else { Asked::No };
     let is_ours = || h.words(Part::Prompt).is_some_and(|w| same(&w, line));
     // Once only: what is in the box later can be the person's.
-    if !is_home() || !h.write(Part::Prompt, line) { return Asked::No; }
+    if !is_home() || !h.write(Part::Prompt, line) { return no; }
     let mut is_pressed = false;
-    if wait(h, 2000, is_ours) { wait(h, 3000, || { is_pressed = is_home() && h.boxes() == 1 && is_ours() && h.press(Part::Send); is_pressed || !is_home() }); }
+    if wait(h, 2000, is_ours) { wait(h, if is_long { 15_000 } else { 3000 }, || { is_pressed = is_home() && h.boxes() == 1 && is_ours() && h.press(Part::Send); is_pressed || !is_home() }); }
     // Sent, the box is empty again.
     if is_pressed { return if wait(h, 8000, || !is_ours()) { Asked::Sent } else { Asked::Left }; }
     if !is_home() { return Asked::Left; }
     if is_ours() { h.write(Part::Prompt, ""); }
-    if wait(h, 1000, || h.words(Part::Prompt).is_some_and(|w| w.trim().is_empty())) { Asked::No } else { Asked::Left }
+    if wait(h, 1000, || h.words(Part::Prompt).is_some_and(|w| w.trim().is_empty())) { no } else { Asked::Left }
 }
 
 #[cfg(test)]
@@ -85,12 +98,30 @@ mod tests {
         fn attach(&self, _: &str, _: &str) -> bool { false }
         fn pause(&self, ms: u64) { self.time.set(self.time.get() + ms); }
     }
-    impl Chats for App { fn boxes(&self) -> usize { match self.breaks { "box" => 0, "two" => 2, _ => 1 } } }
+    impl Chats for App {
+        fn boxes(&self) -> usize { match self.breaks { "box" => 0, "two" => 2, _ => 1 } }
+        fn add_file(&self, name: &str, words: &str) -> bool { let is_fine = self.breaks != "file"; if is_fine { self.sent.borrow_mut().push(format!("{name}: {words}")); } is_fine }
+    }
 
     #[test]
     fn a_line_is_sent_once() {
         let a = app("");
         assert_eq!((ask(&a, LINE, None), a.sent.take(), a.text.take()), ((Asked::Sent, "a".to_string()), vec![LINE.to_string()], String::new()));
+    }
+
+    #[test]
+    fn long_words_go_as_a_file() {
+        let (many, long) = ("one\ntwo", "Do this å\n".repeat(1000));
+        let a = app("");
+        assert_eq!((ask(&a, many, None).0, a.sent.take()), (Asked::Sent, vec![many.to_string()]));
+        assert_eq!(ask(&a, &long, None).0, Asked::Sent);
+        let sent = a.sent.take();
+        let name = sent[1].split('"').nth(1).unwrap();
+        assert!(sent.len() == 2 && sent[0] == format!("{name}: {long}") && !sent[1].contains('\n') && sent[1].len() < 300, "{}", sent[1]);
+        for (breaks, end, files) in [("file", Asked::No, 0), ("draft", Asked::Draft, 0), ("two", Asked::Many, 0), ("chat", Asked::Elsewhere, 0), ("writing", Asked::Left, 1), ("send", Asked::Left, 1), ("stuck", Asked::Left, 1)] {
+            let a = app(breaks);
+            assert_eq!((ask(&a, &long, None).0, a.sent.borrow().len()), (end, files), "{breaks}");
+        }
     }
 
     #[test]

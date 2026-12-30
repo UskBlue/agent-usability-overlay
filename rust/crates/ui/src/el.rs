@@ -282,7 +282,9 @@ pub fn chip<A>(words: &str, is_on: bool, theme: &Theme, action: A) -> El<A> {
 pub fn pick<A>(label: &str, chips: Vec<El<A>>, theme: &Theme) -> El<A> { column(vec![text(label, theme.dim, 11.0), wrap(chips).margin(0.0, 4.0, 0.0, -6.0)]).gap(11.0) }
 
 /// A label, and a field of several lines under it, 11 below what is above.
-pub fn text_box<A>(id: impl Into<Id>, label: &str, words: &str, height: f32, theme: &Theme, told: Told<A>) -> El<A> { labelled(label, field(id, words, theme, told).lines(1500).high(height), theme) }
+pub fn text_box<A>(id: impl Into<Id>, label: &str, words: &str, height: f32, theme: &Theme, told: Told<A>) -> El<A> { long_box(id, label, words, 1500, height, theme, told) }
+/// The same, for at most `most` letters.
+pub fn long_box<A>(id: impl Into<Id>, label: &str, words: &str, most: usize, height: f32, theme: &Theme, told: Told<A>) -> El<A> { labelled(label, field(id, words, theme, told).lines(most).high(height), theme) }
 /// A label, and a field of one line, at most `most` letters long.
 pub fn line_box<A>(id: impl Into<Id>, label: &str, words: &str, most: usize, theme: &Theme, told: Told<A>) -> El<A> { let mut f = field(id, words, theme, told); if let Kind::Field(x) = &mut f.kind { x.most = most; } labelled(label, f, theme) }
 fn labelled<A>(label: &str, field: El<A>, theme: &Theme) -> El<A> { column(vec![text(label, theme.dim, 11.0), field.margin(0.0, 4.0, 0.0, 0.0)]).gap(11.0) }

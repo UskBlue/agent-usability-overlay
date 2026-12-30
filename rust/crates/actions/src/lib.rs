@@ -8,6 +8,7 @@ pub mod courier;
 pub mod gallery;
 pub mod keys;
 pub mod local;
+pub mod long;
 pub mod menu;
 pub mod newer;
 pub mod paths;

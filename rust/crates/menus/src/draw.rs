@@ -1,7 +1,7 @@
 //! The menus themselves.
 use crate::{act::MenuAction as A, act::*, state::*};
 use overlay_model::time;
-use overlay_ui::{boxed, check, chip, clickable, column, ends, field, go, icon, key_box, line, line_box, menu, number_chip, pick, ring, room, row, scroll, sign, small, strong, switch, tab, text, text_box, topped, wrap, wrapped, Align, Color, El, Icon, Id, Keyed, KeyTold, Skin, Theme, Told, BLUE, GREEN, PICKED, RED};
+use overlay_ui::{boxed, check, chip, clickable, column, ends, field, go, icon, key_box, line, line_box, long_box, menu, number_chip, pick, ring, room, row, scroll, sign, small, strong, switch, tab, text, text_box, topped, wrap, wrapped, Align, Color, El, Icon, Id, Keyed, KeyTold, Skin, Theme, Told, BLUE, GREEN, PICKED, RED};
 
 type E = El<MenuAction>;
 
@@ -502,7 +502,7 @@ fn edit(e: &Editing, theme: &Theme) -> Vec<E> {
     vec![
         line_box(Slot::OwnName.name(), "Name", &e.draft.name, LONGEST_NAME, theme, told()),
         column(vec![dim("Icon", theme), wrap(icons.collect()).gap(4.0)]).gap(11.0),
-        text_box(Slot::OwnText.name(), "Prompt it sends", &e.draft.text, 110.0, theme, told()),
+        long_box(Slot::OwnText.name(), "Prompt it sends", &e.draft.text, LONGEST_TEXT, 110.0, theme, told()),
         text(if e.is_missing { "Give it a name and a prompt first" } else { "" }, RED, 11.0).gap(5.0),
         go("Save", A::SaveOwn).gap(6.0),
         ends(small("Back", theme.dim, A::BackOwn).across(Align::Start), delete).gap(6.0),
