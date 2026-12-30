@@ -155,13 +155,19 @@ test('an error at the start of a chat does not stop the mod', async ($, on) => {
   expect(saved['session:own']?.id).toBe('own')
 })
 
-test('a refused prompt is told', async ($, on) => {
+test('a refused prompt is told, also when Claude Code only says that it was dropped', async ($, on) => {
   const saved: Record<string, any> = {}
-  const { clock, seen } = counted(on, saved, { 'prompt.submit': () => { throw new Error('dropped') } })
+  let isThrown = true
+  const { clock, seen } = counted(on, saved, {
+    'prompt.submit': () => { if (isThrown) throw new Error('dropped'); return { drop: 'not now' } },
+  })
   await $.session.start(own)
-  seen.request = { number: 'n1', chat: 'own', kind: 'own', at: clock.now(), text: 'Explain that' }
-  await clock.advance(9_000)
-  expect([saved['session:own'].taken, saved['session:own'].failed]).toEqual(['n1', 'n1'])
+  for (const number of ['n1', 'n2']) {
+    seen.request = { number, chat: 'own', kind: 'own', at: clock.now(), text: 'Explain that' }
+    await clock.advance(9_000)
+    expect([saved['session:own'].taken, saved['session:own'].failed]).toEqual([number, number])
+    isThrown = false
+  }
 })
 
 test('a prompt that this chat took in another program is not sent again', async ($, on) => {

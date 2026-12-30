@@ -147,10 +147,16 @@ async function tick($: EngineInterface): Promise<void> {
     if (prompt !== undefined) {
       const number = taken
       // The person pressed a button for these words, so Claude reads them as theirs, without the lines that tell which mod they came through.
-      void $.prompt.submit({ text: prompt, asUser: true }).catch(() => {
-        failed = number // The button says so, and keeps the words.
-        refresh($)
-      })
+      void $.prompt.submit({ text: prompt, asUser: true })
+        .then(said => {
+          if (said?.drop !== undefined) throw new Error('dropped')
+        })
+        .catch(async () => {
+          failed = number // The button says so, and keeps the words.
+          // Written at once: the button looks only once more, and a tick that still runs would hold it up.
+          if (id !== endedId) await $.store.set(KEY + id, { ...own, failed })
+        })
+        .catch(() => undefined) // The next tick tells it.
     }
 
     // Only tidying up, so not on every tick.
